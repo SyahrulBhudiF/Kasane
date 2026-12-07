@@ -1,0 +1,91 @@
+# Troubleshooting and privacy
+
+This guide covers what Kasane stores, where it sends data, how to read an error, and which actions are destructive. It is for the shipped foreground app: no Kasane account or hosted backend is involved.
+
+## State locations
+
+| Data | Location | Notes |
+| --- | --- | --- |
+| Connection settings | `os.UserConfigDir()/kasane/connection.json` | Provider, OAuth client ID, root ID/name; no token or secret |
+| OAuth token | OS keyring `dev.kasane.drive` / `oauth` | Keychain, Credential Manager, or Secret Service; no plaintext fallback |
+| Folder and rules | `os.UserConfigDir()/kasane/sync/config.json` | Selected local path, pair ID, include/ignore rules |
+| Pending queue | `os.UserConfigDir()/kasane/sync/<pair-id>.json` | Durable actions, baseline, retry state, opaque upload-session token |
+| History | `os.UserConfigDir()/kasane/history/<pair-id>/` | Immutable manifests, index, content-addressed blobs |
+| Conflict copies | Beside the original inside the selected folder | Preserved local or remote bytes; never deleted automatically |
+| Activity list | Process memory only | Last five result lines; cleared on quit/disconnect |
+| Crash log | `os.UserCacheDir()/kasane/crash.log` | Panic and goroutine stacks; never uploaded |
+| Diagnostics | Clipboard only when you select **Copy diagnostics** | Sanitized report; not persisted |
+
+`os.UserConfigDir()` is `~/.config` on Linux, `~/Library/Application Support` on macOS, and `%AppData%` on Windows. The state directories are created with owner-only permissions; files are `0600` where POSIX modes apply.
+
+## Diagnostics
+
+**Manage** → **Copy diagnostics** copies the provider, status, an opaque root hash, credential source, and error category. It never includes tokens, client credentials, root names, file paths, provider IDs, upload sessions, or file contents. Paste it into a support note only after reviewing it.
+
+Kasane does not write an application log. A crash may print a stack containing source paths to stderr or the crash log; it is local and never uploaded.
+
+## Network destinations
+
+| Destination | Purpose | When |
+| --- | --- | --- |
+| `accounts.google.com` | Google sign-in | You select **Continue with Google** |
+| `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
+| `www.googleapis.com` | Drive metadata, listings, downloads, uploads | Preview, transfer, resume |
+
+There is no analytics, telemetry, crash upload, update check, or Kasane relay. The system browser is used for authorization; the loopback listener binds only to `127.0.0.1`.
+
+## What enters cloud storage
+
+Only files selected for upload are sent to the provider. Preview reads listings and metadata, not file contents. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
+
+## Destructive actions
+
+- **Disconnect** revokes the token when possible and removes the saved connection. It does not delete local files, the folder selection, the pending queue, or History.
+- **Restore** replaces a current file only after a preview and an explicit confirmation. A safety snapshot is taken first; files added after the snapshot are left unchanged.
+- **Remove local app data** is manual (see [recovery](recovery.md#remove-local-app-data)). Deleting the History directory or journal is permanent.
+- Kasane does not delete a remote file during conflict review. Keep-local and Keep-both are disabled on Drive because it has no documented conditional update/delete.
+
+## Supported matrix
+
+| Platform | Build | Native runtime |
+| --- | --- | --- |
+| Linux x86_64 / arm64 | verified | verified with GTK/Xvfb |
+| macOS arm64 / x86_64 | cross-build verified in CI | pending a real Mac |
+| Windows x86_64 / arm64 | cross-build verified in CI | pending a real Windows machine |
+
+| Provider | Status |
+| --- | --- |
+| Google Drive (`drive.file`) | Adapter and fixture contract verified; live-account release check pending |
+| WebDAV | Not supported yet |
+| Other providers | Not supported |
+
+## Common symptoms
+
+**"Google sign-in isn't configured in this build."** The source build has no OAuth client. Follow [Google Drive build configuration](google-drive.md#configure-a-development-or-release-build).
+
+**Keyring blocked.** The OS credential store is unavailable. Start the Secret Service/Keychain/Credential Manager; Kasane will not fall back to plaintext. Unlock the login keyring and retry.
+
+**"Reconnect Google Drive."** The token expired, was revoked, or no longer matches the saved client/root. Reconnect with the same account and folder.
+
+**"The connected Drive folder is no longer accessible."** The folder was moved, unshared, or deleted, or the account lost access. Check it in Drive, then reconnect.
+
+**"The local folder is no longer available."** The path was moved or replaced. Select **Change folder** and preview again; a replaced directory is not treated as the old one.
+
+**"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. Close the preview and use **Resume transfers** on Overview.
+
+**"The folders changed after preview."** A file or folder changed between review and transfer. Preview again; nothing was transferred from the stale plan.
+
+**"A local file changed during the transfer."** The executor rechecked a precondition and stopped that item. Preview again; nothing was replaced.
+
+**History content is unavailable or damaged.** A snapshot blob is missing or corrupt. The store refuses that snapshot rather than restoring partial content. Delete the damaged History directory only if you accept losing that recovery data.
+
+**Drive shows duplicate names or a Workspace file is missing.** Duplicate remote names are conflicts, not a silent merge. Workspace documents, shortcuts, symlinks, and special files are skipped; export or replace them with ordinary files if they must sync.
+
+## Platform limits
+
+- macOS and Windows keyring, window, dialog, sleep/wake, and close/quit behavior have not been run in the Linux development orb. Cross-builds are not runtime proof.
+- Linux keyring requires a running Secret Service; a headless session may show the blocked state.
+- Windows does not expose POSIX modes; files inherit profile ACLs. Do not infer protection from `0600`.
+- Root fingerprints are empty on Windows; the running watcher still uses `os.SameFile`.
+- The desktop does not run History pruning yet; snapshots remain until manually removed.
+- No background/tray/launch-at-login mode is shipped. Closing Kasane stops sync; pending work is saved for the next launch.

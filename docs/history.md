@@ -122,6 +122,7 @@ A pending conflict copy from the sync executor protects its blob IDs the same wa
 
 - Restored files re-enter the normal planner as local changes, but the desktop transfer pass still creates only new files. A restored overwrite waits for the update path in #4/#7; the history record itself is immediate.
 - There is no continuous watcher to pause around a restore yet (#15). The restore revalidates each destination immediately before its atomic rename, which narrows the race.
+- The desktop does not schedule `Prune` yet. Automatic and manual snapshots remain until the History directory is removed manually; the engine's 20-automatic retention policy is available but not run by the app.
 - Snapshot consistency is per file; there is no global filesystem freeze or copy-on-write view.
 - Type conflicts and deletions added after a snapshot require explicit user action; restore does not delete extras.
 - Stale `.kasane-restore-*` temp files in the working tree after a process crash are not automatically cleaned yet.
