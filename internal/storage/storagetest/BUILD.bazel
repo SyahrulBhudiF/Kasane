@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "storagetest",
+    srcs = ["contract.go"],
+    importpath = "github.com/syahrulbhudif/kasane/internal/storage/storagetest",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/storage"],
+)
+
+go_test(
+    name = "storagetest_test",
+    srcs = ["contract_test.go"],
+    deps = [
+        ":storagetest",
+        "//internal/storage",
+        "//internal/storage/fixture",
+    ],
+)

@@ -1,11 +1,23 @@
 # Storage provider design
 
-The sync engine will own a small Go interface and receive a provider implementation for each connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and a deterministic test adapter should work with the same reconciliation code. Add the interface with the first sync slice, when real callers can establish its contract; no adapter is wired in the starter.
+The sync engine owns the provider contract in [`internal/storage`](../internal/storage/storage.go) and receives one adapter per connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and the deterministic fixture must work with the same reconciliation code. No real provider is wired into the starter yet.
 
 - **Required operations:** enumerate a selected remote root and stream bytes to and from it. Work with opaque remote object IDs and revision tokens; do not assume names are unique or join remote IDs into local paths. Only add a write or delete path when the adapter can prove the expected revision still applies (or can take a safe non-overwriting path). Treat absent conditional-write support as a limitation, not permission to overwrite.
 - **Incremental sync:** give providers an optional change feed with opaque cursors; otherwise reconcile a completed listing. Persist the cursor only after recording the corresponding changes durably. Transfer only changed files and use resumable or ranged transfers when supported. This is not byte-delta patching.
 - **Recovery belongs to the core:** keep the last common state, pending work, clashes, and snapshot manifests locally. Combine filesystem notifications with rescans; apply selective-sync and ignore rules before scheduling transfers. Stage and verify downloads before replacing local content, retain both sides of a conflict, and make restores new changes rather than rewriting history. Retrying a pending operation must not create duplicates or reinterpret a failed listing as a folder deletion.
 - **Credentials stay out of the engine:** use the desktop system browser for OAuth and store tokens in the OS credential store. Request only the scopes needed for the supported folder workflows. Do not log tokens, session URLs, or file content.
+
+## Implemented contract
+
+`storage.Provider` is the required interface: `Root`, `List`, `Stat`, `Open`, `Write`, and `Delete`. `ChangeFeed` and `ResumableUpload` are optional interfaces advertised by `storage.Capabilities`. Every write and delete carries a revision precondition. An adapter that cannot enforce one returns `storage.ErrUnsupported`; it must never overwrite or delete blindly. A create with `MustNotExist` may produce a duplicate name because names are not identity, but it must not replace an existing object.
+
+[`internal/storage/fixture`](../internal/storage/fixture/fixture.go) is a deterministic in-memory adapter with paging, duplicate names, revision changes, confirmed and unconfirmed removals, cursor replay and expiry, interrupted reads, resumable sessions, and fault injection. [`internal/storage/storagetest`](../internal/storage/storagetest/contract.go) is the shared behavioral contract. A new adapter wraps its test server in a `storagetest.Harness` and calls:
+
+```go
+storagetest.Run(t, harness)
+```
+
+The suite runs the same consumer against full, minimal, and resumable-only capability sets. A provider that lacks a capability is tested to return `ErrUnsupported`, not to silently proceed. Drive and WebDAV integrations must pass this suite before their first end-to-end run.
 
 ### Provider details to verify in the first integration
 

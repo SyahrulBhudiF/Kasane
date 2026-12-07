@@ -22,4 +22,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [MyGO maintenance](.agents/skills/mygo-maintenance/SKILL.md): how to write native views and handle state, input, and threading.
 - [Kasane verification](.agents/skills/verifying-kasane/SKILL.md): headless tests, native window smoke checks, and screenshot evidence.
 - [Data Oriented Object conventions](.agents/AGENTS.md): how to organize Go state, operations, and provider boundaries.
-- [Storage provider design](docs/storage-providers.md): how the sync engine will support Drive and other storage without taking a dependency on their APIs.
+- [Storage provider design](docs/storage-providers.md): the implemented provider contract, deterministic fixture, and shared contract suite for Drive and other storage.

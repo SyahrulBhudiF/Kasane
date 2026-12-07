@@ -1,0 +1,18 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "fixture",
+    srcs = ["fixture.go"],
+    importpath = "github.com/syahrulbhudif/kasane/internal/storage/fixture",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/storage"],
+)
+
+go_test(
+    name = "fixture_test",
+    srcs = ["fixture_test.go"],
+    deps = [
+        ":fixture",
+        "//internal/storage",
+    ],
+)
