@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 
@@ -503,17 +504,19 @@ func testRemovalReasons(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("collectChanges: %v", err)
 	}
-	reasons := make([]storage.RemovalReason, 0, 2)
+	// A provider may coalesce intermediate upserts, but it must report a
+	// removal for each object with the reason it observed.
+	reasons := make(map[storage.ObjectID]storage.RemovalReason)
 	for _, change := range changes {
 		if change.Kind == storage.ChangeRemoved {
-			reasons = append(reasons, change.Reason)
+			reasons[change.ID] = change.Reason
 		}
 	}
-	if len(reasons) != 2 {
-		t.Fatalf("change feed has %d removals, want 2", len(reasons))
+	if reasons[deleted.ID] != storage.RemovalDeleted {
+		t.Errorf("reason for deleted = %v, want RemovalDeleted", reasons[deleted.ID])
 	}
-	if reasons[0] != storage.RemovalDeleted || reasons[1] != storage.RemovalUnshared {
-		t.Errorf("removal reasons = %v, want [deleted unshared]", reasons)
+	if reasons[unshared.ID] != storage.RemovalUnshared {
+		t.Errorf("reason for unshared = %v, want RemovalUnshared", reasons[unshared.ID])
 	}
 }
 
@@ -624,33 +627,39 @@ func testChanges(t *testing.T, h Harness) {
 		if page.Next == "" {
 			t.Fatal("change page has an empty Next")
 		}
+		if page.Next == cursor {
+			t.Fatalf("change page made no progress at %s", cursor)
+		}
 		cursor = page.Next
 		if len(got) > 10 {
 			t.Fatal("change feed did not terminate")
 		}
 	}
-
-	want := 2
-	if root.Capabilities.ConditionalUpdate {
-		want = 3
-	}
-	if len(got) != want {
-		t.Fatalf("got %d changes, want %d", len(got), want)
-	}
-	if got[0].Kind != storage.ChangeUpsert || got[0].Object.ID != file.ID {
-		t.Errorf("first change = %+v, want upsert of %s", got[0], file.ID)
-	}
-	last := got[len(got)-1]
-	if last.Kind != storage.ChangeRemoved || last.ID != file.ID || last.Reason != storage.RemovalDeleted {
-		t.Errorf("last change = %+v, want confirmed removal of %s", last, file.ID)
+	if len(got) == 0 {
+		t.Fatal("change feed is empty after changes")
 	}
 
-	replay, err := f.Changes(ctx, c0, 1)
+	// A provider may coalesce intermediate upserts. The final entry for the
+	// object must still be the confirmed removal.
+	var last *storage.Change
+	for i := range got {
+		if got[i].ID == file.ID || got[i].Object.ID == file.ID {
+			last = &got[i]
+		}
+	}
+	if last == nil {
+		t.Fatalf("change feed has no entry for %s", file.ID)
+	}
+	if last.Kind != storage.ChangeRemoved || last.Reason != storage.RemovalDeleted {
+		t.Errorf("last change for %s = %+v, want confirmed removal", file.ID, *last)
+	}
+
+	replay, err := collectChanges(ctx, f, c0)
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	if len(replay.Changes) != 1 || replay.Changes[0].Kind != got[0].Kind || replay.Changes[0].Object.ID != got[0].Object.ID {
-		t.Errorf("replay = %+v, want first change %+v", replay.Changes, got[0])
+	if !slices.Equal(changeKeys(got), changeKeys(replay)) {
+		t.Errorf("replay differs:\nfirst %v\nagain %v", changeKeys(got), changeKeys(replay))
 	}
 
 	end, err := f.CurrentCursor(ctx)
@@ -819,6 +828,30 @@ func collectChanges(ctx context.Context, f storage.ChangeFeed, cursor storage.Cu
 			return nil, errors.New("change feed did not terminate")
 		}
 	}
+}
+
+type changeKey struct {
+	kind     storage.ChangeKind
+	id       storage.ObjectID
+	revision storage.Revision
+	reason   storage.RemovalReason
+}
+
+func changeKeys(changes []storage.Change) []changeKey {
+	keys := make([]changeKey, len(changes))
+	for i, change := range changes {
+		id := change.ID
+		if change.Kind == storage.ChangeUpsert {
+			id = change.Object.ID
+		}
+		keys[i] = changeKey{
+			kind:     change.Kind,
+			id:       id,
+			revision: change.Object.Revision,
+			reason:   change.Reason,
+		}
+	}
+	return keys
 }
 
 func assertContent(t *testing.T, p storage.Provider, id storage.ObjectID, want string) {
