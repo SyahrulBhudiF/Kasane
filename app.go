@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/syahrulbhudif/kasane/internal/drive"
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+// Release builds can set both values with Go's linker -X flags.
+var googleClientID, googleClientSecret string
+
+type appOptions struct {
+	ConfigPath string
+	Store      drive.TokenStore
+	Connector  connector
+	OAuth      drive.OAuthConfig
+}
+
+type app struct {
+	mu  sync.Mutex
+	win *mygo.Window
+
+	configPath string
+	store      drive.TokenStore
+	connector  connector
+
+	status connectionStatus
+	err    string
+	cfg    connectionConfig
+
+	oauth      drive.OAuthConfig
+	signIn     *driveSignIn
+	folderName string
+
+	connectOpen       bool
+	connectBusy       bool
+	disconnectBusy    bool
+	confirmDisconnect bool
+
+	connectCancel context.CancelFunc
+
+	startupOnce    sync.Once
+	startupDone    chan struct{}
+	connectDone    chan struct{}
+	disconnectDone chan struct{}
+}
+
+func newApp(opts appOptions) *app {
+	a := &app{
+		configPath:  opts.ConfigPath,
+		store:       opts.Store,
+		connector:   opts.Connector,
+		oauth:       opts.OAuth,
+		folderName:  "Kasane",
+		startupDone: make(chan struct{}),
+	}
+	if a.store == nil {
+		a.store = drive.NewKeyringStore("", "")
+	}
+	if a.connector == nil {
+		a.connector = newDriveConnector()
+	}
+	if a.oauth.ClientID == "" {
+		a.oauth = drive.OAuthConfig{ClientID: googleClientID, ClientSecret: googleClientSecret}
+		if a.oauth.ClientID == "" {
+			a.oauth.ClientID = strings.TrimSpace(os.Getenv("KASANE_GOOGLE_CLIENT_ID"))
+			a.oauth.ClientSecret = strings.TrimSpace(os.Getenv("KASANE_GOOGLE_CLIENT_SECRET"))
+		}
+	}
+	if a.configPath == "" {
+		path, err := defaultConfigPath()
+		if err != nil {
+			a.status = statusFailed
+			a.err = err.Error()
+		} else {
+			a.configPath = path
+		}
+	}
+	if a.configPath != "" {
+		cfg, err := loadConnectionConfig(a.configPath)
+		if err != nil {
+			a.status = statusFailed
+			a.err = "Connection settings: " + err.Error()
+		} else {
+			a.cfg = cfg
+			if cfg.Provider == providerGoogleDrive && cfg.RootID != "" {
+				oauth := a.connectionOAuth()
+				if oauth.ClientID == cfg.ClientID && oauth.ClientID != "" && oauth.ClientSecret != "" {
+					a.status = statusChecking
+				} else {
+					a.status = statusReconnect
+				}
+			} else {
+				a.status = statusDisconnected
+			}
+		}
+	} else {
+		a.status = statusFailed
+	}
+	return a
+}
+
+func (a *app) start() {
+	a.startupOnce.Do(func() {
+		a.mu.Lock()
+		checking := a.status == statusChecking
+		a.mu.Unlock()
+		if !checking {
+			close(a.startupDone)
+			return
+		}
+		go a.checkStoredToken()
+	})
+}
+
+func (a *app) checkStoredToken() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	token, err := a.store.Load(ctx)
+	a.publish(func() {
+		switch {
+		case err == nil && token.AccessToken != "":
+			a.status = statusConnected
+			a.err = ""
+		case err == nil || errors.Is(err, drive.ErrNoToken):
+			a.status = statusReconnect
+			a.err = ""
+		default:
+			a.status = statusFailed
+			a.err = "OS keyring: " + err.Error()
+		}
+		close(a.startupDone)
+	})
+}
+
+func (a *app) publish(fn func()) {
+	run := func() {
+		a.mu.Lock()
+		fn()
+		a.mu.Unlock()
+	}
+	if a.win == nil {
+		run()
+		return
+	}
+	a.win.Update(run)
+}
+
+func (a *app) connectionOAuth() drive.OAuthConfig {
+	if a.cfg.RootID != "" && a.cfg.ClientSecret != "" && (a.oauth.ClientID != a.cfg.ClientID || a.oauth.ClientSecret == "") {
+		// Preserve the grant for folders connected with the old BYO client.
+		return drive.OAuthConfig{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret}
+	}
+	return a.oauth
+}
+
+func (a *app) beginConnect(id storage.ObjectID, name string) {
+	if a.status == statusChecking || a.connectBusy || a.disconnectBusy {
+		return
+	}
+	oauth := a.connectionOAuth()
+	if oauth.ClientID == "" || oauth.ClientSecret == "" {
+		return
+	}
+	a.connectOpen = true
+	a.connectBusy = true
+	previousStatus, previousErr := a.status, a.err
+	a.status = statusConnecting
+	a.err = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	a.connectCancel = cancel
+	done := make(chan struct{})
+	a.connectDone = done
+	previous := a.cfg
+	session := a.signIn
+	usesBuildClient := oauth.ClientID == a.oauth.ClientID && oauth.ClientSecret == a.oauth.ClientSecret
+	if previous.RootID != "" {
+		id = storage.ObjectID(previous.RootID)
+	}
+	go func() {
+		defer cancel()
+		var root storage.Root
+		var err error
+		if session == nil {
+			var signedIn driveSignIn
+			signedIn, err = a.connector.SignIn(ctx, oauth, id == "")
+			if err == nil {
+				session = &signedIn
+			}
+		}
+		if err == nil && (id != "" || name != "") {
+			root, err = a.connector.OpenFolder(ctx, oauth, session.token, id, name, previous.DriveID)
+		}
+		if errors.Is(err, storage.ErrUnknownOutcome) && name != "" {
+			err = fmt.Errorf("Drive may have created the folder. Sign in again to check the folder list before retrying: %w", err)
+		} else if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
+		cfg := previous
+		if err == nil && root.ID != "" {
+			cfg.Provider, cfg.ClientID = providerGoogleDrive, oauth.ClientID
+			if usesBuildClient {
+				cfg.ClientSecret = ""
+			}
+			cfg.RootID, cfg.RootName = string(root.ID), root.Name
+			// Once persistence begins, finish it even if the user cancels.
+			// Keep the old credentials if saving the settings fails.
+			err = saveConnectionConfig(a.configPath, cfg)
+			if err == nil {
+				if saveErr := a.store.Save(context.WithoutCancel(ctx), session.token); saveErr != nil {
+					err = fmt.Errorf("save connection token: %w", saveErr)
+					if rollbackErr := saveConnectionConfig(a.configPath, previous); rollbackErr != nil {
+						err = errors.Join(err, fmt.Errorf("restore connection settings: %w", rollbackErr))
+					}
+				}
+			}
+		}
+		a.publish(func() {
+			defer close(done)
+			a.connectBusy = false
+			a.connectCancel = nil
+			if errors.Is(err, context.Canceled) {
+				a.status, a.err = previousStatus, previousErr
+				a.closeConnect()
+				return
+			}
+			if err != nil {
+				if previous.RootID == "" && !errors.Is(err, storage.ErrAuthRequired) && !errors.Is(err, storage.ErrUnknownOutcome) {
+					a.signIn = session
+					if id == "" && root.ID != "" {
+						// Creation succeeded; retry by ID, not by creating another folder.
+						a.signIn.folders = append(a.signIn.folders, root)
+					}
+				} else {
+					a.signIn = nil
+				}
+				a.status = statusFailed
+				a.err = err.Error()
+				return
+			}
+			if root.ID == "" {
+				a.signIn = session
+				a.status = previousStatus
+				return
+			}
+			a.cfg = cfg
+			a.status = statusConnected
+			a.err = ""
+			a.closeConnect()
+		})
+	}()
+}
+
+func (a *app) cancelConnect() {
+	if a.connectCancel != nil {
+		a.connectCancel()
+	}
+}
+
+func (a *app) beginDisconnect() {
+	if a.connectBusy || a.disconnectBusy {
+		return
+	}
+	a.confirmDisconnect = false
+	a.disconnectBusy = true
+	a.status = statusDisconnecting
+	a.err = ""
+	done := make(chan struct{})
+	a.disconnectDone = done
+	cfg := connectionConfig{Provider: providerGoogleDrive}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	go func() {
+		defer cancel()
+		cleanupErr := a.connector.Disconnect(ctx, a.store)
+		var saveErr error
+		if cleanupErr == nil || errors.Is(cleanupErr, drive.ErrRevoke) {
+			saveErr = saveConnectionConfig(a.configPath, cfg)
+		}
+		a.publish(func() {
+			defer close(done)
+			a.disconnectBusy = false
+			if cleanupErr != nil && !errors.Is(cleanupErr, drive.ErrRevoke) || saveErr != nil {
+				a.status = statusFailed
+				a.err = "Could not finish disconnecting: " + errors.Join(cleanupErr, saveErr).Error()
+				return
+			}
+			a.cfg = cfg
+			a.status = statusDisconnected
+			a.connectOpen = false
+			a.err = ""
+			if cleanupErr != nil {
+				a.err = "Disconnected in Kasane. Revoke access in your Google Account to finish."
+			}
+		})
+	}()
+}
+
+func (a *app) openConnect() {
+	if a.status == statusChecking || a.connectBusy || a.disconnectBusy {
+		return
+	}
+	a.connectOpen = true
+}
+
+func (a *app) closeConnect() {
+	if a.connectBusy {
+		a.cancelConnect()
+		return
+	}
+	a.connectOpen = false
+	a.signIn = nil
+	a.folderName = "Kasane"
+}

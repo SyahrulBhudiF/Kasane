@@ -13,4 +13,6 @@ use_repo(
     "com_github_bmatcuk_doublestar_v4",
     "com_github_egoist_mygo",
     "com_github_fsnotify_fsnotify",
+    "com_github_zalando_go_keyring",
+    "org_golang_x_oauth2",
 )

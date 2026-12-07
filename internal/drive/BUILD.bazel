@@ -6,6 +6,7 @@ go_library(
         "changes.go",
         "client.go",
         "files.go",
+        "keyring.go",
         "oauth.go",
         "oauth_browser.go",
         "types.go",
@@ -13,7 +14,11 @@ go_library(
     ],
     importpath = "github.com/syahrulbhudif/kasane/internal/drive",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/storage"],
+    deps = [
+        "//internal/storage",
+        "@com_github_zalando_go_keyring//:go-keyring",
+        "@org_golang_x_oauth2//:oauth2",
+    ],
 )
 
 go_test(
@@ -21,11 +26,13 @@ go_test(
     srcs = [
         "adapter_test.go",
         "fake_test.go",
+        "keyring_test.go",
         "oauth_test.go",
     ],
     embed = [":drive"],
     deps = [
         "//internal/storage",
         "//internal/storage/storagetest",
+        "@com_github_zalando_go_keyring//:go-keyring",
     ],
 )

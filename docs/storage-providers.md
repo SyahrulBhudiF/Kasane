@@ -1,6 +1,6 @@
 # Storage provider design
 
-The sync engine owns the provider contract in [`internal/storage`](../internal/storage/storage.go) and receives one adapter per connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and the deterministic fixture must work with the same reconciliation code. The Drive adapter is implemented; it is not wired into the starter UI yet.
+The sync engine owns the provider contract in [`internal/storage`](../internal/storage/storage.go) and receives one adapter per connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and the deterministic fixture must work with the same reconciliation code. The Drive adapter and native connection flow are implemented; the sync loop is not wired yet.
 
 - **Required operations:** enumerate a selected remote root and stream bytes to and from it. Work with opaque remote object IDs and revision tokens; do not assume names are unique or join remote IDs into local paths. Only add a write or delete path when the adapter can prove the expected revision still applies (or can take a safe non-overwriting path). Treat absent conditional-write support as a limitation, not permission to overwrite.
 - **Incremental sync:** give providers an optional change feed with opaque cursors; otherwise reconcile a completed listing. Persist the cursor only after recording the corresponding changes durably. Transfer only changed files and use resumable or ranged transfers when supported. This is not byte-delta patching.
@@ -30,7 +30,7 @@ Dependencies point inward to `internal/storage`. The contract imports only the s
 | `internal/storage/storagetest` | Shared behavioral contract and scenarios | `internal/storage`, standard library, `testing` | MyGO, provider SDKs, app packages; production code must not import it |
 | `internal/sync` | Local inventory, watcher, root config, reconciliation planner, durable transfer executor; remote orchestration and UI are planned | `internal/storage`, standard library, `fsnotify`, `doublestar` | MyGO, provider SDKs, `fixture`, `storagetest` |
 | `internal/history` | Immutable snapshots, content-addressed blobs, comparison, previewed restore, retention | Standard library | MyGO, provider SDKs, `internal/storage`, `internal/sync`, `fixture`, `storagetest` |
-| `internal/drive` | Google Drive REST adapter, change feed, resumable upload, installed-app OAuth primitives | `internal/storage`, standard library | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest`; no Drive SDK |
+| `internal/drive` | Google Drive REST adapter, change feed, resumable upload, installed-app OAuth, OS keyring store | `internal/storage`, standard library, `golang.org/x/oauth2`, `github.com/zalando/go-keyring` | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest`; no Drive SDK |
 | `internal/webdav` (planned) | Concrete WebDAV adapter | `internal/storage`, standard library or its SDK | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest` |
 | `main`, UI packages | MyGO window and composition | The app packages it wires together | Provider-specific logic inside views; sync/history must not import MyGO |
 

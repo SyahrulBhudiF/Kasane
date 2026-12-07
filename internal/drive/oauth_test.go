@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,7 +142,6 @@ func (f *oauthFake) config() OAuthConfig {
 		TokenURL:     f.server.URL + "/token",
 		RevokeURL:    f.server.URL + "/revoke",
 		HTTPClient:   f.server.Client(),
-		Clock:        func() time.Time { return time.Unix(1_700_000_000, 0) },
 	}
 }
 
@@ -165,6 +163,9 @@ func (f *oauthFake) browser(raw string) error {
 	if q.Get("access_type") != "offline" {
 		return fmt.Errorf("offline access missing")
 	}
+	if q.Get("prompt") != "select_account consent" || q.Get("include_granted_scopes") != "" {
+		return fmt.Errorf("authorization should offer account selection and request only the configured scope")
+	}
 	f.mu.Lock()
 	f.expectedChallenge = q.Get("code_challenge")
 	f.mu.Unlock()
@@ -181,16 +182,12 @@ func (f *oauthFake) browser(raw string) error {
 
 func TestAuthorizeAndUseToken(t *testing.T) {
 	f := newOAuthFake(t)
-	store := &memoryStore{}
-	token, err := Authorize(context.Background(), f.config(), store, f.browser)
+	token, err := Authorize(context.Background(), f.config(), f.browser)
 	if err != nil {
 		t.Fatalf("Authorize: %v", err)
 	}
 	if token.AccessToken != "access-1" || token.RefreshToken != "refresh-1" {
 		t.Fatalf("token = %+v", token)
-	}
-	if store.saves != 1 {
-		t.Fatalf("saves = %d", store.saves)
 	}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer access-1" {
@@ -199,10 +196,7 @@ func TestAuthorizeAndUseToken(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer api.Close()
-	client, err := NewTokenClient(context.Background(), f.config(), store)
-	if err != nil {
-		t.Fatalf("NewTokenClient: %v", err)
-	}
+	client := f.config().ClientForToken(token)
 	resp, err := client.Get(api.URL)
 	if err != nil {
 		t.Fatalf("authorized request: %v", err)
@@ -212,42 +206,31 @@ func TestAuthorizeAndUseToken(t *testing.T) {
 
 func TestAuthorizeStateMismatch(t *testing.T) {
 	f := newOAuthFake(t)
-	store := &memoryStore{}
 	browser := func(raw string) error {
 		u, _ := url.Parse(raw)
-		q := u.Query()
-		go func() {
-			resp, err := http.Get(q.Get("redirect_uri") + "?code=code-1&state=wrong")
-			if err == nil {
-				_ = resp.Body.Close()
-			}
-		}()
-		return nil
+		resp, err := http.Get(u.Query().Get("redirect_uri") + "?code=wrong-code&state=wrong")
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			return fmt.Errorf("invalid callback returned HTTP %d", resp.StatusCode)
+		}
+		return f.browser(raw)
 	}
-	if _, err := Authorize(context.Background(), f.config(), store, browser); !errors.Is(err, storage.ErrAuthRequired) {
-		t.Fatalf("state mismatch = %v", err)
-	}
-	if store.saves != 0 {
-		t.Fatal("token saved after state mismatch")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if token, err := Authorize(ctx, f.config(), browser); err != nil || token.AccessToken != "access-1" {
+		t.Fatalf("valid callback after a state mismatch failed: %v", err)
 	}
 }
 
 func TestAuthorizeCancellation(t *testing.T) {
 	f := newOAuthFake(t)
-	store := &memoryStore{}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Authorize(ctx, f.config(), store, func(string) error { return nil }); !errors.Is(err, context.Canceled) {
+	if _, err := Authorize(ctx, f.config(), func(string) error { return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel = %v", err)
-	}
-}
-
-func TestAuthorizeSaveFailure(t *testing.T) {
-	f := newOAuthFake(t)
-	store := &memoryStore{saveErr: errors.New("keyring unavailable")}
-	if _, err := Authorize(context.Background(), f.config(), store, f.browser); err == nil ||
-		!strings.Contains(err.Error(), "keyring unavailable") {
-		t.Fatalf("save failure = %v", err)
 	}
 }
 

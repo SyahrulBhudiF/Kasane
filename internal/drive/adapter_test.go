@@ -3,8 +3,11 @@ package drive
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -317,27 +320,66 @@ func TestResumableInterruptedChunk(t *testing.T) {
 	}
 }
 
-func TestCreateFolderForRootSetup(t *testing.T) {
-	f := newFakeDrive(t)
-	a := f.adapter(Options{})
+func TestManagedFoldersForRootSetup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/files" {
+			t.Errorf("unexpected request to %s (no My Drive root lookup required)", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		q := r.URL.Query()
+		switch r.Method {
+		case http.MethodGet:
+			filter := q.Get("q")
+			for _, clause := range []string{"trashed = false", "'me' in owners", "mimeType = 'application/vnd.google-apps.folder'",
+				"appProperties has { key='kasaneRoot' and value='1' }"} {
+				if !strings.Contains(filter, clause) {
+					t.Errorf("list does not filter by %s: %s", clause, filter)
+				}
+			}
+			switch q.Get("pageToken") {
+			case "":
+				io.WriteString(w, `{"nextPageToken":"page-2","files":[{"id":"z","name":"Kasane"}]}`)
+			case "page-2":
+				io.WriteString(w, `{"files":[{"id":"a","name":"Kasane"}]}`)
+			default:
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		case http.MethodPost:
+			var body struct {
+				Name          string
+				MimeType      string
+				Parents       []string
+				AppProperties map[string]string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name != "My backup" ||
+				body.MimeType != FolderMimeType || body.Parents != nil || body.AppProperties["kasaneRoot"] != "1" || q.Get("fields") != "id,name" {
+				t.Errorf("unexpected folder create: %+v fields=%q error=%v", body, q.Get("fields"), err)
+			}
+			io.WriteString(w, `{"id":"created","name":"My backup"}`)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
-	root, err := a.Root(ctx)
+	folders, err := a.ManagedFolders(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	folder, err := a.CreateFolder(ctx, root.ID, "Kasane")
+	if len(folders) != 2 || folders[0].ID != "a" || folders[1].ID != "z" || folders[0].Name != "Kasane" || folders[1].Name != "Kasane" {
+		t.Fatalf("managed folders = %+v", folders)
+	}
+	folder, err := a.CreateManagedFolder(ctx, "My backup")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if folder.Kind != storage.KindFolder || folder.Parent != root.ID || folder.Name != "Kasane" {
+	if folder.ID != "created" || folder.Name != "My backup" {
 		t.Fatalf("folder = %+v", folder)
-	}
-	page, err := a.List(ctx, storage.ListRequest{Parent: folder.ID, PageSize: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(page.Objects) != 0 {
-		t.Fatalf("new folder not empty: %+v", page.Objects)
 	}
 }
 

@@ -7,12 +7,17 @@ gazelle(name = "gazelle")
 go_library(
     name = "kasane_lib",
     srcs = [
+        "app.go",
+        "connection.go",
+        "connection_config.go",
         "main.go",
         "overview.go",
     ],
     importpath = "github.com/syahrulbhudif/kasane",
     visibility = ["//visibility:private"],
     deps = [
+        "//internal/drive",
+        "//internal/storage",
         "@com_github_egoist_mygo//:mygo",
         "@com_github_egoist_mygo//ui",
     ],
@@ -26,7 +31,14 @@ go_binary(
 
 go_test(
     name = "kasane_test",
-    srcs = ["overview_test.go"],
+    srcs = [
+        "app_test.go",
+        "connection_config_test.go",
+    ],
     embed = [":kasane_lib"],
-    deps = ["@com_github_egoist_mygo//ui"],
+    deps = [
+        "//internal/drive",
+        "//internal/storage",
+        "@com_github_egoist_mygo//ui",
+    ],
 )

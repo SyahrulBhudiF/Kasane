@@ -169,47 +169,70 @@ func (r *retryBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// CreateFolder creates a folder under parent. It is an adapter-specific setup
-// operation, used by the composition layer to create a Kasane root when the
-// user has not selected an existing folder through Google Picker. The storage
-// contract has no folder-create operation, so the sync planner still requires
-// parent folders to exist.
-func (a *Adapter) CreateFolder(ctx context.Context, parent storage.ObjectID, name string) (storage.Object, error) {
-	if parent == "" || !storage.ValidName(name) {
-		return storage.Object{}, fmt.Errorf("%w: folder needs a parent and valid name", storage.ErrInvalidRequest)
+const managedRootProperty = "kasaneRoot"
+
+// ManagedFolders lists app-created sync roots owned by the signed-in user.
+// It does not traverse My Drive or require access to the My Drive root.
+func (a *Adapter) ManagedFolders(ctx context.Context) ([]storage.Root, error) {
+	q := url.Values{
+		"q": {"trashed = false and 'me' in owners and mimeType = '" + FolderMimeType +
+			"' and appProperties has { key='" + managedRootProperty + "' and value='1' }"},
+		"fields": {"nextPageToken,files(id,name)"},
+		"spaces": {"drive"}, "corpora": {"user"},
+		"pageSize": {strconv.Itoa(a.pageSize)},
 	}
-	parentObj, err := a.Stat(ctx, parent)
-	if err != nil {
-		return storage.Object{}, err
+	var folders []storage.Root
+	for {
+		var page fileList
+		if err := a.getJSON(ctx, a.apiBase+"/files?"+q.Encode(), &page); err != nil {
+			return nil, err
+		}
+		for _, file := range page.Files {
+			folders = append(folders, storage.Root{ID: storage.ObjectID(file.ID), Name: file.Name})
+		}
+		if page.NextPageToken == "" {
+			break
+		}
+		q.Set("pageToken", page.NextPageToken)
 	}
-	if parentObj.Kind != storage.KindFolder {
-		return storage.Object{}, fmt.Errorf("%w: parent is not a folder", storage.ErrInvalidRequest)
+	sort.Slice(folders, func(i, j int) bool {
+		if folders[i].Name != folders[j].Name {
+			return folders[i].Name < folders[j].Name
+		}
+		return folders[i].ID < folders[j].ID
+	})
+	return folders, nil
+}
+
+// CreateManagedFolder creates a sync root in My Drive. Omitting parents lets
+// Drive place it there without first reading the My Drive root's metadata.
+func (a *Adapter) CreateManagedFolder(ctx context.Context, name string) (storage.Root, error) {
+	if !storage.ValidName(name) {
+		return storage.Root{}, fmt.Errorf("%w: folder needs a valid name", storage.ErrInvalidRequest)
 	}
 	body, err := json.Marshal(map[string]any{
-		"name": name, "parents": []string{string(parent)}, "mimeType": FolderMimeType,
+		"name": name, "mimeType": FolderMimeType,
+		"appProperties": map[string]string{managedRootProperty: "1"},
 	})
 	if err != nil {
-		return storage.Object{}, err
+		return storage.Root{}, err
 	}
 	q := url.Values{}
-	q.Set("supportsAllDrives", "true")
-	q.Set("fields", fileFields)
+	q.Set("fields", "id,name")
 	resp, err := a.do(ctx, http.MethodPost, a.apiBase+"/files?"+q.Encode(), bytes.NewReader(body),
 		"application/json; charset=UTF-8", true)
 	if err != nil {
-		return storage.Object{}, err
+		return storage.Root{}, err
 	}
 	defer resp.Body.Close()
 	var file fileResource
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file); err != nil {
-		return storage.Object{}, fmt.Errorf("drive: decode folder response: %w", err)
+		return storage.Root{}, fmt.Errorf("%w: decode created folder response: %v", storage.ErrUnknownOutcome, err)
 	}
-	obj, err := a.mapFile(&file)
-	if err != nil {
-		return storage.Object{}, err
+	if file.ID == "" {
+		return storage.Root{}, fmt.Errorf("%w: created folder response is missing an ID", storage.ErrUnknownOutcome)
 	}
-	a.remember(obj)
-	return obj, nil
+	return storage.Root{ID: storage.ObjectID(file.ID), Name: file.Name}, nil
 }
 
 // Write creates a file with a bounded in-memory multipart request. Drive v3

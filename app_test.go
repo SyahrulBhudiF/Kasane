@@ -1,0 +1,430 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/syahrulbhudif/kasane/internal/drive"
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+type fakeTokenStore struct {
+	mu        sync.Mutex
+	token     drive.Token
+	loadErr   error
+	saveErr   error
+	deleteErr error
+	saves     int
+	deletes   int
+}
+
+func (s *fakeTokenStore) Load(ctx context.Context) (drive.Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return drive.Token{}, s.loadErr
+	}
+	if s.token.AccessToken == "" {
+		return drive.Token{}, drive.ErrNoToken
+	}
+	return s.token, nil
+}
+
+func (s *fakeTokenStore) Save(ctx context.Context, token drive.Token) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.saveErr != nil {
+		return s.saveErr
+	}
+	s.token = token
+	s.saves++
+	return nil
+}
+
+func (s *fakeTokenStore) Delete(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	s.token = drive.Token{}
+	s.deletes++
+	return nil
+}
+
+type fakeConnector struct {
+	mu              sync.Mutex
+	folders         []storage.Root
+	connectErr      error
+	disconnectErr   error
+	connectCalls    int
+	disconnectCalls int
+	lastID          storage.ObjectID
+	lastName        string
+	lastClientID    string
+	discover        bool
+	started         chan struct{}
+	block           bool
+}
+
+func (c *fakeConnector) SignIn(ctx context.Context, oauth drive.OAuthConfig, discover bool) (driveSignIn, error) {
+	c.mu.Lock()
+	c.connectCalls++
+	c.discover = discover
+	c.lastClientID = oauth.ClientID
+	started := c.started
+	block := c.block
+	c.mu.Unlock()
+	if started != nil {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+	}
+	if block {
+		<-ctx.Done()
+	}
+	return driveSignIn{token: drive.Token{AccessToken: "new-token"}, folders: c.folders}, c.connectErr
+}
+
+func (c *fakeConnector) OpenFolder(_ context.Context, _ drive.OAuthConfig, _ drive.Token, id storage.ObjectID, name, _ string) (storage.Root, error) {
+	c.lastID, c.lastName = id, name
+	if id == "" {
+		return storage.Root{ID: "new-folder", Name: name}, nil
+	}
+	for _, folder := range c.folders {
+		if folder.ID == id {
+			return folder, nil
+		}
+	}
+	return storage.Root{ID: id, Name: "Kasane"}, nil
+}
+
+func (c *fakeConnector) Disconnect(ctx context.Context, store drive.TokenStore) error {
+	c.mu.Lock()
+	c.disconnectCalls++
+	err := c.disconnectErr
+	c.mu.Unlock()
+	if deleteErr := store.Delete(ctx); deleteErr != nil {
+		return deleteErr
+	}
+	return err
+}
+
+func waitDone(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	if ch == nil {
+		t.Fatalf("%s channel is nil", what)
+	}
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+func testApp(t *testing.T, store drive.TokenStore, conn connector, cfg *connectionConfig) *app {
+	t.Helper()
+	path := t.TempDir() + "/connection.json"
+	if cfg != nil {
+		if err := saveConnectionConfig(path, *cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newApp(appOptions{ConfigPath: path, Store: store, Connector: conn,
+		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"}})
+}
+
+func TestOverviewWithoutStorage(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	view := ui.NewTester(a.view, 1000, 650)
+	for _, label := range []string{"No storage connected", "No folders are being watched.", "No file activity yet.", "Connect Google Drive"} {
+		if !view.HasText(label) {
+			t.Errorf("empty overview is missing %q; shows %q", label, view.Texts())
+		}
+	}
+}
+
+func TestConnectFlow(t *testing.T) {
+	store := &fakeTokenStore{}
+	conn := &fakeConnector{folders: []storage.Root{
+		{ID: "folder-1", Name: "Kasane"}, {ID: "folder-2", Name: "Kasane"},
+	}}
+	a := testApp(t, store, conn, nil)
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Connect Google Drive"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText("Connect Google Drive") || !view.HasText("Continue with Google") {
+		t.Fatalf("connect modal missing; shows %q", view.Texts())
+	}
+	if _, ok := view.Access("Google OAuth client ID"); ok {
+		t.Fatal("sign-in still asks for an OAuth client ID")
+	}
+	if err := view.Click("Continue with Google"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.connectDone, "sign-in")
+	view.Frame()
+	if cfg, err := loadConnectionConfig(a.configPath); err != nil || cfg.RootID != "" || store.saves != 0 {
+		t.Fatalf("sign-in alone saved the connection: root=%q saves=%d error=%v", cfg.RootID, store.saves, err)
+	}
+	if err := view.Click("Use Kasane (ID: folder-2)"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.connectDone, "connect selected folder")
+	view.Frame()
+	if !view.HasText("Google Drive connected") || !view.HasText("Kasane") {
+		t.Fatalf("connected overview missing; shows %q", view.Texts())
+	}
+	if !view.HasText("Disconnect Google Drive") {
+		t.Fatalf("disconnect action missing; shows %q", view.Texts())
+	}
+	if conn.connectCalls != 1 || !conn.discover || conn.lastID != "folder-2" || conn.lastName != "" {
+		t.Fatalf("did not connect the selected folder by ID: sign-ins=%d discover=%v id=%q name=%q",
+			conn.connectCalls, conn.discover, conn.lastID, conn.lastName)
+	}
+	cfg, err := loadConnectionConfig(a.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RootID != "folder-2" || cfg.RootName != "Kasane" || cfg.ClientID != "client" || cfg.ClientSecret != "" {
+		t.Fatalf("saved config = %+v", cfg)
+	}
+	if token, err := store.Load(context.Background()); err != nil || token.AccessToken != "new-token" {
+		t.Fatalf("expected validated connection token in credential store: %v", err)
+	}
+}
+
+func TestCreateFolderAfterSignIn(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		label := "Create folder and connect"
+		if cancel {
+			label = "Cancel"
+		}
+		t.Run(label, func(t *testing.T) {
+			store := &fakeTokenStore{}
+			conn := &fakeConnector{}
+			a := testApp(t, store, conn, nil)
+			view := ui.NewTester(a.view, 1000, 650)
+			for _, button := range []string{"Connect Google Drive", "Continue with Google"} {
+				if err := view.Click(button); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitDone(t, a.connectDone, "sign-in")
+			view.Frame()
+			if !view.HasText("No Kasane folders found in this Google account.") {
+				t.Fatalf("missing empty state: %v", view.Texts())
+			}
+			if !cancel {
+				if err := view.Click("New folder name"); err != nil {
+					t.Fatal(err)
+				}
+				view.Key(ui.Ctrl, ui.KeyA)
+				view.Type("Project archive")
+			}
+			if err := view.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			if cancel {
+				if view.HasText("Choose a Google Drive folder") || a.signIn != nil || store.saves != 0 || conn.lastName != "" {
+					t.Fatal("cancel did not clear the chooser without creating or saving")
+				}
+				return
+			}
+			waitDone(t, a.connectDone, "create folder")
+			cfg, err := loadConnectionConfig(a.configPath)
+			if err != nil || cfg.RootID != "new-folder" || cfg.RootName != "Project archive" || conn.lastName != "Project archive" || conn.lastID != "" || store.saves != 1 {
+				t.Fatalf("create did not use the entered name: root=%q name=%q id=%q saves=%d error=%v",
+					cfg.RootID, conn.lastName, conn.lastID, store.saves, err)
+			}
+		})
+	}
+}
+
+func TestConnectErrorStaysOpen(t *testing.T) {
+	conn := &fakeConnector{connectErr: errors.New("drive: authentication required")}
+	a := testApp(t, &fakeTokenStore{}, conn, nil)
+	view := ui.NewTester(a.view, 1000, 650)
+	view.Click("Connect Google Drive")
+	view.Click("Continue with Google")
+	waitDone(t, a.connectDone, "connect error")
+	view.Frame()
+	if !view.HasText("drive: authentication required") {
+		t.Fatalf("connect error missing; shows %q", view.Texts())
+	}
+	if !a.connectOpen {
+		t.Fatal("connect modal closed after an error")
+	}
+	cfg, err := loadConnectionConfig(a.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RootID != "" {
+		t.Fatalf("failed connection saved a root: %+v", cfg)
+	}
+}
+
+func TestStartupConnected(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if !view.HasText("Google Drive connected") || !view.HasText("Kasane") {
+		t.Fatalf("startup connected missing; shows %q", view.Texts())
+	}
+}
+
+func TestStartupReconnect(t *testing.T) {
+	store := &fakeTokenStore{}
+	conn := &fakeConnector{}
+	a := testApp(t, store, conn, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "legacy-client", ClientSecret: "legacy-value", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if !view.HasText("Reconnect Google Drive") {
+		t.Fatalf("reconnect state missing; shows %q", view.Texts())
+	}
+	if err := view.Click("Reconnect"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("Sign in to restore access to your saved folder: Kasane") {
+		t.Fatalf("saved folder is not named: %v", view.Texts())
+	}
+	if err := view.Click("Continue with Google"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.connectDone, "reconnect")
+	if conn.lastID != "folder-1" || conn.discover || conn.lastClientID != "legacy-client" {
+		t.Fatalf("reconnect did not use saved folder and client: %q %v %q", conn.lastID, conn.discover, conn.lastClientID)
+	}
+}
+
+func TestStartupKeyringFailure(t *testing.T) {
+	store := &fakeTokenStore{loadErr: errors.New("dbus unavailable")}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if !view.HasText("Connection needs attention") || !view.HasText("OS keyring: dbus unavailable") {
+		t.Fatalf("keyring failure missing; shows %q", view.Texts())
+	}
+}
+
+func TestDisconnectFlow(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
+	conn := &fakeConnector{}
+	a := testApp(t, store, conn, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Disconnect Google Drive"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("Disconnect Google Drive?") {
+		t.Fatalf("disconnect confirmation missing; shows %q", view.Texts())
+	}
+	if err := view.Click("Disconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.disconnectDone, "disconnect")
+	view.Frame()
+	if !view.HasText("No storage connected") {
+		t.Fatalf("disconnect did not clear storage; shows %q", view.Texts())
+	}
+	conn.mu.Lock()
+	calls := conn.disconnectCalls
+	conn.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("disconnect calls = %d", calls)
+	}
+	cfg, err := loadConnectionConfig(a.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RootID != "" {
+		t.Fatalf("disconnect kept root: %+v", cfg)
+	}
+	if store.deletes != 1 {
+		t.Fatalf("token deletes = %d", store.deletes)
+	}
+}
+
+func TestCancelConnect(t *testing.T) {
+	conn := &fakeConnector{started: make(chan struct{}), block: true}
+	store := &fakeTokenStore{}
+	a := testApp(t, store, conn, nil)
+	view := ui.NewTester(a.view, 1000, 650)
+	view.Click("Connect Google Drive")
+	view.Click("Continue with Google")
+	waitDone(t, conn.started, "connect start")
+	view.Frame()
+	if err := view.Click("Cancel connection"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.connectDone, "cancel")
+	view.Frame()
+	if a.connectBusy {
+		t.Fatal("connect still busy after cancel")
+	}
+	if !view.HasText("No storage connected") {
+		t.Fatalf("cancel did not restore overview; shows %q", view.Texts())
+	}
+	if cfg, err := loadConnectionConfig(a.configPath); err != nil || cfg.RootID != "" || store.saves != 0 {
+		t.Fatalf("late success persisted after cancel: root=%q saves=%d error=%v", cfg.RootID, store.saves, err)
+	}
+}
+
+func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}, deleteErr: errors.New("keyring unavailable")}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Disconnect Google Drive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("Disconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.disconnectDone, "disconnect failure")
+	view.Frame()
+	cfg, err := loadConnectionConfig(a.configPath)
+	if err != nil || cfg.RootID != "folder-1" || !view.HasText("Connection needs attention") {
+		t.Fatalf("failed disconnect did not preserve connection: root=%q error=%v view=%v", cfg.RootID, err, view.Texts())
+	}
+	if _, ok := view.Access("Disconnect Google Drive"); !ok {
+		t.Fatal("failed credential removal cannot be retried")
+	}
+}
+
+func TestGoogleSignInNotConfigured(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	a.oauth = drive.OAuthConfig{}
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Connect Google Drive"); err != nil {
+		t.Fatal(err)
+	}
+	if info, ok := view.Access("Continue with Google"); !ok || !info.Disabled || !view.HasText("Google sign-in isn’t configured in this build.") {
+		t.Fatalf("missing disabled sign-in state: %+v %v %v", info, ok, view.Texts())
+	}
+}

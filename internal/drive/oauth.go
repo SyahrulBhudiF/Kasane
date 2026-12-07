@@ -3,9 +3,6 @@ package drive
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
@@ -32,6 +31,9 @@ const (
 
 // ErrNoToken means the token store has no connected account.
 var ErrNoToken = errors.New("drive: no stored OAuth token")
+
+// ErrRevoke means local credentials were removed but remote revocation failed.
+var ErrRevoke = errors.New("drive: could not revoke access in Google")
 
 // Token is the refreshable OAuth token persisted by the composition layer.
 type Token struct {
@@ -60,7 +62,6 @@ type OAuthConfig struct {
 	TokenURL     string
 	RevokeURL    string
 	HTTPClient   *http.Client
-	Clock        func() time.Time
 }
 
 func (c OAuthConfig) normalized() OAuthConfig {
@@ -77,12 +78,21 @@ func (c OAuthConfig) normalized() OAuthConfig {
 		c.Scopes = []string{DriveFileScope}
 	}
 	if c.HTTPClient == nil {
-		c.HTTPClient = http.DefaultClient
-	}
-	if c.Clock == nil {
-		c.Clock = time.Now
+		c.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	return c
+}
+
+func (c OAuthConfig) oauth2Config(redirectURL string) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     c.ClientID,
+		ClientSecret: c.ClientSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL: c.AuthURL, TokenURL: c.TokenURL, AuthStyle: oauth2.AuthStyleInParams,
+		},
+		RedirectURL: redirectURL,
+		Scopes:      c.Scopes,
+	}
 }
 
 type authResult struct {
@@ -92,15 +102,18 @@ type authResult struct {
 
 // Authorize runs the installed-app loopback flow with PKCE. openBrowser is
 // supplied by the desktop composition layer; it receives the authorization URL
-// and must open the system browser. The authorization code is exchanged inside
-// this call and only the resulting token is handed to store.
-func Authorize(ctx context.Context, cfg OAuthConfig, store TokenStore, openBrowser func(string) error) (Token, error) {
+// and must open the system browser. The caller validates the connection before
+// storing the resulting token.
+func Authorize(ctx context.Context, cfg OAuthConfig, openBrowser func(string) error) (Token, error) {
+	if err := ctx.Err(); err != nil {
+		return Token{}, err
+	}
 	cfg = cfg.normalized()
 	if cfg.ClientID == "" {
 		return Token{}, fmt.Errorf("%w: OAuth client ID is required", storage.ErrInvalidRequest)
 	}
-	if store == nil || openBrowser == nil {
-		return Token{}, fmt.Errorf("%w: token store and browser opener are required", storage.ErrInvalidRequest)
+	if openBrowser == nil {
+		return Token{}, fmt.Errorf("%w: browser opener is required", storage.ErrInvalidRequest)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -108,57 +121,46 @@ func Authorize(ctx context.Context, cfg OAuthConfig, store TokenStore, openBrows
 	}
 	defer listener.Close()
 	redirectURL := "http://" + listener.Addr().String() + "/oauth2callback"
-	state, err := randomURLToken(24)
-	if err != nil {
-		return Token{}, err
-	}
-	verifier, err := randomURLToken(48)
-	if err != nil {
-		return Token{}, err
-	}
-	sum := sha256.Sum256([]byte(verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	state := rand.Text()
+	verifier := oauth2.GenerateVerifier()
+	conf := cfg.oauth2Config(redirectURL)
 
 	results := make(chan authResult, 1)
+	var publish sync.Once
+	finish := func(result authResult) { publish.Do(func() { results <- result }) }
 	mux := http.NewServeMux()
-	mux.HandleFunc("/oauth2callback", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /oauth2callback", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		q := r.URL.Query()
 		if got := q.Get("state"); got != state {
-			results <- authResult{err: fmt.Errorf("%w: OAuth state mismatch", storage.ErrAuthRequired)}
-			http.Error(w, "Authorization state did not match. Close this tab and try again.", http.StatusBadRequest)
+			http.Error(w, "Authorization state did not match.", http.StatusBadRequest)
 			return
 		}
 		if e := q.Get("error"); e != "" {
-			results <- authResult{err: fmt.Errorf("%w: authorization %s", storage.ErrAuthRequired, e)}
 			http.Error(w, "Authorization was not completed. Close this tab and try again.", http.StatusBadRequest)
+			finish(authResult{err: fmt.Errorf("%w: authorization was not completed", storage.ErrAuthRequired)})
 			return
 		}
 		code := q.Get("code")
 		if code == "" {
-			results <- authResult{err: fmt.Errorf("%w: OAuth callback has no code", storage.ErrAuthRequired)}
 			http.Error(w, "Authorization code missing.", http.StatusBadRequest)
 			return
 		}
-		results <- authResult{code: code}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, "<!doctype html><title>Kasane connected</title><p>You can close this tab and return to Kasane.</p>")
+		_, _ = io.WriteString(w, "<!doctype html><title>Return to Kasane</title><p>You can close this tab and return to Kasane.</p>")
+		finish(authResult{code: code})
 	})
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 
-	q := url.Values{}
-	q.Set("client_id", cfg.ClientID)
-	q.Set("redirect_uri", redirectURL)
-	q.Set("response_type", "code")
-	q.Set("scope", strings.Join(cfg.Scopes, " "))
-	q.Set("state", state)
-	q.Set("code_challenge", challenge)
-	q.Set("code_challenge_method", "S256")
-	q.Set("access_type", "offline")
-	q.Set("prompt", "consent")
-	q.Set("include_granted_scopes", "true")
-	if err := openBrowser(cfg.AuthURL + "?" + q.Encode()); err != nil {
+	authURL := conf.AuthCodeURL(state,
+		oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", "select_account consent"),
+		oauth2.S256ChallengeOption(verifier),
+	)
+	if err := openBrowser(authURL); err != nil {
 		return Token{}, fmt.Errorf("drive: open system browser: %w", err)
 	}
 
@@ -171,72 +173,38 @@ func Authorize(ctx context.Context, cfg OAuthConfig, store TokenStore, openBrows
 	if result.err != nil {
 		return Token{}, result.err
 	}
-	token, err := exchangeCode(ctx, cfg, result.code, verifier, redirectURL)
+	exchangeCtx := context.WithValue(ctx, oauth2.HTTPClient, cfg.HTTPClient)
+	oauthToken, err := conf.Exchange(exchangeCtx, result.code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return Token{}, err
+		return Token{}, oauthError(err, "exchange authorization code")
 	}
-	if err := store.Save(ctx, token); err != nil {
-		return Token{}, fmt.Errorf("drive: save OAuth token: %w", err)
-	}
-	return token, nil
+	return tokenFromOAuth(oauthToken, strings.Join(cfg.Scopes, " ")), nil
 }
 
-func randomURLToken(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+// ClientForToken uses a freshly authorized token without reading or writing the
+// OS keyring. Use NewTokenClient for ongoing access with refresh.
+func (c OAuthConfig) ClientForToken(token Token) *http.Client {
+	return c.normalized().client(oauth2.StaticTokenSource(tokenToOAuth(token)))
 }
 
-func exchangeCode(ctx context.Context, cfg OAuthConfig, code, verifier, redirectURL string) (Token, error) {
-	form := url.Values{}
-	form.Set("code", code)
-	form.Set("client_id", cfg.ClientID)
-	if cfg.ClientSecret != "" {
-		form.Set("client_secret", cfg.ClientSecret)
-	}
-	form.Set("redirect_uri", redirectURL)
-	form.Set("grant_type", "authorization_code")
-	form.Set("code_verifier", verifier)
-	return postToken(ctx, cfg, form)
+func (c OAuthConfig) client(source oauth2.TokenSource) *http.Client {
+	client := *c.HTTPClient
+	client.Transport = &oauth2.Transport{Base: client.Transport, Source: source}
+	return &client
 }
 
-func postToken(ctx context.Context, cfg OAuthConfig, form url.Values) (Token, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return Token{}, err
+func tokenFromOAuth(t *oauth2.Token, scope string) Token {
+	return Token{
+		AccessToken: t.AccessToken, RefreshToken: t.RefreshToken,
+		TokenType: t.TokenType, Expiry: t.Expiry, Scope: scope,
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := cfg.HTTPClient.Do(req)
-	if err != nil {
-		return Token{}, fmt.Errorf("%w: token request failed", storage.ErrRetryable)
+}
+
+func tokenToOAuth(t Token) *oauth2.Token {
+	return &oauth2.Token{
+		AccessToken: t.AccessToken, RefreshToken: t.RefreshToken,
+		TokenType: t.TokenType, Expiry: t.Expiry,
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Token{}, fmt.Errorf("%w: token endpoint HTTP %d", storage.ErrAuthRequired, resp.StatusCode)
-	}
-	var body struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-		TokenType    string `json:"token_type"`
-		ExpiresIn    int64  `json:"expires_in"`
-		Scope        string `json:"scope"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return Token{}, fmt.Errorf("drive: decode token response: %w", err)
-	}
-	if body.AccessToken == "" {
-		return Token{}, fmt.Errorf("%w: token response has no access token", storage.ErrAuthRequired)
-	}
-	tok := Token{
-		AccessToken: body.AccessToken, RefreshToken: body.RefreshToken,
-		TokenType: body.TokenType, Scope: body.Scope,
-	}
-	if body.ExpiresIn > 0 {
-		tok.Expiry = cfg.Clock().Add(time.Duration(body.ExpiresIn) * time.Second)
-	}
-	return tok, nil
 }
 
 // NewTokenClient loads the stored token and returns an HTTP client that adds a
@@ -254,82 +222,68 @@ func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore) (*ht
 	if err != nil {
 		return nil, fmt.Errorf("drive: load OAuth token: %w", err)
 	}
-	source := &tokenSource{cfg: cfg, store: store, token: tok, loaded: true}
-	base := cfg.HTTPClient.Transport
-	if base == nil {
-		base = http.DefaultTransport
+	baseToken := tokenToOAuth(tok)
+	sourceCtx := context.WithValue(ctx, oauth2.HTTPClient, cfg.HTTPClient)
+	source := &persistingTokenSource{
+		source: cfg.oauth2Config("").TokenSource(sourceCtx, baseToken),
+		store:  store, token: *baseToken, scope: tok.Scope,
 	}
-	return &http.Client{
-		Transport: &authTransport{base: base, source: source},
-		Timeout:   cfg.HTTPClient.Timeout,
-	}, nil
+	return cfg.client(source), nil
 }
 
-type authTransport struct {
-	base   http.RoundTripper
-	source *tokenSource
-}
-
-func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	access, err := t.source.accessToken(req.Context())
-	if err != nil {
-		return nil, err
-	}
-	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+access)
-	return t.base.RoundTrip(clone)
-}
-
-type tokenSource struct {
+type persistingTokenSource struct {
 	mu     sync.Mutex
-	cfg    OAuthConfig
+	source oauth2.TokenSource
 	store  TokenStore
-	token  Token
-	loaded bool
+	token  oauth2.Token
+	scope  string
 }
 
-func (s *tokenSource) accessToken(ctx context.Context) (string, error) {
+func (s *persistingTokenSource) Token() (*oauth2.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.loaded {
-		tok, err := s.store.Load(ctx)
-		if errors.Is(err, ErrNoToken) || (err == nil && tok.AccessToken == "") {
-			return "", fmt.Errorf("%w: connect Google Drive", storage.ErrAuthRequired)
-		}
-		if err != nil {
-			return "", fmt.Errorf("drive: load OAuth token: %w", err)
-		}
-		s.token = tok
-		s.loaded = true
-	}
-	if s.token.AccessToken == "" {
-		return "", fmt.Errorf("%w: connect Google Drive", storage.ErrAuthRequired)
-	}
-	if s.token.Expiry.IsZero() || s.cfg.Clock().Add(time.Minute).Before(s.token.Expiry) {
-		return s.token.AccessToken, nil
-	}
-	if s.token.RefreshToken == "" {
-		return "", fmt.Errorf("%w: Google Drive session expired", storage.ErrAuthRequired)
-	}
-	form := url.Values{}
-	form.Set("client_id", s.cfg.ClientID)
-	if s.cfg.ClientSecret != "" {
-		form.Set("client_secret", s.cfg.ClientSecret)
-	}
-	form.Set("refresh_token", s.token.RefreshToken)
-	form.Set("grant_type", "refresh_token")
-	refreshed, err := postToken(ctx, s.cfg, form)
+	token, err := s.source.Token()
 	if err != nil {
-		return "", err
+		return nil, refreshError(err, s.token.RefreshToken == "")
 	}
-	if refreshed.RefreshToken == "" {
-		refreshed.RefreshToken = s.token.RefreshToken
+	clone := *token
+	if clone.RefreshToken == "" {
+		clone.RefreshToken = s.token.RefreshToken
 	}
-	if err := s.store.Save(ctx, refreshed); err != nil {
-		return "", fmt.Errorf("drive: save refreshed OAuth token: %w", err)
+	if clone.AccessToken != s.token.AccessToken || clone.RefreshToken != s.token.RefreshToken ||
+		!clone.Expiry.Equal(s.token.Expiry) {
+		if err := s.store.Save(context.Background(), tokenFromOAuth(&clone, s.scope)); err != nil {
+			return nil, fmt.Errorf("drive: save refreshed OAuth token: %w", err)
+		}
+		s.token = clone
 	}
-	s.token = refreshed
-	return s.token.AccessToken, nil
+	return &clone, nil
+}
+
+func refreshError(err error, noRefresh bool) error {
+	if noRefresh {
+		return fmt.Errorf("%w: Google Drive session expired", storage.ErrAuthRequired)
+	}
+	var retrieve *oauth2.RetrieveError
+	if errors.As(err, &retrieve) {
+		if retrieve.Response != nil && retrieve.Response.StatusCode >= 400 && retrieve.Response.StatusCode < 500 &&
+			retrieve.Response.StatusCode != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: token refresh rejected", storage.ErrAuthRequired)
+		}
+		return fmt.Errorf("%w: token refresh failed", storage.ErrRetryable)
+	}
+	return fmt.Errorf("%w: token refresh failed", storage.ErrRetryable)
+}
+
+func oauthError(err error, operation string) error {
+	var retrieve *oauth2.RetrieveError
+	if errors.As(err, &retrieve) {
+		if retrieve.Response != nil && retrieve.Response.StatusCode >= 500 {
+			return fmt.Errorf("%w: %s", storage.ErrRetryable, operation)
+		}
+		return fmt.Errorf("%w: %s", storage.ErrAuthRequired, operation)
+	}
+	return fmt.Errorf("%w: %s", storage.ErrRetryable, operation)
 }
 
 // Disconnect revokes the token and removes it from the store. Local removal is
@@ -367,9 +321,12 @@ func Disconnect(ctx context.Context, cfg OAuthConfig, store TokenStore) error {
 			}
 		}
 	}
-	deleteErr := store.Delete(ctx)
+	deleteErr := store.Delete(context.WithoutCancel(ctx))
 	if deleteErr != nil {
 		return fmt.Errorf("drive: delete OAuth token: %w", deleteErr)
 	}
-	return revokeErr
+	if revokeErr != nil {
+		return ErrRevoke
+	}
+	return nil
 }

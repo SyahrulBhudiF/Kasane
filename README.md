@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens an honest empty Overview and does not ask for credentials, watch folders, or transfer files yet. The local inventory, watcher, reconciliation planner, durable executor, snapshot/restore core, and Google Drive adapter are implemented in `internal/sync`, `internal/history`, and `internal/drive`; they are not wired to the UI yet.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens Overview and can connect Google Drive through the system browser, with the token in the OS keyring. Folder watching, transfers, and the history browser are not wired yet. The local inventory, watcher, reconciliation planner, durable executor, snapshot/restore core, and Google Drive adapter are implemented in `internal/sync`, `internal/history`, and `internal/drive`.
 
 ## Run locally
 
@@ -12,6 +12,8 @@ bazel test //...
 ```
 
 `bazel build //:kasane` compiles the executable. MyGO's host tooling handles desktop packaging separately: with Go installed, `go tool mygo build` writes platform packages under `build/`. For Go-only development, `go run .`, `go test ./...`, and `go vet ./...` remain available. The starter has been checked on Linux only.
+
+Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
 When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, then run `bazel mod tidy`. Run `bazel run //:gazelle` after adding or moving Go files, and review the generated BUILD and lockfile changes.
 
@@ -27,4 +29,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Reconciliation planner](docs/reconciliation.md): the decision table, conflict resolution, and deterministic transfer actions.
 - [Durable sync executor](docs/executor.md): queue states, staged downloads, resumable uploads, retries, pause/resume, and recovery.
 - [Snapshots and restore](docs/history.md): immutable manifests, content-addressed blobs, comparison, previewed restores, and retention.
-- [Google Drive adapter](docs/google-drive.md): installed-app OAuth, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.
+- [Google Drive adapter](docs/google-drive.md): installed-app OAuth, OS keyring connection flow, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.

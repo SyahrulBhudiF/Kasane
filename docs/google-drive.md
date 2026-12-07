@@ -6,20 +6,35 @@
 
 The default scope is `https://www.googleapis.com/auth/drive.file` (`DriveFileScope`). It is non-sensitive and grants access only to files the app creates or the user explicitly opens with the app, normally through Google Picker.
 
-- A **desktop OAuth client** must be registered in Google Cloud. Kasane may distribute a client ID or let the user supply their own; the client secret of a desktop client is public and is not a security boundary.
-- The installed-app flow uses the system browser, a `127.0.0.1` loopback listener on a random port, PKCE S256, `state`, `access_type=offline`, and `prompt=consent`. The redirect URI is `http://127.0.0.1:<port>/oauth2callback`. `Authorize` takes an opener callback; `OpenSystemBrowser` is the production `xdg-open`/`open`/`rundll32` implementation.
-- `drive.file` does **not** let the app browse the user's whole Drive. Until the native UI implements Google Picker or a "create a Kasane folder" flow, a user can only select a folder the app created or one explicitly granted through a Picker flow. Do not silently request the restricted `drive` scope to work around this.
+- The publisher registers a **Desktop app OAuth client** once; users click **Continue with Google** and never enter client credentials in Kasane. A desktop OAuth client is public: its distributed client secret is not a security boundary.
+- The installed-app flow uses the system browser, a `127.0.0.1` loopback listener on a random port, PKCE S256, `state`, `access_type=offline`, and `prompt=select_account consent`. The redirect URI is `http://127.0.0.1:<port>/oauth2callback`. `Authorize` takes an opener callback; `OpenSystemBrowser` is the production `xdg-open`/`open`/`rundll32` implementation.
+- `drive.file` does **not** let Kasane browse the user's whole Drive. Do not silently request the restricted `drive` scope to work around it.
 - `drive.file` is non-sensitive, so it needs basic OAuth verification rather than restricted-scope verification. A distributed client still needs the OAuth consent screen configured and, for external users, verification before release.
-- `TokenStore` is the credential boundary. Production must implement it with the OS credential store. This package deliberately has no plaintext-file fallback. `Token` contains the access token, refresh token, expiry, and scope; do not put it in app config or logs.
-- `Disconnect` revokes the refresh token when possible and always deletes the local token. If revocation fails, the error is returned so the UI can tell the user to revoke access in their Google Account.
+- OAuth protocol handling uses `golang.org/x/oauth2` (authorization URL, PKCE, code exchange, refresh, expiry, and bearer transport). The Drive API calls remain a direct REST client; no Google Drive SDK is required.
+- `TokenStore` is the credential boundary. `KeyringStore` implements it with the OS keyring through `zalando/go-keyring`: macOS Keychain, Windows Credential Manager, or Linux Secret Service. There is deliberately no plaintext-file fallback. `Token` contains the access token, refresh token, expiry, and scope; do not put it in app config or logs.
+- New connections store the OAuth client ID, root ID/name, and Drive ID if known. The settings file is written atomically with mode `0600` and never contains a token. An old bring-your-own client secret is read only to preserve access to an existing connection and removed on disconnect.
+- `Disconnect` attempts Google revocation and removes the token from the OS keyring. If only revocation fails, Kasane disconnects locally and tells the user to revoke access in their Google Account. If local cleanup fails, Kasane keeps the saved folder so the user can retry.
 
 `NewTokenClient` returns an HTTP client that adds `Authorization: Bearer ...` and refreshes shortly before expiry. A refresh failure surfaces as `storage.ErrAuthRequired`, prompting reconnect. A 401 from Drive maps to the same state.
+
+### Configure a development or release build
+
+Enable the Google Drive API in Google Cloud, configure the OAuth consent screen, then create a **Desktop app** OAuth client. Add the account as a test user if the consent screen is in Testing. For development, set `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET` in the launch environment; an unconfigured build keeps the rest of Kasane available but disables Google sign-in.
+
+To build a standalone executable with those values embedded:
+
+```sh
+go build -ldflags "-X main.googleClientID=$KASANE_GOOGLE_CLIENT_ID -X main.googleClientSecret=$KASANE_GOOGLE_CLIENT_SECRET" .
+```
+
+Use the same Google OAuth app for builds that should discover the same folders. Do not commit credentials or ship a build using an unrelated client's credentials.
 
 ### Root selection
 
 The adapter takes a folder ID (`Options.RootID`). The composition layer must obtain it after authorization:
 
-- With `drive.file`, use Google Picker or create/select a folder the app owns. `Adapter.CreateFolder` is the adapter-specific setup call for creating a Kasane root under a parent the app can already access; it is not part of `storage.Provider`, and the sync planner still requires parent folders to exist.
+- After sign-in, Kasane lists accessible My Drive folders tagged with its private `kasaneRoot` property. Users select a folder by ID or create a tagged folder in My Drive. Legacy untagged folders are not listed, but reconnect still opens the exact saved folder ID with its original client. Listing and creating setup folders are adapter-specific, not part of `storage.Provider`.
+- Until a folder is selected or created, the token stays in memory. Cancelling the chooser writes neither settings nor a keyring token. If Drive creates a folder but saving locally fails, Kasane offers that exact folder to retry without creating it again.
 - A root in a Shared Drive requires `Options.DriveID`. Without it, `Root` returns `ErrUnsupported` rather than pretending the root is a My Drive folder.
 - A shortcut, Workspace document, or a file with multiple parents cannot be the selected root.
 
@@ -71,7 +86,7 @@ This catches objects created during the initial listing.
 - `includeRemoved=true`, paging with `nextPageToken`, and `newStartPageToken` at the end are handled.
 - Empty, malformed, or expired cursors return `ErrCursorExpired`; the caller does a full listing and takes a fresh cursor.
 - A removed change is classified with `files.get`:
-  - 404 → `RemovalDeleted`
+  - 404 → `RemovalUnknown`: Drive does not distinguish a missing object from lost read access.
   - 403 → `RemovalUnshared`
   - still visible but outside the root → `RemovalMovedOut`
   - still visible under the root → an upsert of the current state
@@ -116,7 +131,7 @@ These require a disposable Google account and a registered desktop OAuth client;
 - [ ] Authorize through the system browser; verify the consent screen shows only `drive.file`.
 - [ ] Cancel the browser flow and confirm no token is saved.
 - [ ] Reconnect; verify repeated consent and refresh-token behavior.
-- [ ] Create a Kasane folder with `CreateFolder` or select a Picker-granted folder; confirm an unselected folder is not visible.
+- [ ] Create a Kasane folder, then sign in on a fresh profile with the same OAuth app and Google account. Confirm the folder is selectable and unrelated folders are not listed.
 - [ ] Upload and download a binary file; verify bytes and duplicate-name behavior.
 - [ ] Interrupt a resumable upload and resume it; verify the final bytes.
 - [ ] Move a file out of the selected root and confirm `RemovalMovedOut`; delete and unshare separately.
@@ -128,8 +143,9 @@ These require a disposable Google account and a registered desktop OAuth client;
 ## Current limits
 
 - No real Google account or live OAuth verification has been run in this orb.
-- Google Picker/native root selection and the OS keyring `TokenStore` implementation belong to the UI/credential work (#7/#12).
+- Selecting arbitrary existing Drive folders is not implemented. A Picker grant for a folder is not a guarantee that `drive.file` covers every existing descendant.
+- The OS keyring store is implemented and fake-backend tested, but the live desktop keyring (especially Linux Secret Service) needs a real desktop check.
 - Updates and deletes are intentionally blocked because Drive has no documented conditional contract.
 - Shared Drive support requires an explicit `DriveID`; shortcut resolution and Workspace export/import are not implemented.
 - Moved-out detection after restart can wait for a full listing because the known-object index is in memory.
-- The adapter is not wired into the app; it is a storage package consumed by the composition layer.
+- The connection flow is wired into the starter UI; the sync loop and history browser are not.
