@@ -62,6 +62,7 @@ func (s *fakeTokenStore) Delete(ctx context.Context) error {
 type fakeConnector struct {
 	mu              sync.Mutex
 	folders         []storage.Root
+	provider        storage.Provider
 	connectErr      error
 	disconnectErr   error
 	connectCalls    int
@@ -106,6 +107,10 @@ func (c *fakeConnector) OpenFolder(_ context.Context, _ drive.OAuthConfig, _ dri
 		}
 	}
 	return storage.Root{ID: id, Name: "Kasane"}, nil
+}
+
+func (c *fakeConnector) OpenProvider(_ context.Context, _ drive.OAuthConfig, _ drive.TokenStore, _ connectionConfig) (storage.Provider, error) {
+	return c.provider, nil
 }
 
 func (c *fakeConnector) Disconnect(ctx context.Context, store drive.TokenStore) error {

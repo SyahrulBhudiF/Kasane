@@ -187,13 +187,22 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 	}
 
 	replace := make(map[string]struct{}, len(plan.Actions))
+	ids := make(map[string]struct{}, len(plan.Actions))
 	for _, action := range plan.Actions {
+		ids[itemID(action)] = struct{}{}
 		if _, ok := replace[action.Path]; ok {
 			return fmt.Errorf("%w: duplicate action for %s", ErrPathBusy, action.Path)
 		}
 		replace[action.Path] = struct{}{}
 		if _, busy := e.runningPaths[action.Path]; busy {
 			return fmt.Errorf("%w: %s", ErrPathBusy, action.Path)
+		}
+	}
+	for _, action := range plan.Actions {
+		if dep := action.DependsOn; dep != "" {
+			if _, ok := ids[dep]; !ok && !e.state.Completed[dep] {
+				return fmt.Errorf("%w: missing dependency %s", ErrUnsupportedConflict, dep)
+			}
 		}
 	}
 
@@ -252,6 +261,9 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 		}
 	}
 	e.state.Items = next
+	if len(e.state.Completed) != 0 {
+		e.pruneCompletedLocked()
+	}
 	if err := e.saveLocked(); err != nil {
 		return err
 	}
@@ -455,6 +467,9 @@ func (e *Executor) schedule(ctx context.Context) time.Duration {
 		if _, busy := e.runningPaths[item.Action.Path]; busy {
 			continue
 		}
+		if dep := item.Action.DependsOn; dep != "" && !e.state.Completed[dep] {
+			continue
+		}
 		item.State = ItemRunning
 		item.Attempts++
 		item.NextAttempt = time.Time{}
@@ -484,10 +499,11 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		e.signal()
 		return
 	}
-	action := item.Action
+	queued := *item
+	action := queued.Action
 	e.mu.Unlock()
 
-	result := e.execute(ctx, *item)
+	result := e.execute(ctx, queued)
 
 	e.mu.Lock()
 	delete(e.running, id)
@@ -505,8 +521,15 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	}
 	switch {
 	case result.err == nil:
+		update := itemUpdate(*current)
+		update.State = ItemCommitted
+		if e.state.Completed == nil {
+			e.state.Completed = make(map[string]bool)
+		}
+		e.state.Completed[id] = true
 		e.removeItemLocked(id)
-		e.emitLocked(Update{ItemID: id, Path: action.Path, Kind: action.Kind, State: ItemCommitted, BytesDone: current.BytesDone, BytesTotal: current.BytesTotal, Attempts: current.Attempts})
+		e.pruneCompletedLocked()
+		e.emitLocked(update)
 	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
 		current.State = ItemQueued
 		current.NextAttempt = e.clock()
@@ -515,6 +538,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	case result.effectApplied:
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
+		e.blockDependentsLocked(id, "the conflict copy did not complete")
 		e.emitLocked(itemUpdate(*current))
 	case e.isRetryable(result.err) && current.Attempts < e.opts.MaxAttempts:
 		current.State = ItemRetryable
@@ -524,6 +548,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	default:
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
+		e.blockDependentsLocked(id, "the conflict copy did not complete")
 		e.emitLocked(itemUpdate(*current))
 	}
 	if err := e.saveLocked(); err != nil {
@@ -550,6 +575,32 @@ func (e *Executor) removeItemLocked(id string) {
 		}
 	}
 	e.state.Items = out
+}
+
+func (e *Executor) pruneCompletedLocked() {
+	needed := make(map[string]struct{})
+	for _, item := range e.state.Items {
+		if dep := item.Action.DependsOn; dep != "" {
+			needed[dep] = struct{}{}
+		}
+	}
+	for id := range e.state.Completed {
+		if _, ok := needed[id]; !ok {
+			delete(e.state.Completed, id)
+		}
+	}
+}
+
+func (e *Executor) blockDependentsLocked(id, reason string) {
+	for i := range e.state.Items {
+		item := &e.state.Items[i]
+		if item.Action.DependsOn != id || item.State == ItemBlocked || item.State == ItemCommitted {
+			continue
+		}
+		item.State = ItemBlocked
+		item.LastError = reason
+		e.emitLocked(itemUpdate(*item))
+	}
 }
 
 func (e *Executor) nextWaitLocked(now time.Time) time.Duration {
@@ -639,6 +690,10 @@ func actionBytesTotal(action Action) int64 {
 	case ActionDownload:
 		if action.Remote != nil {
 			return action.Remote.Size
+		}
+	case ActionCopyLocal:
+		if action.Local != nil {
+			return action.Local.Size
 		}
 	}
 	return 0

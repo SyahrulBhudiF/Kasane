@@ -53,7 +53,14 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 			}
 			plan.upload(conflict.Path, *facts.local, facts.remote, parent, ReasonResolutionKeepLocal)
 		case KeepRemote:
+			// Preserve the local edit as a copy before the remote version
+			// replaces the original path. This works without a conditional
+			// remote write, so Drive can offer it.
+			copyPath := conflictPath(conflict.Path, facts.local.Hash, localMap(input), remoteMap(input))
+			plan.copyLocal(*facts.local, copyPath, ReasonResolutionKeepRemote)
+			copyID := itemID(plan.Actions[len(plan.Actions)-1])
 			plan.download(conflict.Path, *facts.remote, facts.local, ReasonResolutionKeepRemote)
+			plan.Actions[len(plan.Actions)-1].DependsOn = copyID
 		case KeepBoth:
 			parent, err := uploadParent(input, conflict.Path)
 			if err != nil {
@@ -61,7 +68,9 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 			}
 			copyPath := conflictPath(conflict.Path, string(facts.remote.ID), localMap(input), remoteMap(input))
 			plan.download(copyPath, *facts.remote, nil, ReasonResolutionKeepBoth)
+			copyID := itemID(plan.Actions[len(plan.Actions)-1])
 			plan.upload(conflict.Path, *facts.local, facts.remote, parent, ReasonResolutionKeepBoth)
+			plan.Actions[len(plan.Actions)-1].DependsOn = copyID
 		}
 	case ConflictLocalDeletedRemoteChanged:
 		if facts.local != nil || facts.remote == nil {
@@ -75,7 +84,9 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 		case KeepBoth:
 			copyPath := conflictPath(conflict.Path, string(facts.remote.ID), localMap(input), remoteMap(input))
 			plan.download(copyPath, *facts.remote, nil, ReasonResolutionKeepBoth)
+			copyID := itemID(plan.Actions[len(plan.Actions)-1])
 			plan.deleteRemote(conflict.Path, *facts.remote, ReasonResolutionKeepBoth)
+			plan.Actions[len(plan.Actions)-1].DependsOn = copyID
 		}
 	case ConflictLocalChangedRemoteDeleted:
 		if facts.local == nil || facts.remote != nil {
@@ -106,7 +117,29 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 	default:
 		return Plan{}, fmt.Errorf("%w: unknown conflict kind", ErrUnsupportedConflict)
 	}
+	if err := checkResolutionCapabilities(input, plan); err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
+}
+
+// A resolution must not start an effect the provider cannot make conditional.
+// Drive advertises neither capability, so its conflicts stay untouched until
+// the user resolves them in Drive.
+func checkResolutionCapabilities(input Input, plan Plan) error {
+	for _, action := range plan.Actions {
+		switch action.Kind {
+		case ActionUpload:
+			if !action.Create && !input.Capabilities.ConditionalUpdate {
+				return fmt.Errorf("%w: this provider cannot safely replace a remote file", ErrUnsupportedConflict)
+			}
+		case ActionDeleteRemote:
+			if !input.Capabilities.ConditionalDelete {
+				return fmt.Errorf("%w: this provider cannot safely delete a remote file", ErrUnsupportedConflict)
+			}
+		}
+	}
+	return nil
 }
 
 type resolvedFacts struct {

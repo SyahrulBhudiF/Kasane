@@ -223,7 +223,7 @@ func tokenToOAuth(t Token) *oauth2.Token {
 // NewTokenClient loads the stored token and returns an HTTP client that adds a
 // fresh bearer token and refreshes it shortly before expiry. The client never
 // writes tokens to logs or configuration.
-func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore) (*http.Client, error) {
+func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore, expected TokenBinding) (*http.Client, error) {
 	cfg = cfg.normalized()
 	if store == nil {
 		return nil, fmt.Errorf("%w: token store is required", storage.ErrInvalidRequest)
@@ -234,6 +234,10 @@ func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore) (*ht
 	}
 	if err != nil {
 		return nil, fmt.Errorf("drive: load OAuth token: %w", err)
+	}
+	if tok.Binding.Provider != expected.Provider || tok.Binding.ClientID != expected.ClientID ||
+		tok.Binding.RootID != expected.RootID || (expected.ClientID != "" && cfg.ClientID != expected.ClientID) {
+		return nil, fmt.Errorf("%w: saved credential is not for this connection", storage.ErrAuthRequired)
 	}
 	baseToken := tokenToOAuth(tok)
 	sourceCtx := context.WithValue(ctx, oauth2.HTTPClient, cfg.HTTPClient)

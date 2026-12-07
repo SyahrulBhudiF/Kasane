@@ -247,6 +247,87 @@ func (p *flakyProvider) Write(ctx context.Context, req storage.WriteRequest) (st
 	return p.Provider.Write(ctx, req)
 }
 
+func TestExecutorKeepsBothCopiesBeforeOverwriting(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "doc.txt", []byte("local bytes"))
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	remote, err := p.Create(ctx, "root", "doc.txt", storage.KindFile, []byte("remote bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{
+		Local:        completeLocal(localEntryFromPath(t, localRoot, "doc.txt")),
+		Remote:       fixtureRemoteState(t, p),
+		Capabilities: fixture.FullCapabilities(),
+	}
+	conflict := requireConflict(t, BuildPlan(input), ConflictBothCreated, "doc.txt")
+	plan, err := Resolve(input, conflict, Resolution{Choice: KeepBoth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Actions) != 2 || plan.Actions[1].DependsOn == "" {
+		t.Fatalf("plan = %+v, want an ordered copy and overwrite", plan.Actions)
+	}
+	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
+	e := newTestExecutor(t, localRoot, p, store)
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	if status.Blocked != 0 {
+		t.Fatalf("status = %+v, want no blocked items", status)
+	}
+	if data, err := os.ReadFile(filepath.Join(localRoot, "doc.txt")); err != nil || string(data) != "local bytes" {
+		t.Fatalf("local original = %q, %v", data, err)
+	}
+	copyPath := plan.Actions[0].Path
+	if data, err := os.ReadFile(filepath.Join(localRoot, copyPath)); err != nil || string(data) != "remote bytes" {
+		t.Fatalf("local conflict copy = %q, %v; want the pre-overwrite remote bytes", data, err)
+	}
+	requireRemoteContent(t, p, remote.ID, "local bytes")
+	state, err := store.Load()
+	if err != nil || len(state.Items) != 0 || len(state.Completed) != 0 {
+		t.Fatalf("journal = %+v, %v; want no pending work or completed dependencies", state, err)
+	}
+}
+
+func TestExecutorKeepsLocalCopyBeforeRemoteOverwrite(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "doc.txt", []byte("local bytes"))
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	remote, err := p.Create(ctx, "root", "doc.txt", storage.KindFile, []byte("remote bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{
+		Local:        completeLocal(localEntryFromPath(t, localRoot, "doc.txt")),
+		Remote:       fixtureRemoteState(t, p),
+		Capabilities: fixture.FullCapabilities(),
+	}
+	conflict := requireConflict(t, BuildPlan(input), ConflictBothCreated, "doc.txt")
+	plan, err := Resolve(input, conflict, Resolution{Choice: KeepRemote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
+	e := newTestExecutor(t, localRoot, p, store)
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	if status := waitExecutor(t, e, 5*time.Second); status.Blocked != 0 {
+		t.Fatalf("status = %+v, want no blocked items", status)
+	}
+	if data, err := os.ReadFile(filepath.Join(localRoot, "doc.txt")); err != nil || string(data) != "remote bytes" {
+		t.Fatalf("local original = %q, %v; want the remote version", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(localRoot, plan.Actions[0].Path)); err != nil || string(data) != "local bytes" {
+		t.Fatalf("local conflict copy = %q, %v; want the pre-overwrite local bytes", data, err)
+	}
+	requireRemoteContent(t, p, remote.ID, "remote bytes")
+}
+
 func TestExecutorRetriesUpload(t *testing.T) {
 	localRoot := t.TempDir()
 	writeLocal(t, localRoot, "a.txt", []byte("retry"))

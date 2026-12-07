@@ -30,6 +30,8 @@ var (
 	ErrClosed = errors.New("sync: watcher closed")
 	// ErrStaleConflict means the facts a resolution was based on have changed.
 	ErrStaleConflict = errors.New("sync: conflict facts changed")
+	// ErrStalePreview means the approved plan differs from a fresh observation.
+	ErrStalePreview = errors.New("sync: preview changed")
 	// ErrObservationIncomplete means planning or resolution needs a complete
 	// local and remote observation.
 	ErrObservationIncomplete = errors.New("sync: observation incomplete")

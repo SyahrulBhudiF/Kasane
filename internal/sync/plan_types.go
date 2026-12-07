@@ -74,11 +74,13 @@ type RemoteState struct {
 }
 
 // Input is the data the planner compares. An empty Baseline means these paths
-// have no common ancestor yet.
+// have no common ancestor yet. Capabilities gate conflict resolutions that
+// would need a provider-enforced remote replacement or deletion.
 type Input struct {
-	Local    LocalState
-	Remote   RemoteState
-	Baseline Baseline
+	Local        LocalState
+	Remote       RemoteState
+	Baseline     Baseline
+	Capabilities storage.Capabilities
 }
 
 // LocalVersion is the part of a local entry that decides whether it changed.
@@ -124,6 +126,10 @@ const (
 	// ActionDeleteLocal deletes a local file after a confirmed remote
 	// deletion.
 	ActionDeleteLocal
+	// ActionCopyLocal copies a local file to another local path and keeps the
+	// source. It preserves the local version before a conflict resolution
+	// replaces it.
+	ActionCopyLocal
 )
 
 // ActionReason explains why the planner emitted an action.
@@ -153,8 +159,12 @@ type Action struct {
 	Remote         *RemoteEntry
 	ExpectedRemote storage.Revision
 	ExpectedLocal  *LocalVersion
-	Create         bool
-	Reason         ActionReason
+	// DependsOn names another action in the same plan that must commit
+	// before this one starts. Keep Both uses it to order the conflict copy
+	// ahead of the overwrite.
+	DependsOn string
+	Create    bool
+	Reason    ActionReason
 }
 
 // ConflictKind is the kind of disagreement the planner found.

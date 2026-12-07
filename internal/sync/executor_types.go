@@ -40,6 +40,9 @@ type ExecutorState struct {
 	Cursor   storage.Cursor `json:"cursor,omitempty"`
 	Items    []Item         `json:"items,omitempty"`
 	Baseline Baseline       `json:"baseline,omitempty"`
+	// Completed records dependencies that committed. A queued item with a
+	// DependsOn waits for its entry; the map is pruned when nothing needs it.
+	Completed map[string]bool `json:"completed,omitempty"`
 }
 
 // ItemState is the durable lifecycle of one queued effect.

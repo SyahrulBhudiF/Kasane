@@ -1,0 +1,330 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/syahrulbhudif/kasane/internal/storage"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
+)
+
+// folderSetup is a draft. Preview is read only; approval uses the durable
+// journal for this pair of roots.
+type folderSetup struct {
+	open, picking          bool
+	path, include, exclude string
+	plan                   *ksync.NewFilePreview
+	applying               bool
+	resolving              bool
+	progress               ksync.ExecutorStatus
+	control                ksync.TransferControl
+	total                  int
+	err                    string
+	cancel                 context.CancelFunc
+}
+
+func (s folderSetup) busy() bool { return s.picking || s.cancel != nil }
+
+func pickLocalFolder(parent *mygo.Window) (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: parent, Title: "Choose a local folder", Directory: true, ButtonLabel: "Select Folder",
+	})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+func (a *app) chooseLocalFolder() {
+	if a.status != statusConnected || a.folder.busy() {
+		return
+	}
+	a.folder.picking = true
+	done := make(chan struct{})
+	a.folderDone = done
+	go func() {
+		path, err := a.pickFolder(a.win)
+		if err == nil && path != "" {
+			path, err = selectedFolder(path, filepath.Dir(a.configPath))
+		}
+		a.publish(func() {
+			defer close(done)
+			a.folder.picking = false
+			if err != nil {
+				a.folder.open = true
+				a.folder.err = err.Error()
+				return
+			}
+			if path != "" {
+				a.folder.open, a.folder.path = true, path
+				a.folder.plan, a.folder.err = nil, ""
+			}
+		})
+	}()
+}
+
+func selectedFolder(path, profile string) (string, error) {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", errors.New("The folder could not be opened. Choose another folder.")
+	}
+	path, err = filepath.Abs(path)
+	if err != nil || path == filepath.VolumeName(path)+string(filepath.Separator) {
+		return "", errors.New("Choose a folder, not an entire drive.")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("The selection is not an accessible folder.")
+	}
+	privateDirs := []string{profile}
+	if cache, err := os.UserCacheDir(); err == nil {
+		privateDirs = append(privateDirs, filepath.Join(cache, "kasane"))
+	}
+	for _, private := range privateDirs {
+		privateInfo, _ := os.Stat(private)
+		if folderContains(private, info) || folderContains(path, privateInfo) {
+			return "", errors.New("Choose a folder that does not overlap Kasane’s settings or cache.")
+		}
+	}
+	return path, nil
+}
+
+// Walk ancestry by directory identity so a symlink or case alias does not
+// hide overlap with private app data.
+func folderContains(child string, ancestor os.FileInfo) bool {
+	if ancestor == nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(child); err == nil {
+		child = resolved
+	}
+	for {
+		if info, err := os.Stat(child); err == nil && os.SameFile(info, ancestor) {
+			return true
+		}
+		parent := filepath.Dir(child)
+		if parent == child {
+			return false
+		}
+		child = parent
+	}
+}
+
+type folderRun struct {
+	apply      bool
+	conflictID string
+	choice     ksync.Choice
+}
+
+func (a *app) previewFolder() { a.runFolder(folderRun{}) }
+
+func (a *app) transferFolder() { a.runFolder(folderRun{apply: true}) }
+
+func (a *app) resolveConflict(id string, choice ksync.Choice) {
+	a.runFolder(folderRun{apply: true, conflictID: id, choice: choice})
+}
+
+func (a *app) runFolder(run folderRun) {
+	s := &a.folder
+	if a.status != statusConnected || s.path == "" || s.busy() {
+		return
+	}
+	apply, resolve := run.apply, run.conflictID != ""
+	approved := s.plan
+	if apply && approved == nil {
+		return
+	}
+	if resolve {
+		if approved.Blocked {
+			return
+		}
+	} else if apply && (approved.Blocked || len(approved.Actions) == 0) {
+		return
+	}
+	cfg, oauth := a.cfg, a.connectionOAuth()
+	profile := filepath.Dir(a.configPath)
+	pairID := fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Provider+"\x00"+cfg.RootID+"\x00"+s.path)))
+	journal := ksync.NewFileStore(filepath.Join(profile, "sync", pairID+".json"))
+	local := ksync.RootConfig{ID: ksync.RootID(pairID), Path: s.path, Rules: ksync.Rules{
+		Include: ruleLines(s.include), Exclude: ruleLines(s.exclude),
+	}}
+	if err := local.Rules.Validate(); err != nil {
+		s.plan, s.err = nil, "Check the folder rules: "+err.Error()
+		return
+	}
+	if !apply {
+		s.plan = nil
+	}
+	s.err = ""
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if apply {
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+	}
+	done := make(chan struct{})
+	a.folderDone = done
+	s.cancel, s.applying, s.resolving = cancel, apply, resolve
+	s.progress, s.total = ksync.ExecutorStatus{}, 0
+	s.control = ksync.TransferControl{}
+	if apply && !resolve {
+		s.total = len(approved.Actions)
+	}
+	go func() {
+		defer cancel()
+		var plan ksync.NewFilePreview
+		var result ksync.SyncResult
+		path, err := selectedFolder(local.Path, profile)
+		if err == nil && path != local.Path {
+			err = ksync.ErrRootReplaced
+		}
+		if err == nil {
+			var provider storage.Provider
+			provider, err = a.connector.OpenProvider(ctx, oauth, a.store, cfg)
+			if err == nil {
+				progress := func(status ksync.ExecutorStatus) {
+					a.publish(func() {
+						if a.folderDone == done && s.open && s.applying {
+							s.progress = status
+						}
+					})
+				}
+				control := func(control ksync.TransferControl) {
+					a.publish(func() {
+						if a.folderDone == done && s.open && s.applying {
+							s.control = control
+						}
+					})
+				}
+				switch {
+				case resolve:
+					result, err = ksync.ApplyNewFileResolution(ctx, *approved, run.conflictID, run.choice, provider, journal, progress, control)
+				case apply:
+					result, err = ksync.ApplyNewFilePreview(ctx, *approved, provider, journal, progress, control)
+				default:
+					plan, err = ksync.PreviewNewFiles(ctx, local, provider, journal)
+				}
+			}
+		}
+		a.publish(func() {
+			defer close(done)
+			s.cancel, s.applying, s.resolving, s.control = nil, false, false, ksync.TransferControl{}
+			if !s.open {
+				a.closeFolderSetup()
+				return
+			}
+			if err != nil {
+				s.err = previewError(err)
+				if apply && (errors.Is(err, ksync.ErrStalePreview) || errors.Is(err, ksync.ErrStaleConflict)) {
+					s.plan = nil
+				}
+				if apply && (result.Transfers.Blocked > 0 || result.Transfers.Queued > 0 || result.Transfers.Running > 0 || result.Transfers.Retryable > 0) {
+					s.err = previewError(ksync.ErrPendingTransfers)
+				}
+				if errors.Is(err, storage.ErrAuthRequired) {
+					a.status = statusReconnect
+				}
+				return
+			}
+			if apply {
+				if result.Transfers.Blocked != 0 {
+					s.err = fmt.Sprintf("%d transfers could not finish. Kasane kept them in the local journal and won’t replay them without a safety check.", result.Transfers.Blocked)
+					return
+				}
+				a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude}
+				if resolve {
+					a.recordActivity(fmt.Sprintf("Conflict resolved. New transfers: %d.", len(result.Plan.Actions)))
+				} else {
+					a.recordActivity(fmt.Sprintf("New files transferred: %d. Conflicts left untouched: %d.", len(result.Plan.Actions), len(result.Plan.Conflicts)))
+				}
+				a.closeFolderSetup()
+				return
+			}
+			s.plan = &plan
+		})
+	}()
+}
+
+func (a *app) toggleFolderPause() {
+	s := &a.folder
+	if !s.applying {
+		return
+	}
+	pause, resume := s.control.Pause, s.control.Resume
+	pausing := !s.progress.Paused
+	if pausing && pause == nil || !pausing && resume == nil {
+		return
+	}
+	go func() {
+		var err error
+		if pausing {
+			err = pause()
+		} else {
+			err = resume()
+		}
+		if err != nil {
+			a.publish(func() {
+				if s.open && s.applying {
+					s.err = "Could not pause or resume this transfer. Stop it and preview again."
+				}
+			})
+		}
+	}()
+}
+
+func (a *app) closeFolderSetup() {
+	s := &a.folder
+	s.open = false
+	if s.cancel != nil {
+		s.cancel()
+		return
+	}
+	*s = folderSetup{}
+}
+
+func ruleLines(value string) []string {
+	var rules []string
+	for line := range strings.SplitSeq(value, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			rules = append(rules, line)
+		}
+	}
+	return rules
+}
+
+func previewError(err error) string {
+	switch {
+	case errors.Is(err, ksync.ErrStalePreview):
+		return "The folders changed after preview. Nothing was transferred. Preview again to review the new changes."
+	case errors.Is(err, ksync.ErrStaleConflict):
+		return "The conflict changed after you reviewed it. Nothing was written. Preview again to see the current files."
+	case errors.Is(err, ksync.ErrUnsupportedConflict):
+		return "This storage can’t safely replace or delete that remote file. Choose another action, or resolve the file in storage."
+	case errors.Is(err, ksync.ErrAmbiguousRemote):
+		return "More than one remote file has this name. Rename or remove the duplicate in storage, then preview again."
+	case errors.Is(err, ksync.ErrLocalChanged):
+		return "A local file changed during the transfer. Nothing was replaced; preview again."
+	case errors.Is(err, ksync.ErrPendingTransfers):
+		return "This pair has unfinished transfers. Kasane won’t replay them until it can verify the previous outcome."
+	case errors.Is(err, ksync.ErrQueueFull):
+		return "Too many files for one transfer. Narrow the Include or Ignore rules and preview again."
+	case errors.Is(err, storage.ErrAuthRequired):
+		return "Close the preview and reconnect Google Drive to continue."
+	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):
+		return "Google Drive is temporarily unavailable. Check your connection and try Preview sync again."
+	case errors.Is(err, storage.ErrNotVisible), errors.Is(err, storage.ErrNotFound):
+		return "The connected Drive folder is no longer accessible. Check your account and folder access."
+	case errors.Is(err, ksync.ErrRootReplaced), errors.Is(err, ksync.ErrRootUnavailable), errors.Is(err, os.ErrNotExist):
+		return "The local folder is no longer available. Choose it again before previewing."
+	default:
+		return "Could not preview these folders. Check folder access or choose another local folder."
+	}
+}

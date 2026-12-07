@@ -31,9 +31,10 @@ func TestTwoClientsConflictResolution(t *testing.T) {
 	// B edits against the same baseline but observes A's rev2.
 	bLocal := localFile("doc.txt", "hB", 3)
 	bInput := Input{
-		Local:    completeLocal(bLocal),
-		Remote:   completeRemote(aRemote),
-		Baseline: baseline,
+		Local:        completeLocal(bLocal),
+		Remote:       completeRemote(aRemote),
+		Baseline:     baseline,
+		Capabilities: fullResolutionCapabilities,
 	}
 	bPlan := BuildPlan(bInput)
 	bConflict := requireConflict(t, bPlan, ConflictEditEdit, "doc.txt")

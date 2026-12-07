@@ -28,6 +28,7 @@ type driveSignIn struct {
 type connector interface {
 	SignIn(ctx context.Context, oauth drive.OAuthConfig, discover bool) (driveSignIn, error)
 	OpenFolder(ctx context.Context, oauth drive.OAuthConfig, token drive.Token, id storage.ObjectID, name, driveID string) (storage.Root, error)
+	OpenProvider(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig) (storage.Provider, error)
 	Disconnect(ctx context.Context, store drive.TokenStore) error
 }
 
@@ -77,6 +78,17 @@ func (c driveConnector) OpenFolder(ctx context.Context, oauth drive.OAuthConfig,
 		return storage.Root{}, fmt.Errorf("open Drive folder: %w", err)
 	}
 	return root, nil
+}
+
+func (c driveConnector) OpenProvider(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig) (storage.Provider, error) {
+	id := storage.ObjectID(cfg.RootID)
+	client, err := drive.NewTokenClient(ctx, oauth, store, drive.TokenBinding{
+		Provider: cfg.Provider, ClientID: cfg.ClientID, RootID: cfg.RootID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return drive.New(drive.Options{RootID: id, DriveID: cfg.DriveID, HTTPClient: client})
 }
 
 func (c driveConnector) Disconnect(ctx context.Context, store drive.TokenStore) error {

@@ -180,34 +180,6 @@ func TestExecutorCreateDownloadDoesNotReplaceNewLocalFile(t *testing.T) {
 	}
 }
 
-func TestExecutorBlocksKeepBothUntilCopyOrderingIsSupported(t *testing.T) {
-	localRoot := t.TempDir()
-	writeLocal(t, localRoot, "b.txt", []byte("local!"))
-	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
-	obj, err := p.Write(context.Background(), storage.WriteRequest{
-		UploadRequest: storage.UploadRequest{Parent: "root", Name: "b.txt", Precondition: storage.MustNotExist, Size: 6},
-		Content:       strings.NewReader("remote"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	input, discover := planForLocal(t, localRoot, "b.txt", fixtureRemoteState(t, p))
-	conflict := requireConflict(t, discover, ConflictBothCreated, "b.txt")
-	plan, err := Resolve(input, conflict, Resolution{Choice: KeepBoth})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
-	if err := e.Submit(plan, input); err != nil {
-		t.Fatal(err)
-	}
-	status := waitExecutor(t, e, 5*time.Second)
-	requireRemoteContent(t, p, obj.ID, "remote")
-	if status.Blocked != 2 {
-		t.Fatalf("blocked transfers = %d, want both unordered actions blocked", status.Blocked)
-	}
-}
-
 type unknownOutcomeProvider struct {
 	storage.Provider
 	once stdsync.Once

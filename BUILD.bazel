@@ -12,6 +12,8 @@ go_library(
         "connection_config.go",
         "crash.go",
         "diagnostics.go",
+        "folder_preview_view.go",
+        "folder_setup.go",
         "main.go",
         "overview.go",
     ],
@@ -20,6 +22,7 @@ go_library(
     deps = [
         "//internal/drive",
         "//internal/storage",
+        "//internal/sync",
         "@com_github_egoist_mygo//:mygo",
         "@com_github_egoist_mygo//ui",
     ],
@@ -37,11 +40,14 @@ go_test(
         "app_test.go",
         "connection_config_test.go",
         "crash_test.go",
+        "folder_setup_test.go",
     ],
     embed = [":kasane_lib"],
     deps = [
         "//internal/drive",
         "//internal/storage",
+        "//internal/storage/fixture",
+        "@com_github_egoist_mygo//:mygo",
         "@com_github_egoist_mygo//ui",
     ],
 )

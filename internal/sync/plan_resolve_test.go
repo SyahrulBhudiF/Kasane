@@ -8,13 +8,16 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
+var fullResolutionCapabilities = storage.Capabilities{ConditionalUpdate: true, ConditionalDelete: true}
+
 func editEditInput(t *testing.T) (Input, Conflict) {
 	baseLocal := localFile("doc.txt", "h1", 3)
 	baseRemote := remoteFile("doc.txt", "r1", "rev1", "h1", 3)
 	input := Input{
-		Local:    completeLocal(localFile("doc.txt", "h2", 3)),
-		Remote:   completeRemote(remoteFile("doc.txt", "r1", "rev2", "h3", 3)),
-		Baseline: Baseline{"doc.txt": baseFor(baseLocal, baseRemote)},
+		Local:        completeLocal(localFile("doc.txt", "h2", 3)),
+		Remote:       completeRemote(remoteFile("doc.txt", "r1", "rev2", "h3", 3)),
+		Baseline:     Baseline{"doc.txt": baseFor(baseLocal, baseRemote)},
+		Capabilities: fullResolutionCapabilities,
 	}
 	plan := BuildPlan(input)
 	return input, requireConflict(t, plan, ConflictEditEdit, "doc.txt")
@@ -41,9 +44,18 @@ func TestResolveKeepRemote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	action := requireAction(t, plan, ActionDownload, "doc.txt")
-	if action.Create || action.ExpectedLocal == nil || action.ExpectedLocal.Hash != "h2" {
+	if len(plan.Actions) != 2 {
+		t.Fatalf("actions = %+v, want local copy then download", plan.Actions)
+	}
+	copyAction, action := plan.Actions[0], plan.Actions[1]
+	if copyAction.Kind != ActionCopyLocal || copyAction.Path == "doc.txt" || !strings.Contains(copyAction.Path, ".conflict-") {
+		t.Errorf("first action = %+v, want a local conflict copy", copyAction)
+	}
+	if action.Kind != ActionDownload || action.Create || action.ExpectedLocal == nil || action.ExpectedLocal.Hash != "h2" {
 		t.Errorf("action = %+v, want overwrite with local precondition h2", action)
+	}
+	if action.DependsOn != itemID(copyAction) {
+		t.Errorf("download dependency = %q, want %q", action.DependsOn, itemID(copyAction))
 	}
 	if action.Remote == nil || action.Remote.Revision != "rev2" {
 		t.Errorf("remote = %+v, want rev2", action.Remote)
@@ -217,9 +229,10 @@ func TestResolveEditDelete(t *testing.T) {
 
 	t.Run("local deleted remote changed", func(t *testing.T) {
 		input := Input{
-			Local:    LocalState{State: StateComplete, Removals: []LocalRemoval{{Path: "doc.txt", Reason: RemovedDeleted}}},
-			Remote:   completeRemote(remoteFile("doc.txt", "r1", "rev2", "h2", 1)),
-			Baseline: base,
+			Local:        LocalState{State: StateComplete, Removals: []LocalRemoval{{Path: "doc.txt", Reason: RemovedDeleted}}},
+			Remote:       completeRemote(remoteFile("doc.txt", "r1", "rev2", "h2", 1)),
+			Baseline:     base,
+			Capabilities: fullResolutionCapabilities,
 		}
 		conflict := requireConflict(t, BuildPlan(input), ConflictLocalDeletedRemoteChanged, "doc.txt")
 
@@ -258,9 +271,10 @@ func TestResolveEditDelete(t *testing.T) {
 
 	t.Run("local changed remote deleted", func(t *testing.T) {
 		input := Input{
-			Local:    completeLocal(localFile("doc.txt", "h2", 1)),
-			Remote:   RemoteState{State: StateComplete, RootID: "root", Removals: []RemoteRemoval{{Path: "doc.txt", Reason: storage.RemovalDeleted}}},
-			Baseline: base,
+			Local:        completeLocal(localFile("doc.txt", "h2", 1)),
+			Remote:       RemoteState{State: StateComplete, RootID: "root", Removals: []RemoteRemoval{{Path: "doc.txt", Reason: storage.RemovalDeleted}}},
+			Baseline:     base,
+			Capabilities: fullResolutionCapabilities,
 		}
 		conflict := requireConflict(t, BuildPlan(input), ConflictLocalChangedRemoteDeleted, "doc.txt")
 

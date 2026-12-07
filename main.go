@@ -8,6 +8,9 @@ import (
 )
 
 func main() {
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
 	mygo.App.WhenReady(func() {
 		configureCrashLog()
 		a := newApp(appOptions{})
@@ -18,6 +21,11 @@ func main() {
 			MinWidth:  760,
 			MinHeight: 580,
 			Content:   ui.View(a.view),
+		})
+		a.win.OnClosed(func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.closeFolderSetup()
 		})
 		a.start()
 	})

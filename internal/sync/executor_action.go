@@ -29,9 +29,9 @@ func (e *Executor) execute(ctx context.Context, item Item) executionResult {
 	if err := e.checkTransferPath(item.Action.Path); err != nil {
 		return failure(err)
 	}
-	if action := item.Action; action.Reason == ReasonResolutionKeepBoth && !(action.Kind == ActionUpload && action.Create) {
-		// The queue cannot yet make the second action depend on a durable
-		// conflict copy. Do not run either half of that resolution separately.
+	if action := item.Action; action.Reason == ReasonResolutionKeepBoth && action.DependsOn == "" && !action.Create {
+		// A replacement without a durable conflict copy could lose the
+		// remote version. A create is safe on its own.
 		return failure(fmt.Errorf("%w: keep both requires an ordered conflict copy", ErrUnsupportedConflict))
 	}
 	switch item.Action.Kind {
@@ -43,6 +43,8 @@ func (e *Executor) execute(ctx context.Context, item Item) executionResult {
 		return e.executeDeleteRemote(ctx, item)
 	case ActionDeleteLocal:
 		return e.executeDeleteLocal(ctx, item)
+	case ActionCopyLocal:
+		return e.executeCopyLocal(ctx, item)
 	default:
 		return failure(fmt.Errorf("%w: unknown action", ErrUnsupportedConflict))
 	}
@@ -376,6 +378,100 @@ func (e *Executor) verifyDownloadDestination(action Action) error {
 		return ErrLocalChanged
 	}
 	return nil
+}
+
+// executeCopyLocal preserves a local file under a new name. It reads the
+// source once, verifies the bytes and the source identity, then publishes the
+// copy with a create-only link so an existing destination is never replaced.
+func (e *Executor) executeCopyLocal(ctx context.Context, item Item) executionResult {
+	action := item.Action
+	if action.Local == nil || action.Local.Path == "" || action.Path == "" || action.Path == action.Local.Path {
+		return failure(fmt.Errorf("%w: local copy needs distinct source and destination", ErrUnsupportedConflict))
+	}
+	if err := e.checkTransferPath(action.Local.Path); err != nil {
+		return failure(err)
+	}
+	if err := e.checkTransferPath(action.Path); err != nil {
+		return failure(err)
+	}
+	info, err := e.root.Lstat(action.Local.Path)
+	if err != nil {
+		return failure(err)
+	}
+	hash, size, err := hashFile(e.root, action.Local.Path)
+	if err != nil {
+		return failure(err)
+	}
+	if !matchesLocal(action.ExpectedLocal, info, hash) {
+		return failure(ErrLocalChanged)
+	}
+	src, err := e.root.Open(action.Local.Path)
+	if err != nil {
+		return failure(err)
+	}
+	defer src.Close()
+
+	tempRel := downloadTempPath(item.ID, action.Path)
+	tmp, err := e.root.OpenFile(tempRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return failure(err)
+	}
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = e.root.Remove(tempRel)
+	}
+	h := sha256.New()
+	buf := make([]byte, 64*1024)
+	var written int64
+	for {
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return failure(err)
+		}
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			if _, err := tmp.Write(buf[:n]); err != nil {
+				cleanup()
+				return failure(err)
+			}
+			_, _ = h.Write(buf[:n])
+			written += int64(n)
+			_ = e.progress(item.ID, written, size, false)
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			cleanup()
+			return failure(readErr)
+		}
+	}
+	if written != size || hex.EncodeToString(h.Sum(nil)) != hash {
+		cleanup()
+		return failure(ErrLocalChanged)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return failure(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = e.root.Remove(tempRel)
+		return failure(err)
+	}
+	after, err := e.root.Lstat(action.Local.Path)
+	if err != nil || !matchesLocal(action.ExpectedLocal, after, hash) {
+		_ = e.root.Remove(tempRel)
+		return failure(ErrLocalChanged)
+	}
+	if err := e.root.Link(tempRel, action.Path); err != nil {
+		_ = e.root.Remove(tempRel)
+		if errors.Is(err, fs.ErrExist) {
+			return failure(ErrLocalChanged)
+		}
+		return failure(err)
+	}
+	_ = e.root.Remove(tempRel)
+	return executionResult{effectApplied: true}
 }
 
 func (e *Executor) executeDeleteRemote(ctx context.Context, item Item) executionResult {

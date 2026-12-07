@@ -248,7 +248,12 @@ func TestTokenRefresh(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer api.Close()
-	client, err := NewTokenClient(context.Background(), f.config(), store)
+	wrongRoot := binding
+	wrongRoot.RootID = "another-root"
+	if _, err := NewTokenClient(context.Background(), f.config(), store, wrongRoot); !errors.Is(err, storage.ErrAuthRequired) {
+		t.Fatalf("wrong root = %v, want authentication required", err)
+	}
+	client, err := NewTokenClient(context.Background(), f.config(), store, binding)
 	if err != nil {
 		t.Fatalf("NewTokenClient: %v", err)
 	}
@@ -273,7 +278,7 @@ func TestTokenRefresh(t *testing.T) {
 
 func TestNoTokenRequiresConnection(t *testing.T) {
 	f := newOAuthFake(t)
-	if _, err := NewTokenClient(context.Background(), f.config(), &memoryStore{}); !errors.Is(err, storage.ErrAuthRequired) {
+	if _, err := NewTokenClient(context.Background(), f.config(), &memoryStore{}, TokenBinding{}); !errors.Is(err, storage.ErrAuthRequired) {
 		t.Fatalf("no token = %v", err)
 	}
 }
@@ -308,7 +313,7 @@ func TestRefreshFailureRequiresReconnect(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer api.Close()
-	client, err := NewTokenClient(context.Background(), f.config(), store)
+	client, err := NewTokenClient(context.Background(), f.config(), store, TokenBinding{})
 	if err != nil {
 		t.Fatalf("NewTokenClient: %v", err)
 	}
@@ -342,7 +347,7 @@ func TestExpiredTokenWithoutRefresh(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer api.Close()
-	client, err := NewTokenClient(context.Background(), f.config(), store)
+	client, err := NewTokenClient(context.Background(), f.config(), store, TokenBinding{})
 	if err != nil {
 		t.Fatalf("NewTokenClient: %v", err)
 	}

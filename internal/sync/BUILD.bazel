@@ -23,6 +23,7 @@ go_library(
         "rules.go",
         "scan.go",
         "sync_pass.go",
+        "sync_preview.go",
         "types.go",
         "watch_flush.go",
         "watch_loop.go",

@@ -150,4 +150,4 @@ These require a disposable Google account and a registered desktop OAuth client;
 - Updates and deletes are intentionally blocked because Drive has no documented conditional contract.
 - Shared Drive support requires an explicit `DriveID`; shortcut resolution and Workspace export/import are not implemented.
 - Moved-out detection after restart can wait for a full listing because the known-object index is in memory.
-- The connection flow is wired into the starter UI; the sync loop and history browser are not.
+- The desktop can preview, run, pause, and resume a one-time create-only transfer. It can resolve a conflict with **Keep remote**, which writes a local conflict copy before downloading the remote bytes. **Keep local** and **Keep both** are disabled because Drive has no documented conditional update/delete; resolve those files in Drive. Continuous watching and the history browser are not wired. An unfinished transfer remains in the local journal rather than being replayed automatically.

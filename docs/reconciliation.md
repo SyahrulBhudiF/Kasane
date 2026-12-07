@@ -7,6 +7,7 @@
 - `LocalState`: `State` (`Complete`, `Partial`, `Unavailable`), `Entries`, `Removals` (`RemovedDeleted`, `RemovedExcluded`, `RemovedUnavailable`), and `Problems`.
 - `RemoteState`: `State`, `Entries` with provider `ID` and `Revision`, `Removals` with the provider's `RemovalReason`, and `Problems`.
 - `Baseline`: the last common state per path, with a `LocalVersion` and `RemoteVersion`.
+- `Capabilities`: the provider's `ConditionalUpdate` and `ConditionalDelete` flags. `Resolve` refuses an effect the provider cannot enforce.
 - Optional `Hash` values on both sides. When both are present, equal hashes mean equal content even if metadata differs. Without hashes, local comparisons use `FileID`, size, and mtime; remote comparisons use `ID`, revision, and size.
 
 A `Partial` or `Unavailable` observation blocks the plan with no actions. The executor waits for a complete scan; absence is not evidence of deletion.
@@ -66,14 +67,16 @@ The executor verifies these preconditions before reading, writing, or deleting. 
 
 `Resolve(input, conflict, Resolution{Choice})` revalidates the conflict's local, remote, and base facts against `input`. It returns `ErrStaleConflict` if any changed and `ErrObservationIncomplete` for partial or unavailable inputs.
 
-- `KeepLocal`: upload the local content over the remote path, or delete the remote path when the local side deleted it.
-- `KeepRemote`: download the remote content over the local path, or delete the local path when the remote side deleted it.
+- `KeepLocal`: upload the local content over the remote path, or delete the remote path when the local side deleted it. Replacement needs `ConditionalUpdate`; deletion needs `ConditionalDelete`.
+- `KeepRemote`: copy the local file to a deterministic `name.conflict-<hash>` path first, then download the remote content over the original local path. This writes only locally, so it works when the provider has no conditional remote writes. When the local side already deleted the path, there is nothing to copy.
 - `KeepBoth`:
-  - Both sides have content: download the remote content to a deterministic `name.conflict-<hash>` path first, then upload the local content to the original path.
-  - Local deleted, remote changed: download the remote content to the conflict path, then delete the remote original.
+  - Both sides have content: download the remote content to the conflict path first, then upload the local content to the original path. The upload depends on the copy and needs `ConditionalUpdate`.
+  - Local deleted, remote changed: download the remote content to the conflict path, then delete the remote original. The delete needs `ConditionalDelete`.
   - Local changed, remote deleted: upload the local content at the original path; the deleted remote has no bytes to preserve.
 
-Conflict copy names use a short hash of the remote ID and a numeric suffix if the name is already taken on either side. The planner lists the copy before the dependent mutation, but the executor blocks both actions until it can guarantee that the copy is durably committed first. The single-action `KeepBoth` upload after a remote deletion still runs.
+`Resolve` rejects an effect whose capability is missing with `ErrUnsupportedConflict` before any queue write. Google Drive advertises neither conditional capability, so its Keep local and Keep both choices stay disabled; Keep remote remains available because it preserves the local bytes and never writes the remote object.
+
+Conflict copy names use a short hash of the remote ID (Keep both) or the local content hash (Keep remote), plus a numeric suffix if the name is already taken on either side. The dependent action carries `DependsOn` with the copy's durable item ID. The executor records the copy in `ExecutorState.Completed` and will not start the dependent mutation until that entry is committed. If the copy fails, the dependent is blocked instead of running alone.
 
 Type changes and duplicate remote names require manual resolution (`ErrUnsupportedConflict`, `ErrAmbiguousRemote`); the planner does not guess.
 

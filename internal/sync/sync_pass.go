@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"os"
+	"reflect"
+	"time"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
@@ -14,23 +16,91 @@ type SyncResult struct {
 	Transfers ExecutorStatus
 }
 
+// TransferControl pauses or resumes scheduling. Running transfers finish to a
+// checkpoint; queued work stays in the durable journal.
+type TransferControl struct {
+	Pause  func() error
+	Resume func() error
+}
+
 // SyncNewFiles makes one full observation of a selected local/remote pair and
 // runs only new-file transfers. The caller must serialize passes and dedicate
 // a store outside the synced tree to this specific root pairing. Pending work
 // from a previous pass is left intact until it can be revalidated for replay.
-func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (result SyncResult, _ error) {
-	if err := (Config{Version: ConfigVersion, Roots: []RootConfig{local}}).Validate(); err != nil {
-		return result, err
+func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (SyncResult, error) {
+	return applyPass(ctx, local, provider, store, applyOptions{
+		decide: func(input Input) (Plan, error) { return newFilePlan(input), nil },
+	})
+}
+
+// ApplyNewFilePreview runs only the create-only plan the user reviewed. A
+// changed observation aborts before starting the executor or saving its queue.
+// If provided, progress receives periodic snapshots on the caller's goroutine
+// and control receives pause/resume handles once the queue is durable.
+func ApplyNewFilePreview(ctx context.Context, preview NewFilePreview, provider storage.Provider, store Store, progress func(ExecutorStatus), control func(TransferControl)) (SyncResult, error) {
+	if preview.Plan.Blocked || preview.info == nil {
+		return SyncResult{}, ErrObservationIncomplete
 	}
-	matcher, err := CompileRules(local.Rules)
-	if err != nil {
-		return result, err
+	return applyPass(ctx, preview.local, provider, store, applyOptions{
+		expected: preview.info,
+		decide: func(input Input) (Plan, error) {
+			plan := newFilePlan(input)
+			if input.Remote.RootID != preview.remote || !reflect.DeepEqual(plan, preview.Plan) {
+				return Plan{}, ErrStalePreview
+			}
+			return plan, nil
+		},
+		progress: progress,
+		control:  control,
+	})
+}
+
+// ApplyNewFileResolution re-observes the pair, finds the same conflict, and
+// applies only the chosen resolution. Any changed fact returns ErrStaleConflict
+// before the queue is written.
+func ApplyNewFileResolution(ctx context.Context, preview NewFilePreview, conflictID string, choice Choice, provider storage.Provider, store Store, progress func(ExecutorStatus), control func(TransferControl)) (SyncResult, error) {
+	if preview.info == nil {
+		return SyncResult{}, ErrObservationIncomplete
 	}
+	return applyPass(ctx, preview.local, provider, store, applyOptions{
+		expected: preview.info,
+		decide: func(input Input) (Plan, error) {
+			if input.Remote.RootID != preview.remote {
+				return Plan{}, ErrStaleConflict
+			}
+			for _, conflict := range BuildPlan(input).Conflicts {
+				if conflict.ID == conflictID {
+					return Resolve(input, conflict, Resolution{Choice: choice})
+				}
+			}
+			return Plan{}, ErrStaleConflict
+		},
+		progress: progress,
+		control:  control,
+	})
+}
+
+type applyOptions struct {
+	expected os.FileInfo
+	decide   func(Input) (Plan, error)
+	progress func(ExecutorStatus)
+	control  func(TransferControl)
+}
+
+func applyPass(ctx context.Context, local RootConfig, provider storage.Provider, store Store, opts applyOptions) (result SyncResult, _ error) {
 	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store})
 	if err != nil {
 		return result, err
 	}
 	defer func() {
+		// A one-shot pass owns no durable worker. If it ended paused with
+		// nothing left, the flag must not make the next preview look blocked.
+		e.mu.Lock()
+		paused, empty := e.state.Paused, len(e.state.Items) == 0
+		e.mu.Unlock()
+		if paused && empty {
+			_ = e.Resume()
+		}
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
@@ -38,73 +108,53 @@ func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provid
 		return result, ErrPendingTransfers
 	}
 	if e.state.Paused {
-		return result, nil
+		if err := e.Resume(); err != nil {
+			return result, err
+		}
 	}
-	selected, err := e.root.Stat(".")
+	if opts.expected != nil {
+		info, err := e.root.Stat(".")
+		if err != nil || !os.SameFile(info, opts.expected) {
+			return result, ErrRootReplaced
+		}
+	}
+	input, err := observeNewFiles(ctx, e.root, local, provider, e.Baseline())
 	if err != nil {
 		return result, err
 	}
-	if fingerprint := rootFingerprint(selected); local.Fingerprint != "" && fingerprint != "" && fingerprint != local.Fingerprint {
-		return result, ErrRootReplaced
-	}
-	observed, err := scanTree(ctx, e.root, matcher, "", ".")
+	plan, err := opts.decide(input)
 	if err != nil {
 		return result, err
 	}
-	if observed.partial {
-		result.Plan = blockedPlan("local inventory is partial")
+	result.Plan = plan
+	if plan.Blocked {
 		return result, nil
 	}
 	if err := e.Start(ctx); err != nil {
 		return result, err
 	}
-	remote, err := listRemote(ctx, provider, e.remote.ID, matcher)
-	if err != nil {
-		return result, err
+	if e.remote.ID != input.Remote.RootID {
+		return result, storage.ErrNotVisible
 	}
-	current, err := os.Stat(local.Path)
-	if err != nil {
-		return result, err
-	}
-	if !os.SameFile(selected, current) {
-		return result, ErrRootReplaced
-	}
-	input := Input{
-		Local:    LocalState{State: StateComplete, Problems: observed.problems},
-		Remote:   remote,
-		Baseline: e.Baseline(),
-	}
-	for rel, entry := range observed.entries {
-		input.Local.Entries = append(input.Local.Entries, LocalEntry{
-			Path: rel, Kind: entry.Kind, Size: entry.Size, FileID: entry.FileID, ModTime: entry.ModTime,
-		})
-	}
-	for _, entry := range remote.Entries {
-		if !matcher.Includes(entry.Path, entry.Kind) {
-			input.Local.Removals = append(input.Local.Removals, LocalRemoval{Path: entry.Path, Reason: RemovedExcluded})
-		}
-	}
-	plan := BuildPlan(input)
-	creates := plan.Actions[:0]
-	for _, action := range plan.Actions {
-		if action.Create && (action.Kind == ActionUpload || action.Kind == ActionDownload) {
-			creates = append(creates, action)
-		} else {
-			plan.skip(action.Path, SkipUnsupported, "this sync pass only creates new files")
-		}
-	}
-	plan.Actions = creates
-	sortPlan(&plan)
-	result.Plan = plan
 	if err := e.Submit(plan, input); err != nil {
 		return result, err
+	}
+	if opts.control != nil {
+		opts.control(TransferControl{Pause: e.Pause, Resume: e.Resume})
+	}
+	var tick <-chan time.Time
+	if opts.progress != nil {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		tick = ticker.C
+		opts.progress(e.Status())
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		// Progress events may come in for each chunk; copy the full status
-		// only at the end, not once per event.
+		// Progress events may come in for each chunk. Don't copy the full
+		// status for every event.
 		e.mu.Lock()
 		fatal, active := e.fatal, false
 		for _, item := range e.state.Items {
@@ -120,6 +170,8 @@ func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provid
 		select {
 		case <-ctx.Done():
 			return result, ctx.Err()
+		case <-tick:
+			opts.progress(e.Status())
 		case <-e.Updates():
 		}
 	}

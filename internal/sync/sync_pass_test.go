@@ -194,3 +194,36 @@ func TestSyncNewFilesStopsWhenJournalCannotCheckpoint(t *testing.T) {
 		t.Fatalf("remote root = %+v, %v; upload ran without a checkpoint", page, err)
 	}
 }
+
+func TestApplyNewFilePreviewRejectsReplacedDirectoryWithSamePlan(t *testing.T) {
+	ctx := context.Background()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	if _, err := p.Create(ctx, "root", "remote.txt", storage.KindFile, []byte("remote payload")); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	local := RootConfig{ID: "pair", Path: filepath.Join(parent, "selected")}
+	if err := os.Mkdir(local.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(t.TempDir(), "sync.json")
+	store := NewFileStore(journal)
+	preview, err := PreviewNewFiles(ctx, local, p, store)
+	if err != nil || len(preview.Actions) != 1 || preview.Actions[0].Kind != ActionDownload {
+		t.Fatalf("preview = %+v, %v; want one download", preview.Plan, err)
+	}
+	if err := os.Rename(local.Path, filepath.Join(parent, "original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(local.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyNewFilePreview(ctx, preview, p, store, nil, nil); !errors.Is(err, ErrRootReplaced) {
+		t.Fatalf("apply = %v; want replacement to block identical download plan", err)
+	}
+	for _, name := range []string{journal, filepath.Join(local.Path, "remote.txt")} {
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("replaced directory caused a write at %s: %v", name, err)
+		}
+	}
+}

@@ -22,6 +22,16 @@ type appOptions struct {
 	Store      drive.TokenStore
 	Connector  connector
 	OAuth      drive.OAuthConfig
+	PickFolder func(*mygo.Window) (string, error)
+}
+
+type activity struct {
+	at   time.Time
+	text string
+}
+
+type syncedFolder struct {
+	path, include, exclude string
 }
 
 type app struct {
@@ -31,6 +41,10 @@ type app struct {
 	configPath string
 	store      drive.TokenStore
 	connector  connector
+	pickFolder func(*mygo.Window) (string, error)
+	folder     folderSetup
+	synced     syncedFolder
+	activities []activity
 
 	status connectionStatus
 	err    string
@@ -52,6 +66,7 @@ type app struct {
 	startupDone    chan struct{}
 	connectDone    chan struct{}
 	disconnectDone chan struct{}
+	folderDone     chan struct{}
 }
 
 func newApp(opts appOptions) *app {
@@ -59,6 +74,7 @@ func newApp(opts appOptions) *app {
 		configPath:  opts.ConfigPath,
 		store:       opts.Store,
 		connector:   opts.Connector,
+		pickFolder:  opts.PickFolder,
 		oauth:       opts.OAuth,
 		folderName:  "Kasane",
 		startupDone: make(chan struct{}),
@@ -68,6 +84,9 @@ func newApp(opts appOptions) *app {
 	}
 	if a.connector == nil {
 		a.connector = newDriveConnector()
+	}
+	if a.pickFolder == nil {
+		a.pickFolder = pickLocalFolder
 	}
 	if a.oauth.ClientID == "" {
 		a.oauth = drive.OAuthConfig{ClientID: googleClientID, ClientSecret: googleClientSecret}
@@ -170,6 +189,13 @@ func (a *app) checkStoredToken() {
 		a.status, a.err = status, message
 		close(a.startupDone)
 	})
+}
+
+func (a *app) recordActivity(text string) {
+	a.activities = append(a.activities, activity{at: time.Now(), text: text})
+	if len(a.activities) > 20 {
+		a.activities = a.activities[len(a.activities)-20:]
+	}
 }
 
 func (a *app) publish(fn func()) {
@@ -290,6 +316,7 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 			}
 			a.cfg = cfg
 			a.token = session.token
+			a.recordActivity("Connected Google Drive: " + root.Name)
 			a.status = statusConnected
 			a.err = ""
 			a.closeConnect()
@@ -304,7 +331,7 @@ func (a *app) cancelConnect() {
 }
 
 func (a *app) beginDisconnect() {
-	if a.connectBusy || a.disconnectBusy {
+	if a.connectBusy || a.disconnectBusy || a.folder.busy() {
 		return
 	}
 	a.confirmDisconnect = false
@@ -332,6 +359,8 @@ func (a *app) beginDisconnect() {
 			}
 			a.cfg = cfg
 			a.token = drive.Token{}
+			a.synced = syncedFolder{}
+			a.activities = nil
 			a.status = statusDisconnected
 			a.connectOpen = false
 			a.err = ""

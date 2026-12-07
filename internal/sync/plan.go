@@ -368,6 +368,20 @@ func (p *Plan) download(path string, remote RemoteEntry, local *LocalEntry, reas
 	p.Actions = append(p.Actions, action)
 }
 
+// copyLocal keeps the file at local.Path and writes a copy to dest.
+func (p *Plan) copyLocal(local LocalEntry, dest string, reason ActionReason) {
+	l := local
+	version := localVersion(l)
+	p.Actions = append(p.Actions, Action{
+		Kind:          ActionCopyLocal,
+		Path:          dest,
+		Local:         &l,
+		ExpectedLocal: &version,
+		Create:        true,
+		Reason:        reason,
+	})
+}
+
 func (p *Plan) deleteRemote(path string, remote RemoteEntry, reason ActionReason) {
 	r := remote
 	p.Actions = append(p.Actions, Action{

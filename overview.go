@@ -38,6 +38,11 @@ func (a *app) view(c *ui.Context) {
 	} else if !a.connectOpen && a.signIn != nil {
 		a.closeConnect()
 	}
+	wasOpen := a.folder.open
+	ui.Modal(c.Key("folder-setup"), &a.folder.open, func() { a.folderSetupModal(c) })
+	if wasOpen && !a.folder.open {
+		a.closeFolderSetup()
+	}
 	if a.confirmDisconnect && !a.disconnectBusy {
 		switch ui.AlertDialogWith(c, &a.confirmDisconnect, "Disconnect Google Drive?",
 			"Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.",
@@ -72,17 +77,43 @@ func (a *app) overview(c *ui.Context) {
 			ui.Text(c, "Your files, your storage.").FontSize(13).TextColor(muted)
 		})
 
-		ui.Column(c).Grow(1).Padding(34, 32).Gap(24).Children(func() {
-			ui.Column(c).Gap(5).Children(func() {
-				ui.Text(c, "Overview").FontSize(36).Bold().TextColor(ink)
-				ui.Text(c, "A local-first workspace for your files.").FontSize(17).TextColor(muted)
-			})
+		ui.Scroll(c).Fill().Children(func() {
+			ui.Column(c).FillWidth().Padding(34, 32).Gap(24).Children(func() {
+				ui.Column(c).Gap(5).Children(func() {
+					ui.Text(c, "Overview").FontSize(36).Bold().TextColor(ink)
+					ui.Text(c, "A local-first workspace for your files.").FontSize(17).TextColor(muted)
+				})
 
-			a.storageCard(c)
-			emptySection(c, "Synced Folders", "No folders are being watched.")
-			emptySection(c, "Recent Activity", "No file activity yet.")
-			ui.Spacer(c)
-			ui.Text(c, "LOCAL FIRST").FontSize(12).Bold().TextColor(accent)
+				a.storageCard(c)
+				a.folderCard(c)
+				a.activitySection(c)
+				ui.Text(c, "LOCAL FIRST").FontSize(12).Bold().TextColor(accent)
+			})
+		})
+	})
+}
+
+func (a *app) activitySection(c *ui.Context) {
+	ui.Column(c).Gap(10).Children(func() {
+		ui.Text(c, "Recent Activity").FontSize(19).Bold().TextColor(ink)
+		if len(a.activities) == 0 {
+			ui.Row(c).FillWidth().Radius(13).Border(1, border).Padding(18).Children(func() {
+				ui.Text(c, "No file activity yet.").FontSize(15).TextColor(muted)
+			})
+			return
+		}
+		ui.Column(c).FillWidth().Radius(13).Border(1, border).Padding(12, 16).Gap(8).Children(func() {
+			start := len(a.activities) - 5
+			if start < 0 {
+				start = 0
+			}
+			for i := len(a.activities) - 1; i >= start; i-- {
+				act := a.activities[i]
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					ui.Text(c, act.at.Format("15:04")).FontSize(13).TextColor(muted)
+					ui.Text(c, act.text).FontSize(14).TextColor(ink).Wrap()
+				})
+			}
 		})
 	})
 }
@@ -107,7 +138,7 @@ func (a *app) storageCard(c *ui.Context) {
 			if ui.Button(c, "Manage").Clicked() {
 				a.openConnect()
 			}
-			if ui.Button(c, "Disconnect Google Drive").Clicked() {
+			if ui.Button(c, "Disconnect Google Drive").Disabled(a.folder.busy()).Clicked() {
 				a.confirmDisconnect = true
 			}
 		})
