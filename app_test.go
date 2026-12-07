@@ -191,6 +191,9 @@ func TestConnectFlow(t *testing.T) {
 	if _, ok := view.Access("Google OAuth client ID"); ok {
 		t.Fatal("sign-in still asks for an OAuth client ID")
 	}
+	if !view.HasText("Kasane doesn’t request access to your whole Drive. It saves your token in the OS keyring only after you connect a folder.") {
+		t.Fatalf("first-run copy does not state the access and credential boundary: %q", view.Texts())
+	}
 	if err := view.Click("Continue with Google"); err != nil {
 		t.Fatal(err)
 	}
@@ -514,6 +517,9 @@ func TestDisconnectFlow(t *testing.T) {
 	view.Frame()
 	if !view.HasText("Disconnect Google Drive?") {
 		t.Fatalf("disconnect confirmation missing; shows %q", view.Texts())
+	}
+	if !view.HasText("Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.") {
+		t.Fatalf("disconnect confirmation does not state what stays local: %q", view.Texts())
 	}
 	if err := view.Click("Disconnect"); err != nil {
 		t.Fatal(err)

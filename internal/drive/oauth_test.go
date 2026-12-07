@@ -276,6 +276,29 @@ func TestTokenRefresh(t *testing.T) {
 	}
 }
 
+func TestStoredTokenCannotBeReusedByAnotherConnection(t *testing.T) {
+	f := newOAuthFake(t)
+	binding := TokenBinding{Provider: "google-drive", ClientID: "client-id", RootID: "root-1"}
+	store := &memoryStore{token: Token{
+		AccessToken: "access-1", RefreshToken: "refresh-1", Expiry: time.Unix(1_699_000_000, 0), Binding: binding,
+	}}
+	cases := map[string]TokenBinding{
+		"provider": {Provider: "another-provider", ClientID: "client-id", RootID: "root-1"},
+		"client":   {Provider: "google-drive", ClientID: "another-client", RootID: "root-1"},
+		"root":     {Provider: "google-drive", ClientID: "client-id", RootID: "another-root"},
+	}
+	for name, expected := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewTokenClient(context.Background(), f.config(), store, expected); !errors.Is(err, storage.ErrAuthRequired) {
+				t.Fatalf("reused credential for another %s: %v", name, err)
+			}
+			if store.token.AccessToken != "access-1" || store.token.Binding != binding {
+				t.Fatalf("rejected connection changed the stored token: %+v", store.token)
+			}
+		})
+	}
+}
+
 func TestNoTokenRequiresConnection(t *testing.T) {
 	f := newOAuthFake(t)
 	if _, err := NewTokenClient(context.Background(), f.config(), &memoryStore{}, TokenBinding{}); !errors.Is(err, storage.ErrAuthRequired) {

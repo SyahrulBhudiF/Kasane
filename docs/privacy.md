@@ -106,6 +106,37 @@ launch and should be removed when clearing local data. Neither file is uploaded.
 The **Copy diagnostics** report omits raw errors, root names, file paths,
 provider IDs, client IDs, and all credential material.
 
+## Verification
+
+The repository checks the boundary at three levels:
+
+- `TestFixtureProfileHasNoCredentialPayloadOrSessionURL` runs a fixture
+  connection and transfer through the desktop wiring, then scans the settings,
+  sync configuration, executor journal, and the owner-only crash file for
+  fixture access/refresh tokens, a client secret, both file payloads, and
+  resumable-session URLs. History is excluded because it intentionally stores
+  selected file bytes for local restore. The same test checks owner-only
+  permissions on the persisted profile.
+- `TestDiagnosticsRedacted` checks the clipboard report and the visible
+  **Copy diagnostics** action against token, root-name, provider-ID, path, and
+  raw-error values. `TestConnectionConfigNeverWritesClientSecret` and the legacy
+  migration test check that settings never retain a secret.
+- `TestStoredTokenCannotBeReusedByAnotherConnection` rejects a stored credential
+  for another provider, OAuth client, or root without changing it.
+  `TestExecutorRejectsQueuedPathOutsideRoot`, the scan/planner collision tests,
+  and the history restore tests cover malformed, absolute, parent, symlink,
+  case, and Unicode paths. `TestSelectedFolderRejectsPrivateAppData` keeps the
+  profile and cache out of the selectable sync roots.
+- `TestDisconnectPreservesLocalDataAndHistory` and the keyring-failure tests
+  cover disconnect and failed revocation. The visible disconnect copy is
+  exercised by `TestDisconnectFlow` and `TestDisconnectKeyringFailureKeepsConnectionForRetry`.
+
+The fixture scan cannot prove the live OS credential store. A real Linux
+Secret Service, macOS Keychain, and Windows Credential Manager check, plus a
+live Drive round trip and packaged-app journey, remain release evidence tracked
+by [#10](https://github.com/SyahrulBhudiF/Kasane/issues/10) and
+[#13](https://github.com/SyahrulBhudiF/Kasane/issues/13).
+
 ## Platform notes
 
 - Linux: the keyring requires a running Secret Service. Headless sessions and

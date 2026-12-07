@@ -166,6 +166,40 @@ func requireRemoteContent(t *testing.T, p storage.Provider, id storage.ObjectID,
 	}
 }
 
+func TestExecutorRejectsQueuedPathOutsideRoot(t *testing.T) {
+	for _, rel := range []string{"../escape.txt", "/escape.txt", `..\escape.txt`, "nested/../../escape.txt"} {
+		t.Run(rel, func(t *testing.T) {
+			parent := t.TempDir()
+			localRoot := filepath.Join(parent, "local")
+			if err := os.Mkdir(localRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			p := fixture.New(fixture.Options{})
+			remote, err := p.Create(context.Background(), "root", "escape.txt", storage.KindFile, []byte("remote"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			action := Action{
+				Kind:   ActionDownload,
+				Path:   rel,
+				Remote: &RemoteEntry{Path: rel, ID: remote.ID, Parent: remote.Parent, Name: "escape.txt", Kind: EntryFile, Revision: remote.Revision, Size: remote.Size},
+				Create: true, Reason: ReasonRemoteCreated,
+			}
+			e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+			if err := e.Submit(Plan{Actions: []Action{action}}, Input{}); err != nil {
+				t.Fatal(err)
+			}
+			status := waitExecutor(t, e, 5*time.Second)
+			if status.Blocked != 1 || status.Items[0].LastError != ErrInvalidPath.Error() {
+				t.Fatalf("status = %+v, want blocked invalid path", status)
+			}
+			if _, err := os.Stat(filepath.Join(parent, "escape.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("queued path escaped the root: %v", err)
+			}
+		})
+	}
+}
+
 func TestExecutorUploadDownloadRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	localRoot := t.TempDir()
