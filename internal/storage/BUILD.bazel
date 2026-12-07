@@ -2,7 +2,14 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "storage",
-    srcs = ["storage.go"],
+    srcs = [
+        "changes.go",
+        "errors.go",
+        "provider.go",
+        "requests.go",
+        "storage.go",
+        "types.go",
+    ],
     importpath = "github.com/syahrulbhudif/kasane/internal/storage",
     visibility = ["//:__subpackages__"],
 )
