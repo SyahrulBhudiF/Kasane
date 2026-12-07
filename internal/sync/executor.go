@@ -18,10 +18,10 @@ import (
 // bounded workers; downloads are staged beside their destination and renamed
 // only after verification.
 type Executor struct {
-	opts  ExecutorOptions
-	store Store
-	root  *os.Root
-	caps  storage.Capabilities
+	opts   ExecutorOptions
+	store  Store
+	root   *os.Root
+	remote storage.Root
 
 	updates chan Update
 	wake    chan struct{}
@@ -141,7 +141,7 @@ func (e *Executor) Start(ctx context.Context) error {
 		e.mu.Unlock()
 		return err
 	}
-	e.caps = root.Capabilities
+	e.remote = root
 
 	now := e.clock()
 	items := e.state.Items[:0]
@@ -460,6 +460,8 @@ func (e *Executor) schedule(ctx context.Context) time.Duration {
 		item.NextAttempt = time.Time{}
 		item.LastError = ""
 		if err := e.saveLocked(); err != nil {
+			item.State, item.LastError = ItemBlocked, err.Error()
+			e.emitLocked(itemUpdate(*item))
 			return 0
 		}
 		wctx, cancel := context.WithCancel(ctx)

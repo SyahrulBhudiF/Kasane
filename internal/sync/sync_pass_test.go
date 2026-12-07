@@ -1,0 +1,196 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
+)
+
+func TestSyncNewFilesRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{PageSize: 1, Capabilities: fixture.FullCapabilities()})
+	create := func(parent storage.ObjectID, name string, kind storage.ObjectKind, data []byte) storage.Object {
+		t.Helper()
+		obj, err := p.Create(ctx, parent, name, kind, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obj
+	}
+	dirName := "資料"
+	local := RootConfig{ID: "pair", Path: t.TempDir(), Rules: Rules{Include: []string{dirName}, Exclude: []string{dirName + "/private"}}}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	upload, download := dirName+"/up.bin", dirName+"/down.bin"
+	wantUp, wantDown := []byte{0, 3, 0xff, 8, 11}, []byte{0xfe, 0, 9, 1, 2, 3}
+	writeLocal(t, local.Path, upload, wantUp)
+	writeLocal(t, local.Path, dirName+"/private/local.txt", []byte("local only"))
+	writeLocal(t, local.Path, dirName+"/conflict.txt", []byte("local edit"))
+	dir := create("root", dirName, storage.KindFolder, nil)
+	remote := create(dir.ID, "down.bin", storage.KindFile, wantDown)
+	private := create(dir.ID, "private", storage.KindFolder, nil)
+	create(private.ID, "remote.txt", storage.KindFile, []byte("remote only"))
+	conflict := create(dir.ID, "conflict.txt", storage.KindFile, []byte("remote edit"))
+	create("root", "outside.txt", storage.KindFile, []byte("not selected"))
+	p.FailNext(storage.OpOpen, storage.ErrRetryable)
+
+	result, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || result.Transfers.Blocked != 0 || len(result.Plan.Actions) != 2 {
+		t.Fatalf("initial sync = %+v, %v; want two successful transfers", result, err)
+	}
+	requireConflict(t, result.Plan, ConflictBothCreated, dirName+"/conflict.txt")
+	localBytes := func(rel string, want []byte) {
+		t.Helper()
+		got, err := os.ReadFile(filepath.Join(local.Path, filepath.FromSlash(rel)))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("local %s = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	localBytes(download, wantDown)
+	localBytes(dirName+"/conflict.txt", []byte("local edit"))
+	for _, rel := range []string{dirName + "/private/remote.txt", "outside.txt"} {
+		if _, err := os.Stat(filepath.Join(local.Path, filepath.FromSlash(rel))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("excluded file %s appeared: %v", rel, err)
+		}
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: private.ID, PageSize: 10})
+	if err != nil || len(page.Objects) != 1 || page.Objects[0].Name != "remote.txt" {
+		t.Fatalf("excluded remote folder changed: %+v, %v", page, err)
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items) != 0 || len(state.Baseline) != 2 || state.Baseline[download].Remote.ID != remote.ID {
+		t.Fatalf("journal = %+v, %v; want two checkpoints and no queued work", state, err)
+	}
+	upID := state.Baseline[upload].Remote.ID
+	requireRemoteContent(t, p, upID, string(wantUp))
+	requireRemoteContent(t, p, conflict.ID, "remote edit")
+
+	// A fresh executor must reuse the journal, not create duplicate objects.
+	result, err = SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(result.Plan.Actions) != 0 {
+		t.Fatalf("repeat sync = %+v, %v; want no transfers", result, err)
+	}
+	requireSkip(t, result.Plan, SkipUnchanged, upload)
+	requireSkip(t, result.Plan, SkipUnchanged, download)
+	page, err = p.List(ctx, storage.ListRequest{Parent: dir.ID, PageSize: 10})
+	if err != nil || len(page.Objects) != 4 {
+		t.Fatalf("remote folder = %+v, %v; expected four objects without duplicates", page, err)
+	}
+
+	// One-sided edits with a baseline ordinarily propose replacements. This
+	// slice must not apply them even when the provider supports the write.
+	writeLocal(t, local.Path, upload, []byte("longer local edit"))
+	if _, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: dir.ID, ID: remote.ID, Expected: remote.Revision, Precondition: storage.MustMatchRevision, Size: 4},
+		Content:       strings.NewReader("edit"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(result.Plan.Actions) != 0 {
+		t.Fatalf("sync after edits = %+v, %v; want no replacements", result, err)
+	}
+	requireSkip(t, result.Plan, SkipUnsupported, upload)
+	requireSkip(t, result.Plan, SkipUnsupported, download)
+	localBytes(download, wantDown)
+	requireRemoteContent(t, p, upID, string(wantUp))
+}
+
+type laterPageFailure struct{ storage.Provider }
+
+func (p laterPageFailure) List(ctx context.Context, req storage.ListRequest) (storage.ListPage, error) {
+	if req.Cursor != "" {
+		return storage.ListPage{}, storage.ErrRetryable
+	}
+	return p.Provider.List(ctx, req)
+}
+
+func TestSyncNewFilesDoesNotTransferFromPartialListing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{PageSize: 1, Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "upload.txt", []byte("local"))
+	for _, name := range []string{"first.txt", "second.txt"} {
+		if _, err := p.Create(ctx, "root", name, storage.KindFile, []byte("remote")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := SyncNewFiles(ctx, local, laterPageFailure{p}, store); !errors.Is(err, storage.ErrRetryable) {
+		t.Fatalf("sync = %v; want retryable page error", err)
+	}
+	entries, err := os.ReadDir(local.Path)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "upload.txt" {
+		t.Fatalf("local root = %v, %v; want original file only", entries, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root", PageSize: 10})
+	if err != nil || len(page.Objects) != 2 {
+		t.Fatalf("remote root = %+v, %v; want original two files", page, err)
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items)+len(state.Baseline) != 0 {
+		t.Fatalf("journal = %+v, %v; want no transfer or baseline", state, err)
+	}
+}
+
+func TestSyncNewFilesDoesNotReplayUnknownWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "upload.txt", []byte("local"))
+	p.FailNext(storage.OpWrite, storage.ErrUnknownOutcome)
+	first, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || first.Transfers.Blocked != 1 {
+		t.Fatalf("first pass = %+v, %v; want a blocked transfer", first, err)
+	}
+	second, err := SyncNewFiles(ctx, local, p, store)
+	if !errors.Is(err, ErrPendingTransfers) || second.Transfers.Blocked != 1 {
+		t.Fatalf("second pass = %+v, %v; want retained blocked transfer", second, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 0 {
+		t.Fatalf("remote root = %+v, %v; an unknown write was replayed", page, err)
+	}
+}
+
+type checkpointFailure struct {
+	Store
+	err error
+}
+
+func (s checkpointFailure) Save(state ExecutorState) error {
+	for _, item := range state.Items {
+		if item.State == ItemRunning {
+			return s.err
+		}
+	}
+	return s.Store.Save(state)
+}
+
+func TestSyncNewFilesStopsWhenJournalCannotCheckpoint(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	writeLocal(t, local.Path, "upload.txt", []byte("local"))
+	noSpace := errors.New("no space for journal checkpoint")
+	store := checkpointFailure{Store: NewFileStore(filepath.Join(t.TempDir(), "sync.json")), err: noSpace}
+	if _, err := SyncNewFiles(ctx, local, p, store); !errors.Is(err, noSpace) {
+		t.Fatalf("sync = %v; want journal failure without waiting for cancellation", err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 0 {
+		t.Fatalf("remote root = %+v, %v; upload ran without a checkpoint", page, err)
+	}
+}

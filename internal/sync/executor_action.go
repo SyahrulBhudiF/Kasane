@@ -103,7 +103,7 @@ func (e *Executor) executeUpload(ctx context.Context, item Item) executionResult
 		uploaded  string
 		uploadedN int64
 	)
-	if e.caps.ResumableUpload && size >= e.opts.ResumableThreshold {
+	if e.remote.Capabilities.ResumableUpload && size >= e.opts.ResumableThreshold {
 		obj, err = e.uploadResumable(ctx, item)
 		uploaded, uploadedN = hash, size
 	} else {

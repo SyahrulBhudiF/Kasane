@@ -42,6 +42,8 @@ var (
 	// ErrStateMismatch means a durable state file belongs to another root or
 	// schema.
 	ErrStateMismatch = errors.New("sync: executor state mismatch")
+	// ErrPendingTransfers means a new-file pass cannot safely replay existing work.
+	ErrPendingTransfers = errors.New("sync: existing transfers need revalidation")
 	// ErrQueueFull means the durable queue is at its configured limit.
 	ErrQueueFull = errors.New("sync: executor queue is full")
 	// ErrPathBusy means an operation for the same path is already running.

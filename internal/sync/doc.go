@@ -1,6 +1,6 @@
-// Package sync builds a local inventory of a selected folder and watches it for
-// changes. It is the local side of the sync engine; it knows nothing about
-// MyGO, cloud providers, or the remote storage contract.
+// Package sync owns local inventory, reconciliation, and durable transfers.
+// It uses the storage contract to access a selected remote root; it knows
+// nothing about MyGO or individual provider implementations.
 //
 // # Inventory
 //

@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens Overview and can connect Google Drive through the system browser, with the token in the OS keyring. Folder watching, transfers, and the history browser are not wired yet. The local inventory, watcher, reconciliation planner, durable executor, snapshot/restore core, and Google Drive adapter are implemented in `internal/sync`, `internal/history`, and `internal/drive`.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app opens Overview and can connect Google Drive through the system browser, with the token in the OS keyring. The sync core can run a headless bidirectional pass for new files against a fixture provider. Automatic sync, transfers from the desktop, and the history browser are not wired yet.
 
 ## Run locally
 
@@ -14,6 +14,8 @@ bazel test //...
 `bazel build //:kasane` compiles the executable. MyGO's host tooling handles desktop packaging separately: with Go installed, `go tool mygo build` writes platform packages under `build/`. For Go-only development, `go run .`, `go test ./...`, and `go vet ./...` remain available. Linux is verified end to end; macOS and Windows are build-verified and covered by the CI core test matrix. See [supported platforms](docs/platforms.md).
 
 Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
+
+Run the first sync round trip without an account using `go test ./internal/sync -run '^TestSyncNewFiles' -v`. The scenario uses temporary local files, a disk-backed journal, and an in-memory provider. This slice only creates new files, and uploads require an existing remote parent folder. It does not overwrite or delete files or automatically replay an unfinished journal from a previous pass.
 
 When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, then run `bazel mod tidy`. Run `bazel run //:gazelle` after adding or moving Go files, and review the generated BUILD and lockfile changes.
 
