@@ -85,6 +85,66 @@ func requireNoActions(t *testing.T, plan Plan) {
 	}
 }
 
+func TestBuildPlanRejectsUnsafeRemotePaths(t *testing.T) {
+	for _, rel := range []string{"../outside", "/absolute", `nested\alias`, "folder//file", "report:stream", "COM¹.txt", "file. ", ".kasane-download-fake"} {
+		t.Run(rel, func(t *testing.T) {
+			plan := BuildPlan(Input{
+				Local: completeLocal(),
+				Remote: completeRemote(remoteFile(rel, "r1", "rev1", "", 9),
+					remoteFile("safe.txt", "r2", "rev1", "", 3)),
+			})
+			requireSkip(t, plan, SkipUnsupported, rel)
+			if len(plan.Actions) != 1 {
+				t.Fatalf("actions = %+v, want only safe.txt", plan.Actions)
+			}
+			requireAction(t, plan, ActionDownload, "safe.txt")
+		})
+	}
+	// A provider name is one component, even if the caller already joined it
+	// into what looks like a valid nested path.
+	remote := remoteFile("folder/file", "r1", "rev1", "", 9)
+	remote.Name = "folder/file"
+	plan := BuildPlan(Input{Local: completeLocal(), Remote: completeRemote(remote)})
+	requireNoActions(t, plan)
+	requireSkip(t, plan, SkipUnsupported, remote.Path)
+}
+
+func TestBuildPlanRejectsAliasedAndAmbiguousSubtrees(t *testing.T) {
+	input := Input{
+		Local: completeLocal(localFile("Café/local.txt", "", 7), localFile("LOCAL.pdf", "", 12)),
+		Remote: completeRemote(
+			remoteFile("CAFE\u0301/remote.txt", "r1", "rev1", "", 9),
+			RemoteEntry{Path: "dupe", ID: "first", Kind: EntryDir},
+			RemoteEntry{Path: "dupe", ID: "second", Kind: EntryDir},
+			remoteFile("dupe/one.txt", "r2", "rev1", "", 4),
+			remoteFile("link/deeper/file.txt", "r3", "rev1", "", 8),
+			remoteFile("safe.txt", "r4", "rev1", "", 3),
+			remoteFile("local.pdf", "r5", "rev1", "", 5),
+		),
+	}
+	input.Local.Problems = []Problem{{RelPath: "link", Kind: ProblemSymlink}}
+	plan := BuildPlan(input)
+	for _, rel := range []string{"Café/local.txt", "CAFE\u0301/remote.txt", "dupe/one.txt", "link/deeper/file.txt", "LOCAL.pdf", "local.pdf"} {
+		requireSkip(t, plan, SkipUnsupported, rel)
+	}
+	requireConflict(t, plan, ConflictDuplicateRemote, "dupe")
+	if len(plan.Actions) != 1 {
+		t.Fatalf("actions = %+v, want only safe.txt", plan.Actions)
+	}
+	requireAction(t, plan, ActionDownload, "safe.txt")
+}
+
+func TestBuildPlanHistoricalSpellingDoesNotBlockCurrentPath(t *testing.T) {
+	local := localFile("REPORT.txt", "", 4)
+	remote := remoteFile("REPORT.txt", "original", "rev1", "", 4)
+	plan := BuildPlan(Input{
+		Local:    completeLocal(),
+		Remote:   completeRemote(remoteFile("report.txt", "new", "rev2", "", 8)),
+		Baseline: Baseline{"REPORT.txt": baseFor(local, remote)},
+	})
+	requireAction(t, plan, ActionDownload, "report.txt")
+}
+
 func TestBuildPlanFirstSync(t *testing.T) {
 	t.Run("local only uploads", func(t *testing.T) {
 		local := localFile("a.txt", "ha", 3)

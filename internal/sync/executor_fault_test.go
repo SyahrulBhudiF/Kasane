@@ -290,6 +290,72 @@ func TestExecutorStaleRevisionBlocks(t *testing.T) {
 	requireRemoteContent(t, p, remoteOld.ID, "other")
 }
 
+func TestExecutorBlocksDownloadThroughReplacedParent(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{})
+	folder, err := p.Create(ctx, "root", "selected", storage.KindFolder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := p.Create(ctx, folder.ID, "file.txt", storage.KindFile, []byte("remote bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{
+		Local: completeLocal(LocalEntry{Path: "selected", Kind: EntryDir}),
+		Remote: completeRemote(
+			RemoteEntry{Path: "selected", ID: folder.ID, Name: folder.Name, Kind: EntryDir},
+			RemoteEntry{Path: "selected/file.txt", ID: file.ID, Parent: folder.ID, Name: file.Name, Kind: EntryFile, Revision: file.Revision, Size: file.Size},
+		),
+	}
+	plan := BuildPlan(input)
+	requireAction(t, plan, ActionDownload, "selected/file.txt")
+	// os.Root alone allows links within the root; this transfer must not.
+	writeLocal(t, localRoot, "other/untouched.txt", []byte("local bytes"))
+	if err := os.Symlink("other", filepath.Join(localRoot, "selected")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	if status.Blocked != 1 || status.Items[0].LastError != ErrLocalChanged.Error() {
+		t.Fatalf("status = %+v, want blocked download", status)
+	}
+	entries, err := os.ReadDir(filepath.Join(localRoot, "other"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "untouched.txt" {
+		t.Fatalf("redirected directory = %v, %v; want only untouched.txt", entries, err)
+	}
+}
+
+func TestExecutorDoesNotRemoveAnUnownedStagingFile(t *testing.T) {
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{})
+	if _, err := p.Create(context.Background(), "root", "report.txt", storage.KindFile, []byte("remote")); err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Local: completeLocal(), Remote: fixtureRemoteState(t, p)}
+	plan := BuildPlan(input)
+	action := requireAction(t, plan, ActionDownload, "report.txt")
+	tempPath := downloadTempPath(itemID(action), action.Path)
+	writeLocal(t, localRoot, tempPath, []byte("do not remove"))
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	if status := waitExecutor(t, e, 5*time.Second); status.Blocked != 1 {
+		t.Fatalf("status = %+v, want blocked download", status)
+	}
+	if content, err := os.ReadFile(filepath.Join(localRoot, tempPath)); err != nil || string(content) != "do not remove" {
+		t.Fatalf("pre-existing staging file = %q, %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, action.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blocked download appeared: %v", err)
+	}
+}
+
 func TestExecutorRecoversStagedDownload(t *testing.T) {
 	ctx := context.Background()
 	localRoot := t.TempDir()

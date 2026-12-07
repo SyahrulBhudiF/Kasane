@@ -4,7 +4,52 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
+
+const downloadTempPrefix = ".kasane-download-"
+
+var foldPath = cases.Fold()
+
+func portablePathKey(rel string) string {
+	return norm.NFC.String(foldPath.String(norm.NFC.String(rel)))
+}
+
+// A transfer path must already consist of literal, portable components. Do
+// not clean it: cleaning could map two different names onto one destination.
+func validTransferPath(rel string) bool {
+	for part := range strings.SplitSeq(rel, "/") {
+		if !storage.ValidName(part) || !utf8.ValidString(part) ||
+			strings.ContainsAny(part, `:<>"|?*`) || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+		for _, r := range part {
+			if r < 32 {
+				return false
+			}
+		}
+		if len(part) >= len(downloadTempPrefix) && strings.EqualFold(part[:len(downloadTempPrefix)], downloadTempPrefix) {
+			return false
+		}
+		stem, _, _ := strings.Cut(part, ".")
+		stem = strings.ToUpper(strings.TrimRight(stem, " "))
+		switch stem {
+		case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+			return false
+		}
+		if strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT") {
+			switch stem[3:] {
+			case "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // NormalizeRel validates and normalizes a slash-separated path relative to a
 // root. It rejects absolute paths, parent segments, NUL bytes, and the empty

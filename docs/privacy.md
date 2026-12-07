@@ -63,10 +63,19 @@ unavailable scan never becomes a confirmed deletion.
 State and history directories are rejected when they are inside the selected
 root. Overlapping roots are rejected. Two local names that differ only by case
 make the scan partial instead of silently mapping two objects onto one path.
-Provider names are untrusted input: invalid names, duplicate remote names, and
-type changes become explicit conflicts or skips, never a blind overwrite.
-Local scans detect canonically equivalent Unicode names as a collision; the
-remote snapshot builder must apply the same check when it is wired.
+The planner does not clean or rewrite provider names. Transfer paths must be
+literal relative components: Windows device names, stream syntax, trailing
+dots or spaces, and the `.kasane-download-` staging prefix are unsupported on
+every platform. Case-folded and canonically equivalent Unicode spellings are
+checked across both sides, including ancestor directories. Ambiguous paths
+are skipped without blocking unrelated files. Exact duplicate remote names
+remain conflicts, and their children are not transferred. Rename ambiguous
+objects on the source side before retrying.
+
+The executor checks the path again before transfer and before publishing a
+download. A parent that is now a symbolic link or a non-directory blocks the
+transfer rather than redirecting it. An unexpected file at the staging name
+blocks the download instead of being removed.
 
 ## Network destinations
 

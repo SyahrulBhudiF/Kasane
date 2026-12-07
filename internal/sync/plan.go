@@ -62,9 +62,61 @@ func BuildPlan(input Input) Plan {
 		ordered = append(ordered, p)
 	}
 	sort.Strings(ordered)
+	aliases := make(map[string]string, len(paths))
+	for _, p := range ordered {
+		// Only current observations introduce spellings. A historical spelling
+		// must not keep a path blocked after the offending name is gone.
+		_, local := locals[p]
+		_, localProblem := localProblems[p]
+		_, remoteProblem := remoteProblems[p]
+		if !local && !localProblem && len(remotes[p]) == 0 && !remoteProblem {
+			continue
+		}
+		if !validTransferPath(p) {
+			continue
+		}
+		for prefix := p; prefix != "."; prefix = pathpkg.Dir(prefix) {
+			key := portablePathKey(prefix)
+			if prev, seen := aliases[key]; !seen {
+				aliases[key] = prefix
+			} else if prev != prefix {
+				aliases[key] = "" // More than one spelling; neither is authoritative.
+			}
+		}
+	}
 
 	var plan Plan
+	blockedSubtrees := make(map[string]bool)
 	for _, p := range ordered {
+		// Parents sort before descendants. Preserve exact duplicate conflicts at
+		// the parent itself, but don't transfer anything through that parent.
+		problem := ""
+		if !validTransferPath(p) {
+			problem = "path is not portable"
+		} else {
+			for prefix := p; prefix != "."; prefix = pathpkg.Dir(prefix) {
+				if spelling, seen := aliases[portablePathKey(prefix)]; seen && spelling != prefix {
+					problem = "path has a case or Unicode alias"
+					break
+				}
+				if prefix != p && blockedSubtrees[prefix] {
+					problem = "parent path is ambiguous or unsupported"
+					break
+				}
+			}
+		}
+		for _, remote := range remotes[p] {
+			if remote.Name != "" && remote.Name != pathpkg.Base(p) {
+				problem = "provider name is not a literal path component"
+				break
+			}
+		}
+		if problem != "" {
+			blockedSubtrees[p] = true
+			plan.skip(p, SkipUnsupported, problem)
+			continue
+		}
+
 		facts := pathFacts{path: p}
 		facts.parent = parentForMaps(input.Remote.RootID, folders, p)
 		if entry, ok := locals[p]; ok {
@@ -90,6 +142,10 @@ func BuildPlan(input Input) Plan {
 		}
 		if detail, ok := remoteProblems[p]; ok {
 			facts.remoteProblem = &detail
+		}
+		if facts.localProblem != nil || facts.remoteProblem != nil || len(facts.remotes) > 1 ||
+			(facts.local != nil && facts.local.Kind != EntryDir) || (facts.remote != nil && facts.remote.Kind != EntryDir) {
+			blockedSubtrees[p] = true
 		}
 		planPath(&plan, facts)
 	}

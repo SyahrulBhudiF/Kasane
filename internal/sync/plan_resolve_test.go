@@ -137,6 +137,13 @@ func TestResolveStaleConflict(t *testing.T) {
 			t.Fatalf("error = %v, want ErrStaleConflict", err)
 		}
 	})
+	t.Run("case alias appeared", func(t *testing.T) {
+		input, conflict := editEditInput(t)
+		input.Remote.Entries = append(input.Remote.Entries, remoteFile("DOC.TXT", "other", "rev1", "h9", 3))
+		if _, err := Resolve(input, conflict, Resolution{Choice: KeepRemote}); !errors.Is(err, ErrStaleConflict) {
+			t.Fatalf("error = %v, want ErrStaleConflict", err)
+		}
+	})
 	t.Run("remote path reappeared", func(t *testing.T) {
 		baseLocal := localFile("doc.txt", "h1", 1)
 		baseRemote := remoteFile("doc.txt", "r1", "rev1", "h1", 1)

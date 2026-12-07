@@ -22,6 +22,18 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 	if resolution.Choice < KeepLocal || resolution.Choice > KeepBoth {
 		return Plan{}, fmt.Errorf("%w: %d", ErrInvalidChoice, resolution.Choice)
 	}
+	// A competing name or an unsupported ancestor can make a conflict unsafe
+	// to resolve even when the two original file records have not changed.
+	current := false
+	for _, c := range BuildPlan(input).Conflicts {
+		if c.ID == conflict.ID && c.Path == conflict.Path && c.Kind == conflict.Kind {
+			current = true
+			break
+		}
+	}
+	if !current {
+		return Plan{}, ErrStaleConflict
+	}
 	facts, err := revalidate(input, conflict)
 	if err != nil {
 		return Plan{}, err

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
@@ -25,6 +26,9 @@ type executionResult struct {
 func failure(err error) executionResult { return executionResult{err: err} }
 
 func (e *Executor) execute(ctx context.Context, item Item) executionResult {
+	if err := e.checkTransferPath(item.Action.Path); err != nil {
+		return failure(err)
+	}
 	if action := item.Action; action.Reason == ReasonResolutionKeepBoth && !(action.Kind == ActionUpload && action.Create) {
 		// The queue cannot yet make the second action depend on a durable
 		// conflict copy. Do not run either half of that resolution separately.
@@ -42,6 +46,29 @@ func (e *Executor) execute(ctx context.Context, item Item) executionResult {
 	default:
 		return failure(fmt.Errorf("%w: unknown action", ErrUnsupportedConflict))
 	}
+}
+
+// Check again at the effect boundary: a queued path can outlive the scan that
+// observed it. os.Root separately enforces containment during the actual I/O.
+func (e *Executor) checkTransferPath(rel string) error {
+	if !validTransferPath(rel) {
+		return ErrInvalidPath
+	}
+	var prefix string
+	for part := range strings.SplitSeq(rel, "/") {
+		prefix = path.Join(prefix, part)
+		info, err := e.root.Lstat(prefix)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if (prefix != rel && !info.IsDir()) || (prefix == rel && !info.Mode().IsRegular()) {
+			return ErrLocalChanged
+		}
+	}
+	return nil
 }
 
 func (e *Executor) executeUpload(ctx context.Context, item Item) executionResult {
@@ -227,8 +254,10 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 		return failure(storage.ErrStaleRevision)
 	}
 
+	if err := e.checkTransferPath(action.Path); err != nil {
+		return failure(err)
+	}
 	tempRel := downloadTempPath(item.ID, action.Path)
-	_ = e.root.Remove(tempRel)
 	tmp, err := e.root.OpenFile(tempRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return failure(err)
@@ -323,6 +352,9 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 }
 
 func (e *Executor) verifyDownloadDestination(action Action) error {
+	if err := e.checkTransferPath(action.Path); err != nil {
+		return err
+	}
 	info, err := e.root.Lstat(action.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if action.Create {
@@ -653,7 +685,7 @@ func hashFile(root *os.Root, rel string) (string, int64, error) {
 }
 
 func downloadTempPath(id, destination string) string {
-	return path.Join(path.Dir(destination), ".kasane-download-"+id)
+	return path.Join(path.Dir(destination), downloadTempPrefix+id)
 }
 
 type hashReader struct {
