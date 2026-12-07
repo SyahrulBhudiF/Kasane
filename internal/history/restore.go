@@ -29,7 +29,7 @@ func (s *Store) Preview(ctx context.Context, snapshotID string, paths []string) 
 	if err != nil {
 		return RestorePlan{}, err
 	}
-	selected, folders, err := selectEntries(snap, paths)
+	selected, folders, err := selectEntries(snap, paths, s.filter)
 	if err != nil {
 		return RestorePlan{}, err
 	}
@@ -128,9 +128,17 @@ func (s *Store) Preview(ctx context.Context, snapshotID string, paths []string) 
 	return plan, nil
 }
 
-func selectEntries(snap Snapshot, paths []string) ([]Entry, []string, error) {
+func selectEntries(snap Snapshot, paths []string, filter func(string, bool) bool) ([]Entry, []string, error) {
+	allowed := func(entry Entry) bool {
+		return filter == nil || filter(entry.Path, entry.Kind == EntryDir)
+	}
 	if len(paths) == 0 {
-		out := append([]Entry(nil), snap.Entries...)
+		out := make([]Entry, 0, len(snap.Entries))
+		for _, entry := range snap.Entries {
+			if allowed(entry) {
+				out = append(out, entry)
+			}
+		}
 		sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 		return out, []string{"."}, nil
 	}
@@ -143,6 +151,9 @@ func selectEntries(snap Snapshot, paths []string) ([]Entry, []string, error) {
 		}
 		found, folder := false, false
 		for _, e := range snap.Entries {
+			if !allowed(e) {
+				continue
+			}
 			if e.Path == p && e.Kind == EntryDir {
 				folder = true
 			}
@@ -190,6 +201,11 @@ func (s *Store) Restore(ctx context.Context, plan RestorePlan, opts RestoreOptio
 	result := RestoreResult{SnapshotID: plan.SnapshotID}
 	if err := validateRestorePlan(plan, snap); err != nil {
 		return result, err
+	}
+	for _, ch := range plan.Changes {
+		if ch.Snapshot != nil && s.filter != nil && !s.filter(ch.Path, ch.Snapshot.Kind == EntryDir) {
+			return result, fmt.Errorf("%w: %s is excluded", ErrRestoreConflict, ch.Path)
+		}
 	}
 	conflicts := 0
 	for _, ch := range plan.Changes {

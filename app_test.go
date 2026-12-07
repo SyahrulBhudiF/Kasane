@@ -158,6 +158,23 @@ func TestOverviewWithoutStorage(t *testing.T) {
 	}
 }
 
+func TestDisconnectKeepsLocalHistoryFolder(t *testing.T) {
+	root := t.TempDir()
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	a.synced = syncedFolder{path: root, pairID: "pair"}
+	a.status = statusConnected
+	a.beginDisconnect()
+	waitDone(t, a.disconnectDone, "disconnect")
+	if a.status != statusDisconnected {
+		t.Fatalf("status = %d, want disconnected", a.status)
+	}
+	if a.synced.path != root || a.synced.pairID != "pair" {
+		t.Fatalf("disconnect removed the local folder: %+v", a.synced)
+	}
+}
+
 func TestConnectFlow(t *testing.T) {
 	store := &fakeTokenStore{}
 	conn := &fakeConnector{folders: []storage.Root{

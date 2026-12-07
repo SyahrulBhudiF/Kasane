@@ -31,7 +31,11 @@ var (
 func (a *app) view(c *ui.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.overview(c)
+	if a.screen == screenHistory {
+		a.historyScreen(c)
+	} else {
+		a.overview(c)
+	}
 	ui.Modal(c, &a.connectOpen, func() { a.connectModal(c) })
 	if a.connectBusy {
 		a.connectOpen = true
@@ -53,30 +57,16 @@ func (a *app) view(c *ui.Context) {
 			a.beginDisconnect()
 		}
 	}
+	wasRestore := a.hist.restoreOpen
+	ui.Modal(c.Key("restore"), &a.hist.restoreOpen, func() { a.restoreModal(c) })
+	if wasRestore && !a.hist.restoreOpen {
+		a.cancelRestore()
+	}
 }
 
 func (a *app) overview(c *ui.Context) {
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(background).Children(func() {
-		ui.Column(c).Width(206).Shrink(0).Background(sidebar).Padding(28, 20).Gap(28).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Image(c, mark).Width(40).Height(40)
-				ui.Text(c, "Kasane").FontSize(26).Bold().TextColor(ink)
-			})
-			ui.Row(c).FillWidth().Radius(12).Background(ui.Hex("#ecd7d2")).Padding(12, 16).Children(func() {
-				ui.Text(c, "Overview").FontSize(15).Bold().TextColor(accent)
-			})
-			storage := ui.ButtonBase(c).FillWidth().Radius(12).Padding(12, 16).Gap(10).AlignItems(ui.Center)
-			if storage.Clicked() {
-				a.openConnect()
-			}
-			storage.Children(func() {
-				ui.Row(c).Width(8).Height(8).Radius(4).Background(a.storageDot())
-				ui.Text(c, "Storage").FontSize(15).TextColor(ink)
-			})
-			ui.Spacer(c)
-			ui.Text(c, "Your files, your storage.").FontSize(13).TextColor(muted)
-		})
-
+		a.sidebar(c)
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(34, 32).Gap(24).Children(func() {
 				ui.Column(c).Gap(5).Children(func() {
@@ -91,6 +81,51 @@ func (a *app) overview(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func (a *app) sidebar(c *ui.Context) {
+	ui.Column(c).Width(206).Shrink(0).Background(sidebar).Padding(28, 20).Gap(28).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Image(c, mark).Width(40).Height(40)
+			ui.Text(c, "Kasane").FontSize(26).Bold().TextColor(ink)
+		})
+		a.navItem(c, "Overview", screenOverview)
+		a.navItem(c, "History", screenHistory)
+		storage := ui.ButtonBase(c).FillWidth().Radius(12).Padding(12, 16).Gap(10).AlignItems(ui.Center)
+		if storage.Clicked() {
+			a.openConnect()
+		}
+		storage.Children(func() {
+			ui.Row(c).Width(8).Height(8).Radius(4).Background(a.storageDot())
+			ui.Text(c, "Storage").FontSize(15).TextColor(ink)
+		})
+		ui.Spacer(c)
+		ui.Text(c, "Your files, your storage.").FontSize(13).TextColor(muted)
+	})
+}
+
+func (a *app) navItem(c *ui.Context, label string, target appScreen) {
+	active := a.screen == target
+	item := ui.ButtonBase(c).FillWidth().Radius(12).Padding(12, 16)
+	if active {
+		item = item.Background(ui.Hex("#ecd7d2"))
+	}
+	if item.Clicked() {
+		a.navigate(target)
+	}
+	item.Children(func() {
+		text := ui.Text(c, label).FontSize(15).TextColor(ink)
+		if active {
+			text.Bold().TextColor(accent)
+		}
+	})
+}
+
+func (a *app) navigate(target appScreen) {
+	a.screen = target
+	if target == screenHistory {
+		a.loadHistory()
+	}
 }
 
 func (a *app) activitySection(c *ui.Context) {

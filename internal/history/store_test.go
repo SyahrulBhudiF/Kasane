@@ -113,6 +113,39 @@ func TestPruneKeepsBlobsWhenManifestDirectoryIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestReadFileBoundsAndVerifies(t *testing.T) {
+	s, root := newTestStore(t, nil)
+	ctx := context.Background()
+	writeTestFile(t, root, "docs/notes.txt", []byte("hello"))
+	snap, err := s.CreateAuto(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.ReadFile(ctx, snap.ID, "docs/notes.txt", 16)
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("ReadFile = %q, %v", data, err)
+	}
+	if _, err := s.ReadFile(ctx, snap.ID, "docs/notes.txt", 3); !errors.Is(err, ErrContentTooLarge) {
+		t.Fatalf("small limit = %v, want ErrContentTooLarge", err)
+	}
+	if _, err := s.ReadFile(ctx, snap.ID, "docs", 16); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("directory = %v, want ErrInvalidPath", err)
+	}
+	if _, err := s.ReadFile(ctx, snap.ID, "missing.txt", 16); !errors.Is(err, ErrPathNotFound) {
+		t.Fatalf("missing path = %v, want ErrPathNotFound", err)
+	}
+	for _, entry := range snap.Entries {
+		if entry.Path == "docs/notes.txt" {
+			if err := os.WriteFile(s.blobPath(entry.BlobID), []byte("HELLO"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := s.ReadFile(ctx, snap.ID, "docs/notes.txt", 16); !errors.Is(err, ErrCorruptSnapshot) {
+		t.Fatalf("corrupt blob = %v, want ErrCorruptSnapshot", err)
+	}
+}
+
 func TestSnapshotCompareAndBinaryRestore(t *testing.T) {
 	s, root := newTestStore(t, nil)
 	ctx := context.Background()

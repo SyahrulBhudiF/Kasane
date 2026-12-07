@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
+	"github.com/syahrulbhudif/kasane/internal/history"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
 )
@@ -169,6 +170,8 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 		view.Frame()
 	}
 	clickAndWait("Choose local folder")
+	a.folder.include = "*.txt"
+	view.Frame()
 	clickAndWait("Preview sync")
 	if _, err := p.Create(ctx, "root", "download.txt", storage.KindFile, []byte("late remote payload")); err != nil {
 		t.Fatal(err)
@@ -196,6 +199,23 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 		if !view.HasText(text) {
 			t.Fatalf("missing saved folder state %q: %q", text, view.Texts())
 		}
+	}
+	waitAutoSnapshot(t, a)
+	opts, err := a.localHistoryOptions(local, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := history.NewStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metas := store.List(); len(metas) != 1 || metas[0].Kind != history.KindAutomatic {
+		t.Fatalf("automatic snapshot = %+v, want one checkpoint", metas)
+	}
+	_ = store.Close()
+	restarted := newApp(appOptions{ConfigPath: a.configPath, Store: &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, Connector: &fakeConnector{provider: p}})
+	if restarted.synced.path != local || restarted.synced.pairID != a.synced.pairID || restarted.synced.include != "*.txt" {
+		t.Fatalf("restarted folder = %+v, want %s/%s with *.txt", restarted.synced, local, a.synced.pairID)
 	}
 	if data, err := os.ReadFile(filepath.Join(local, "download.txt")); err != nil || string(data) != "late remote payload" {
 		t.Fatalf("download = %q, %v", data, err)
@@ -266,6 +286,7 @@ func TestResolveConflictKeepBothPreservesRemoteVersion(t *testing.T) {
 		view.Frame()
 		return view.HasText("Conflict resolved. New transfers: 2.")
 	})
+	waitAutoSnapshot(t, a)
 	if data, err := os.ReadFile(filepath.Join(local, "doc.txt")); err != nil || string(data) != "local bytes" {
 		t.Fatalf("local original = %q, %v", data, err)
 	}
@@ -331,6 +352,7 @@ func TestKeepRemoteWorksWithoutConditionalRemoteWrites(t *testing.T) {
 	}
 	waitDone(t, a.folderDone, "keep remote")
 	view.Frame()
+	waitAutoSnapshot(t, a)
 	if data, err := os.ReadFile(filepath.Join(local, "doc.txt")); err != nil || string(data) != "remote bytes" {
 		t.Fatalf("local original = %q, %v", data, err)
 	}
@@ -393,6 +415,16 @@ func (g *gatedOpen) opened() int {
 	return g.calls
 }
 
+func waitAutoSnapshot(t *testing.T, a *app) {
+	t.Helper()
+	a.mu.Lock()
+	ch := a.snapshotDone
+	a.mu.Unlock()
+	if ch != nil {
+		waitDone(t, ch, "automatic snapshot")
+	}
+}
+
 func waitUntil(t *testing.T, what string, fn func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -439,6 +471,7 @@ func TestTransferShowsRetryThenCompletes(t *testing.T) {
 	})
 	waitDone(t, a.folderDone, "retried transfer")
 	view.Frame()
+	waitAutoSnapshot(t, a)
 	if data, err := os.ReadFile(filepath.Join(local, "retry.txt")); err != nil || string(data) != "retry payload" {
 		t.Fatalf("retry.txt = %q, %v", data, err)
 	}
@@ -491,6 +524,7 @@ func TestPausedPassThatFinishesDoesNotBlockNextPreview(t *testing.T) {
 	close(gated.release)
 	waitDone(t, a.folderDone, "paused pass completion")
 	view.Frame()
+	waitAutoSnapshot(t, a)
 	if !view.HasText("New files transferred: 1. Conflicts left untouched: 0.") {
 		t.Fatalf("missing completed activity: %q", view.Texts())
 	}
@@ -563,6 +597,7 @@ func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 	}
 	waitDone(t, a.folderDone, "resumed transfer")
 	view.Frame()
+	waitAutoSnapshot(t, a)
 	entries, err := os.ReadDir(local)
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("local files = %v, %v; want three downloads", entries, err)

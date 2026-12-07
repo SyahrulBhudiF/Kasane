@@ -3,10 +3,12 @@ package history
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -285,6 +287,67 @@ func (s *Store) Open(id string) (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.readSnapshotLocked(id)
+}
+
+// ReadFile returns one file's bytes from a snapshot. maxBytes bounds the read
+// so a comparison cannot load an unbounded blob; a larger file returns
+// ErrContentTooLarge. The bytes are checked against the manifest hash.
+func (s *Store) ReadFile(ctx context.Context, snapshotID, rel string, maxBytes int64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, ErrStoreClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	snap, err := s.readSnapshotLocked(snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := cleanRel(rel)
+	if err != nil {
+		return nil, err
+	}
+	var entry *Entry
+	for i := range snap.Entries {
+		if snap.Entries[i].Path == p {
+			entry = &snap.Entries[i]
+			break
+		}
+	}
+	if entry == nil {
+		return nil, fmt.Errorf("%w: %s", ErrPathNotFound, p)
+	}
+	if entry.Kind != EntryFile {
+		return nil, fmt.Errorf("%w: %s is not a file", ErrInvalidPath, p)
+	}
+	if maxBytes <= 0 {
+		maxBytes = 1 << 20
+	}
+	if entry.Size > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrContentTooLarge, entry.Size)
+	}
+	f, err := s.openBlob(entry.BlobID)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrContentTooLarge, len(data))
+	}
+	if int64(len(data)) != entry.Size {
+		return nil, fmt.Errorf("%w: %s size changed", ErrCorruptSnapshot, p)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != entry.BlobID {
+		return nil, fmt.Errorf("%w: %s content changed", ErrCorruptSnapshot, p)
+	}
+	return data, nil
 }
 
 func (s *Store) readSnapshotLocked(id string) (Snapshot, error) {

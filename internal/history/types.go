@@ -166,6 +166,7 @@ var (
 	ErrPathNotFound     = errors.New("history: path not found in snapshot")
 	ErrCorruptSnapshot  = errors.New("history: corrupt snapshot")
 	ErrBlobMissing      = errors.New("history: snapshot blob is missing")
+	ErrContentTooLarge  = errors.New("history: content exceeds the comparison limit")
 	ErrSourceChanged    = errors.New("history: source changed while snapshotting")
 	ErrRestoreConflict  = errors.New("history: restore conflicts with newer content")
 	ErrInvalidPath      = errors.New("history: invalid path")

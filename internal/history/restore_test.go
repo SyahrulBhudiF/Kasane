@@ -10,6 +10,43 @@ import (
 	"testing"
 )
 
+func TestPreviewAndRestoreHonorCurrentFilter(t *testing.T) {
+	s, root := newTestStore(t, nil)
+	ctx := context.Background()
+	writeTestFile(t, root, "secret.txt", []byte("secret"))
+	writeTestFile(t, root, "keep.txt", []byte("keep"))
+	snap, err := s.CreateAuto(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPlan, err := s.Preview(ctx, snap.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "secret.txt")); err != nil {
+		t.Fatal(err)
+	}
+	s.filter = func(rel string, isDir bool) bool { return rel != "secret.txt" }
+	if _, err := s.Preview(ctx, snap.ID, []string{"secret.txt"}); !errors.Is(err, ErrPathNotFound) {
+		t.Fatalf("excluded preview = %v, want ErrPathNotFound", err)
+	}
+	plan, err := s.Preview(ctx, snap.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range plan.Changes {
+		if change.Path == "secret.txt" {
+			t.Fatal("excluded path appeared in the filtered restore plan")
+		}
+	}
+	if _, err := s.Restore(ctx, oldPlan, RestoreOptions{Overwrite: true}); !errors.Is(err, ErrRestoreConflict) {
+		t.Fatalf("stale filtered restore = %v, want ErrRestoreConflict", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "secret.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("excluded path was written: %v", err)
+	}
+}
+
 func TestFolderRestorePreviewAndExtras(t *testing.T) {
 	s, root := newTestStore(t, nil)
 	ctx := context.Background()

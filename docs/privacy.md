@@ -10,12 +10,12 @@ not to read unrelated files or send them anywhere else.
 | --- | --- | --- | --- | --- |
 | Connection settings | `os.UserConfigDir()/kasane/connection.json` | file `0600`, parent `0700` | provider, OAuth client ID, Drive root ID/name, optional Drive ID | Disconnect rewrites an empty connection record; deleting the file also works |
 | OAuth credential | OS keyring: service `dev.kasane.drive`, account `oauth` | OS keyring policy | access/refresh token, expiry, scope, and the connection binding (client ID, legacy client secret, root ID) | Disconnect revokes and deletes the entry |
-| Sync configuration (planned) | user state directory, outside the selected root | file `0600`, parent `0700` | selected root path, fingerprint, include/exclude rules | Removing the root; deleting the state directory |
+| Sync configuration | `os.UserConfigDir()/kasane/sync/config.json`, outside the selected root | file `0600`, parent `0700` | selected root path, pair ID, include/exclude rules | Replacing the folder; deleting the state directory. Disconnect does not remove it. |
 | Executor journal | `os.UserConfigDir()/kasane/sync/`, outside the selected root | file `0600`, parent `0700` | queued actions, relative paths, baseline, retry state, completed dependency IDs, opaque resumable-upload token | Completed entries leave the queue; the baseline and any unfinished work remain after disconnect |
 | Staged downloads | beside the destination, inside the selected root | file `0600` | temporary bytes for one download | Renamed into place or removed on failure/restart recovery |
 | Conflict copies | beside the original, inside the selected root | file `0600` | the preserved local or remote bytes from a conflict resolution | The user deletes the conflict copy; Kasane never removes it automatically |
-| Activity list and saved folder | process memory only | none | the selected local path, rules, and the last five result lines | Cleared on quit or disconnect; never uploaded |
-| History (planned) | user state directory, outside the selected root | directories `0700`, files `0600` | immutable manifests and content-addressed blobs of selected files | Deleting history explicitly; never by disconnect |
+| Activity list | process memory only | none | the last five result lines | Cleared on quit or disconnect; never uploaded |
+| History | `os.UserConfigDir()/kasane/history/<pair-id>/`, outside the selected root | directories `0700`, files `0600` | immutable manifests, an index, and content-addressed blobs of selected files | Deleting the history directory explicitly; never by disconnect. No delete action is in the UI yet. |
 | Diagnostics | clipboard only, when the user clicks **Copy diagnostics** | user-controlled | provider, status, opaque root hash, credential source, error category | Nothing persisted |
 | Crash log | MyGO's app logs directory before startup, then `os.UserCacheDir()/kasane/crash.log` | MyGO `0644`, Kasane `0600` | panic and goroutine stacks, including source paths | Deleting the file; never uploaded |
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -150,7 +149,7 @@ func (a *app) runFolder(run folderRun) {
 	}
 	cfg, oauth := a.cfg, a.connectionOAuth()
 	profile := filepath.Dir(a.configPath)
-	pairID := fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.Provider+"\x00"+cfg.RootID+"\x00"+s.path)))
+	pairID := syncPairID(cfg.Provider, cfg.RootID, s.path)
 	journal := ksync.NewFileStore(filepath.Join(profile, "sync", pairID+".json"))
 	local := ksync.RootConfig{ID: ksync.RootID(pairID), Path: s.path, Rules: ksync.Rules{
 		Include: ruleLines(s.include), Exclude: ruleLines(s.exclude),
@@ -239,7 +238,9 @@ func (a *app) runFolder(run folderRun) {
 					s.err = fmt.Sprintf("%d transfers could not finish. Kasane kept them in the local journal and won’t replay them without a safety check.", result.Transfers.Blocked)
 					return
 				}
-				a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude}
+				a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude, pairID: pairID}
+				a.saveSyncedFolder(s.path, s.include, s.exclude, pairID)
+				a.snapshotAuto(s.path, s.include, s.exclude)
 				if resolve {
 					a.recordActivity(fmt.Sprintf("Conflict resolved. New transfers: %d.", len(result.Plan.Actions)))
 				} else {

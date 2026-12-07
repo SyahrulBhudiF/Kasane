@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
 // Release builds can set both values with Go's linker -X flags.
@@ -31,12 +33,13 @@ type activity struct {
 }
 
 type syncedFolder struct {
-	path, include, exclude string
+	path, include, exclude, pairID string
 }
 
 type app struct {
-	mu  sync.Mutex
-	win *mygo.Window
+	mu        sync.Mutex
+	historyMu sync.Mutex
+	win       *mygo.Window
 
 	configPath string
 	store      drive.TokenStore
@@ -45,6 +48,8 @@ type app struct {
 	folder     folderSetup
 	synced     syncedFolder
 	activities []activity
+	screen     appScreen
+	hist       historyView
 
 	status connectionStatus
 	err    string
@@ -67,6 +72,7 @@ type app struct {
 	connectDone    chan struct{}
 	disconnectDone chan struct{}
 	folderDone     chan struct{}
+	snapshotDone   chan struct{}
 }
 
 func newApp(opts appOptions) *app {
@@ -124,7 +130,27 @@ func newApp(opts appOptions) *app {
 	} else {
 		a.status = statusFailed
 	}
+	if a.configPath != "" {
+		a.loadSyncedFolder()
+	}
 	return a
+}
+
+// loadSyncedFolder restores the last selected local folder so History and the
+// saved-folder card survive a restart. It is local metadata; no provider call.
+func (a *app) loadSyncedFolder() {
+	path := filepath.Join(filepath.Dir(a.configPath), "sync", "config.json")
+	cfg, err := ksync.LoadConfig(path)
+	if err != nil || len(cfg.Roots) != 1 {
+		return
+	}
+	root := cfg.Roots[0]
+	a.synced = syncedFolder{
+		path:    root.Path,
+		include: strings.Join(root.Rules.Include, "\n"),
+		exclude: strings.Join(root.Rules.Exclude, "\n"),
+		pairID:  string(root.ID),
+	}
 }
 
 func (a *app) start() {
@@ -359,7 +385,8 @@ func (a *app) beginDisconnect() {
 			}
 			a.cfg = cfg
 			a.token = drive.Token{}
-			a.synced = syncedFolder{}
+			// The selected folder and its local history stay available after
+			// disconnecting; only the provider credential is removed.
 			a.activities = nil
 			a.status = statusDisconnected
 			a.connectOpen = false

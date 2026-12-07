@@ -31,15 +31,10 @@
 - Remote parent folders must already exist. The planner skips a local-only file under a missing remote parent; folder creation is a follow-up.
 - Downloads restart from the beginning after interruption; the provider contract has no ranged read yet.
 - Destructive deletes are disabled by default. The composition layer must create an automatic snapshot from `internal/history` before applying any plan that deletes local content, then set `AllowDestructive` only for that reviewed plan. Keep remote is safe without that snapshot because it commits a local conflict copy first.
-- The executor does not start the local watcher or fetch remote listings. The composition loop that feeds it remains for #7/#15.
+- The executor does not start the local watcher or fetch remote listings. The composition loop that feeds it remains for #15.
 
 ## Recovery boundary
 
-`internal/history` is independent of the executor. Before a plan with local overwrites or deletes, the composition layer:
+`internal/history` is independent of the executor. Before a restore or a plan that deletes local content, the composition layer creates an automatic safety snapshot and aborts the effect if `CreateAuto` fails. A conflict resolution that replaces local bytes preserves them as a conflict copy first; the automatic snapshot records the resolved state.
 
-1. Pauses the watcher/executor.
-2. Creates an automatic snapshot; aborts the destructive plan if `CreateAuto` fails.
-3. Applies the plan.
-4. Resumes and lets the watcher produce a new batch.
-
-A restore is itself a local change. The caller previews it, pauses sync, applies it with explicit overwrite choices, then rescans and snapshots the restored state. A restore never deletes files added after the snapshot and never rewrites an old manifest.
+A restore is itself a local change. The caller previews it, applies it with explicit overwrite choices, then snapshots the restored state. The desktop has no continuous watcher yet, so it cannot pause one around a restore; the history store revalidates each destination immediately before its atomic rename. A restore never deletes files added after the snapshot and never rewrites an old manifest.

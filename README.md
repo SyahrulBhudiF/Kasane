@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. You can choose a local folder, preview which new files would move in either direction, approve a one-time transfer, pause or resume it, and resolve conflicts where the provider can do so without losing bytes. Automatic background sync and the history browser are not wired yet.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. You can choose a local folder, preview which new files would move in either direction, approve a one-time transfer, pause or resume it, resolve conflicts where the provider can do so without losing bytes, and browse snapshots with comparison and restore. Automatic background sync is not wired yet.
 
 ## Run locally
 
@@ -15,9 +15,11 @@ bazel test //...
 
 Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
-After connecting, choose **Choose local folder**, add optional Include or Ignore patterns, and select **Preview sync**. Preview reads metadata, not file contents. **Transfer new files** rechecks both folders before making any changes, and can be paused and resumed. Conflicting, excluded, and unsupported paths stay untouched until you choose a resolution. After a successful pass, Overview keeps the synced folder with **Review again** and the last five activity entries. For uploads from a subfolder, its matching remote parent must already exist.
+After connecting, choose **Choose local folder**, add optional Include or Ignore patterns, and select **Preview sync**. Preview reads metadata, not file contents. **Transfer new files** rechecks both folders before making any changes, and can be paused and resumed. Conflicting, excluded, and unsupported paths stay untouched until you choose a resolution. After a successful pass, Overview keeps the synced folder with **Review again** and the last five activity entries. The folder selection and rules are saved locally, so the folder and its history remain available after a restart or disconnect. For uploads from a subfolder, its matching remote parent must already exist.
 
 Conflict choices are capability-aware. **Keep remote** saves the local bytes under a `name.conflict-<hash>` name before downloading the remote version, so it works with Google Drive. **Keep local** and **Keep both** need a provider-enforced conditional remote write; Google Drive does not offer one, so those choices are disabled there and the conflict must be resolved in Drive. The desktop does not delete a remote file during conflict review; do that in storage if it is what you want.
+
+**History** lists automatic snapshots after successful transfers and resolutions plus named snapshots from **Snapshot now**. **Compare with previous** shows added, modified, and removed paths; text diffs are bounded, while binary content shows metadata only. **Restore** previews creates, replacements, and files added later that stay untouched, saves a safety snapshot before writing, and records the restored state as another snapshot. Cancelling a preview writes nothing.
 
 Run the first sync round trip without an account using `go test ./internal/sync -run '^TestSyncNewFiles' -v`. The scenario uses temporary local files, a disk-backed journal, and an in-memory provider. The automatic pass only creates new files, and uploads require an existing remote parent folder. Conflict resolution is a separate reviewed pass: it preserves local bytes as a conflict copy before a local replacement, and replaces remote bytes only when the provider supports `ConditionalUpdate`. An unfinished journal is never replayed automatically.
 
@@ -34,7 +36,7 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Local inventory and watcher](docs/local-inventory.md): path rules, root fingerprints, batch semantics, and watcher repair behavior.
 - [Reconciliation planner](docs/reconciliation.md): the decision table, conflict resolution, and deterministic transfer actions.
 - [Durable sync executor](docs/executor.md): queue states, staged downloads, resumable uploads, retries, pause/resume, and recovery.
-- [Snapshots and restore](docs/history.md): immutable manifests, content-addressed blobs, comparison, previewed restores, and retention.
+- [Snapshots and restore](docs/history.md): immutable manifests, content-addressed blobs, the native timeline and bounded comparison, previewed restores, and retention.
 - [Google Drive adapter](docs/google-drive.md): installed-app OAuth, OS keyring connection flow, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.
 - [Local data and privacy](docs/privacy.md): stored data, credential binding, path containment, network destinations, and redacted diagnostics.
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
