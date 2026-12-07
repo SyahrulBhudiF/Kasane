@@ -123,6 +123,35 @@ func TestFolderRemovalClearsKnownSubtree(t *testing.T) {
 	}
 }
 
+func TestRemovalWithMissingMetadataIsNotConfirmed(t *testing.T) {
+	h := newFakeHarness(t)
+	ctx := context.Background()
+	root, err := h.Root(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := h.Create(ctx, root.ID, "shared.txt", storage.KindFile, []byte("keep locally"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := h.CurrentCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fake.mu.Lock()
+	delete(h.fake.objects, string(file.ID))
+	h.fake.appendChangeLocked(string(file.ID), true)
+	h.fake.mu.Unlock()
+	page, err := h.Changes(ctx, cursor, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Changes) != 1 || page.Changes[0].Kind != storage.ChangeRemoved ||
+		page.Changes[0].ID != file.ID || page.Changes[0].Reason != storage.RemovalUnknown {
+		t.Fatalf("ambiguous removal = %+v", page.Changes)
+	}
+}
+
 func TestUnsupportedDriveObjectsAreExplicit(t *testing.T) {
 	f := newFakeDrive(t)
 	f.mu.Lock()

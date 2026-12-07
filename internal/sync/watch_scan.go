@@ -34,7 +34,7 @@ func (w *Watcher) rescan(ctx context.Context) {
 	res.partial = res.partial || watchPartial
 	sortProblems(res.problems)
 
-	upserts, removals := diffEntries(w.inventory, res.entries, matcher, res.partial)
+	upserts, removals := diffEntries(w.inventory, res, matcher)
 	if res.partial {
 		for rel, entry := range res.entries {
 			w.inventory[rel] = entry

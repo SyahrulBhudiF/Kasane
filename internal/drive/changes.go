@@ -142,7 +142,8 @@ func (a *Adapter) removedChange(ctx context.Context, id storage.ObjectID) ([]sto
 	file, err := a.getFile(ctx, id)
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
-		return a.removalChanges(id, storage.RemovalDeleted), nil
+		// Drive returns 404 for both missing files and lost read access.
+		return a.removalChanges(id, storage.RemovalUnknown), nil
 	case errors.Is(err, storage.ErrNotVisible):
 		return a.removalChanges(id, storage.RemovalUnshared), nil
 	case err != nil:

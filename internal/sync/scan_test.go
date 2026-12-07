@@ -251,7 +251,7 @@ func TestDiffRemovalReasons(t *testing.T) {
 	}
 	m := compileTestRules(t, Rules{Exclude: []string{"excluded.txt"}})
 
-	_, removals := diffEntries(old, next, m, false)
+	_, removals := diffEntries(old, scanResult{entries: next, problems: []Problem{{RelPath: "locked", Kind: ProblemSymlink}}}, m)
 	reasons := make(map[string]RemovalReason)
 	for _, removal := range removals {
 		reasons[removal.RelPath] = removal.Reason
@@ -262,11 +262,11 @@ func TestDiffRemovalReasons(t *testing.T) {
 	if reasons["gone.txt"] != RemovedDeleted {
 		t.Errorf("gone reason = %v, want RemovedDeleted", reasons["gone.txt"])
 	}
-	if reasons["locked/child.txt"] != RemovedDeleted {
-		t.Errorf("complete scan reason = %v, want RemovedDeleted", reasons["locked/child.txt"])
+	if reasons["locked/child.txt"] != RemovedUnavailable {
+		t.Errorf("child under skipped symlink = %v, want RemovedUnavailable", reasons["locked/child.txt"])
 	}
 
-	_, removals = diffEntries(old, next, m, true)
+	_, removals = diffEntries(old, scanResult{entries: next, partial: true}, m)
 	reasons = make(map[string]RemovalReason)
 	for _, removal := range removals {
 		reasons[removal.RelPath] = removal.Reason

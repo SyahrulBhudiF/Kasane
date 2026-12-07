@@ -34,16 +34,8 @@ func (s *Store) hasBlob(id string) bool {
 // addressed store. The temp file must be in blobDir.
 func (s *Store) commitBlob(tmpPath, id string) error {
 	path := s.blobPath(id)
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		tmpInfo, statErr := os.Stat(tmpPath)
-		if statErr == nil && tmpInfo.Size() == info.Size() {
-			return os.Remove(tmpPath)
-		}
-		// A same-ID blob with the wrong size is a partial/corrupt write.
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-	}
+	// The staged bytes already match the hash. Publish them even if the
+	// address exists so a corrupt blob can't be reused by a new snapshot.
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -51,9 +43,10 @@ func (s *Store) commitBlob(tmpPath, id string) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
-	syncDir(dir)
-	syncDir(s.blobDir)
-	return nil
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	return syncDir(s.blobDir)
 }
 
 func (s *Store) openBlob(id string) (*os.File, error) {

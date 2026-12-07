@@ -165,7 +165,10 @@ func (s *Store) saveIndex() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.indexPath, append(data, '\n'), 0o600)
+	if err := writeFileAtomic(s.indexPath, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return syncDir(s.stateDir)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -202,7 +205,6 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(name)
 		return err
 	}
-	syncDir(dir)
 	return nil
 }
 
@@ -220,14 +222,14 @@ func cleanTempDir(dir string) {
 	}
 }
 
-// syncDir makes a rename durable on filesystems that support directory sync.
-func syncDir(dir string) {
+// syncDir makes a directory entry update durable before a dependent write.
+func syncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
-	_ = f.Sync()
-	_ = f.Close()
+	defer f.Close()
+	return f.Sync()
 }
 
 // CreateAuto records an automatic checkpoint.
@@ -267,6 +269,11 @@ func (s *Store) create(ctx context.Context, kind SnapshotKind, name string) (Sna
 	}
 	s.index = append(s.index, metaFromSnapshot(snap))
 	sortMetas(s.index)
+	// The manifest is visible after rename, even if the following sync
+	// fails. Keep it indexed so prune can never miss its blob references.
+	if err := syncDir(s.snapshotDir); err != nil {
+		return snap, fmt.Errorf("history: sync snapshot directory: %w", err)
+	}
 	if err := s.saveIndex(); err != nil {
 		// The manifest is durable; loadIndex recovers the index on restart.
 		return snap, fmt.Errorf("history: write index: %w", err)
@@ -466,8 +473,10 @@ func (s *Store) Prune(ctx context.Context, opts PruneOptions) (PruneResult, erro
 		}
 		result.RemovedSnapshots++
 	}
-	if result.RemovedSnapshots > 0 {
-		syncDir(s.snapshotDir)
+	// Sync even when this pass has no removals: a previous pass may have
+	// unlinked manifests but failed before syncing the directory.
+	if err := syncDir(s.snapshotDir); err != nil {
+		return result, fmt.Errorf("history: sync snapshot directory before blob cleanup: %w", err)
 	}
 	cleanTempDir(s.snapshotDir)
 	cleanTempDir(s.blobDir)

@@ -151,27 +151,39 @@ func caseCollisions(entries map[string]Entry) []Problem {
 	return problems
 }
 
-func diffEntries(old, next map[string]Entry, matcher *Matcher, partial bool) ([]Entry, []Removal) {
+func diffEntries(old map[string]Entry, next scanResult, matcher *Matcher) ([]Entry, []Removal) {
 	upserts := make([]Entry, 0)
-	for rel, entry := range next {
+	for rel, entry := range next.entries {
 		prev, ok := old[rel]
 		if !ok || !sameEntry(prev, entry) {
 			upserts = append(upserts, entry)
 		}
 	}
+	skipped := make(map[string]bool)
+	for _, problem := range next.problems {
+		if problem.Kind == ProblemSymlink || problem.Kind == ProblemUnsupported {
+			skipped[problem.RelPath] = true
+		}
+	}
 	removals := make([]Removal, 0)
 	for rel, prev := range old {
-		if _, ok := next[rel]; ok {
+		if _, ok := next.entries[rel]; ok {
 			continue
 		}
-		switch {
-		case !matcher.Includes(rel, prev.Kind):
-			removals = append(removals, Removal{RelPath: rel, Reason: RemovedExcluded})
-		case partial:
-			removals = append(removals, Removal{RelPath: rel, Reason: RemovedUnavailable})
-		default:
-			removals = append(removals, Removal{RelPath: rel, Reason: RemovedDeleted})
+		reason := RemovedDeleted
+		if !matcher.Includes(rel, prev.Kind) {
+			reason = RemovedExcluded
+		} else if next.partial {
+			reason = RemovedUnavailable
+		} else if len(skipped) > 0 {
+			for p := rel; p != "."; p = path.Dir(p) {
+				if skipped[p] {
+					reason = RemovedUnavailable
+					break
+				}
+			}
 		}
+		removals = append(removals, Removal{RelPath: rel, Reason: reason})
 	}
 	sortEntries(upserts)
 	sortRemovals(removals)

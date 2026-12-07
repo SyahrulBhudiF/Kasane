@@ -73,7 +73,7 @@ The executor verifies these preconditions before reading, writing, or deleting. 
   - Local deleted, remote changed: download the remote content to the conflict path, then delete the remote original.
   - Local changed, remote deleted: upload the local content at the original path; the deleted remote has no bytes to preserve.
 
-Conflict copy names use a short hash of the remote ID and a numeric suffix if the name is already taken on either side. A `KeepBoth` plan's actions are ordered: the conflict-copy download comes before the dependent upload or delete.
+Conflict copy names use a short hash of the remote ID and a numeric suffix if the name is already taken on either side. The planner lists the copy before the dependent mutation, but the executor blocks both actions until it can guarantee that the copy is durably committed first. The single-action `KeepBoth` upload after a remote deletion still runs.
 
 Type changes and duplicate remote names require manual resolution (`ErrUnsupportedConflict`, `ErrAmbiguousRemote`); the planner does not guess.
 

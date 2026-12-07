@@ -141,6 +141,73 @@ func TestExecutorRetriesInterruptedDownload(t *testing.T) {
 	}
 }
 
+type concurrentCreateStore struct {
+	Store
+	destination string
+}
+
+func (s concurrentCreateStore) Save(state ExecutorState) error {
+	for _, item := range state.Items {
+		if item.State == ItemVerifying {
+			if err := os.WriteFile(s.destination, []byte("local!"), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return s.Store.Save(state)
+}
+
+func TestExecutorCreateDownloadDoesNotReplaceNewLocalFile(t *testing.T) {
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	if _, err := p.Write(context.Background(), storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", Name: "b.txt", Precondition: storage.MustNotExist, Size: 6},
+		Content:       strings.NewReader("remote"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(localRoot, "b.txt")
+	store := concurrentCreateStore{NewFileStore(filepath.Join(t.TempDir(), "state.json")), destination}
+	e := newTestExecutor(t, localRoot, p, store)
+	input := Input{Local: LocalState{State: StateComplete}, Remote: fixtureRemoteState(t, p)}
+	if err := e.Submit(BuildPlan(input), input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	data, err := os.ReadFile(destination)
+	if status.Blocked != 1 || err != nil || string(data) != "local!" {
+		t.Fatalf("local bytes = %q (%v), blocked transfers = %d", data, err, status.Blocked)
+	}
+}
+
+func TestExecutorBlocksKeepBothUntilCopyOrderingIsSupported(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "b.txt", []byte("local!"))
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	obj, err := p.Write(context.Background(), storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", Name: "b.txt", Precondition: storage.MustNotExist, Size: 6},
+		Content:       strings.NewReader("remote"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, discover := planForLocal(t, localRoot, "b.txt", fixtureRemoteState(t, p))
+	conflict := requireConflict(t, discover, ConflictBothCreated, "b.txt")
+	plan, err := Resolve(input, conflict, Resolution{Choice: KeepBoth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	requireRemoteContent(t, p, obj.ID, "remote")
+	if status.Blocked != 2 {
+		t.Fatalf("blocked transfers = %d, want both unordered actions blocked", status.Blocked)
+	}
+}
+
 type unknownOutcomeProvider struct {
 	storage.Provider
 	once stdsync.Once

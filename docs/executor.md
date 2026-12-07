@@ -12,7 +12,7 @@
 ## Effects
 
 - **Upload:** revalidate the local hash and metadata, then write with `MustNotExist` or `MustMatchRevision`. When the provider supports resumable uploads and the file is above the threshold, send chunks and persist the session token/offset after each acknowledged chunk. An expired session resets and retries from scratch.
-- **Download:** create parent directories, stream into `.kasane-download-<item>` beside the destination, verify the remote revision, size, and SHA-256, revalidate the local precondition, fsync, then rename. The destination is never partially replaced.
+- **Download:** create parent directories, stream into `.kasane-download-<item>` beside the destination, verify the remote revision, size, and SHA-256, then fsync and revalidate the local precondition. Creates use a hard link so a file that appeared after the check is never replaced. If the filesystem does not support hard links, the create fails safely. Replacement downloads still use rename.
 - **Delete:** allowed only when `AllowDestructive` is set. Remote deletes carry the expected revision; local deletes carry the expected local version. An unknown outcome is re-observed; if it cannot be resolved, the item is blocked and the caller replans.
 - Every action carries expected revisions and local preconditions. A stale fact blocks the item instead of overwriting.
 - A provider that cannot enforce a precondition returns `storage.ErrUnsupported`; the executor blocks the item rather than retrying or overwriting. Google Drive currently advertises `ConditionalUpdate` and `ConditionalDelete` as false.

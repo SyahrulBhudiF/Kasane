@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // cleanRel validates and normalizes a slash-separated path relative to the
@@ -94,6 +95,9 @@ func (s *Store) walk(ctx context.Context, dir string, entries *[]Entry, total *i
 			if s.filter != nil && !s.filter(rel, true) {
 				continue
 			}
+			if !utf8.ValidString(rel) {
+				return fmt.Errorf("%w: non-UTF-8 name %q", ErrInvalidPath, rel)
+			}
 			*entries = append(*entries, Entry{
 				Path: rel, Kind: EntryDir, Mode: info.Mode(), ModTime: info.ModTime(),
 			})
@@ -107,6 +111,9 @@ func (s *Store) walk(ctx context.Context, dir string, entries *[]Entry, total *i
 		}
 		if s.filter != nil && !s.filter(rel, false) {
 			continue
+		}
+		if !utf8.ValidString(rel) {
+			return fmt.Errorf("%w: non-UTF-8 name %q", ErrInvalidPath, rel)
 		}
 		entry, err := s.storeFile(ctx, rel)
 		if err != nil {

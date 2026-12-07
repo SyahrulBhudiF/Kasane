@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -324,7 +325,17 @@ func (f *fakeDrive) createMetadata(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, detail, status)
 		return
 	}
-	writeJSON(w, f.fileJSON(obj))
+	data := f.fileJSON(obj)
+	if r.URL.Query().Get("fields") == "" {
+		for key := range data {
+			switch key {
+			case "id", "name", "mimeType", "kind":
+			default:
+				delete(data, key)
+			}
+		}
+	}
+	writeJSON(w, data)
 }
 
 func (f *fakeDrive) createUpload(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +352,7 @@ func (f *fakeDrive) createMultipart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected multipart/related", http.StatusBadRequest)
 		return
 	}
-	_, params, err := mimeParseMediaType(mediaType)
+	_, params, err := mime.ParseMediaType(mediaType)
 	if err != nil {
 		http.Error(w, "bad content type", http.StatusBadRequest)
 		return
@@ -589,20 +600,6 @@ func firstString(v any) string {
 	return s
 }
 
-func mimeParseMediaType(v string) (string, map[string]string, error) {
-	parts := strings.SplitN(v, ";", 2)
-	out := map[string]string{}
-	if len(parts) == 2 {
-		for _, p := range strings.Split(parts[1], ";") {
-			kv := strings.SplitN(strings.TrimSpace(p), "=", 2)
-			if len(kv) == 2 {
-				out[strings.TrimSpace(kv[0])] = strings.Trim(strings.TrimSpace(kv[1]), `"`)
-			}
-		}
-	}
-	return strings.TrimSpace(parts[0]), out, nil
-}
-
 // fakeHarness adapts the fake server and adapter to storagetest.Harness.
 type fakeHarness struct {
 	t       *testing.T
@@ -759,7 +756,7 @@ func (h *fakeHarness) Remove(ctx context.Context, id storage.ObjectID, reason st
 	}
 	switch reason {
 	case storage.RemovalDeleted:
-		delete(h.fake.objects, string(id))
+		obj.trashed = true
 		h.fake.appendChangeLocked(string(id), true)
 	case storage.RemovalUnshared:
 		obj.hidden = true

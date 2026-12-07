@@ -23,7 +23,8 @@ history/
 ```
 
 - Blob files are `0600`; directories are `0700`.
-- A blob is written to a temp file in the blob directory, hashed while streaming, fsynced, then renamed to its content address. Identical content is written once and shared by every manifest.
+- A blob is written to a temp file in the blob directory, hashed while streaming, fsynced, then renamed to its content address. Identical content shares one stored address across manifests. A fresh snapshot publishes the verified bytes even when the address already exists, so it can repair corruption without discarding older manifests.
+- Snapshot publication and pruning require directory sync on the state filesystem. If durability cannot be confirmed, the operation reports an error; pruning does not garbage-collect blobs after an unconfirmed manifest removal.
 - A manifest is written only after all of its blobs are committed. The manifest and index are replaced atomically, then their directories are synced.
 - `index.json` is a cache. On open, every manifest is scanned and the index is rebuilt, so a crash between the manifest rename and the index rename loses nothing. A manifest without its blobs is corrupt and is reported rather than silently ignored.
 - The state directory is rejected if it is inside the root, including through a symlink. The history store never snapshots its own state.

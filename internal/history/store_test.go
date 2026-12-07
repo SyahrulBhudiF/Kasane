@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -50,6 +51,66 @@ func readTestFile(t *testing.T, root, rel string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestSnapshotRepairsSameSizeCorruptBlob(t *testing.T) {
+	s, root := newTestStore(t, nil)
+	ctx := context.Background()
+	writeTestFile(t, root, "notes.txt", []byte("alpha"))
+	snapshot, err := s.CreateAuto(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.blobPath(snapshot.Entries[0].BlobID), []byte("omega"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAuto(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.Preview(ctx, snapshot.ID, []string{"notes.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Restore(ctx, plan, RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(readTestFile(t, root, "notes.txt")); got != "alpha" {
+		t.Fatalf("restored %q, want alpha", got)
+	}
+}
+
+func TestSnapshotRejectsUnrepresentableFilename(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires a filesystem that preserves invalid UTF-8 filename bytes")
+	}
+	s, root := newTestStore(t, nil)
+	writeTestFile(t, root, "bad\xff.txt", []byte("first"))
+	writeTestFile(t, root, "bad�.txt", []byte("second"))
+	if _, err := s.CreateAuto(context.Background()); !errors.Is(err, ErrInvalidPath) || len(s.List()) != 0 {
+		t.Fatalf("snapshot accepted ambiguous filenames: %v; list = %v", err, s.List())
+	}
+}
+
+func TestPruneKeepsBlobsWhenManifestDirectoryIsUnavailable(t *testing.T) {
+	s, root := newTestStore(t, nil)
+	s.retention.KeepAutomatic = 0
+	writeTestFile(t, root, "notes.txt", []byte("keep me"))
+	snapshot, err := s.CreateAuto(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The published manifest may still exist even though the expected
+	// directory is temporarily inaccessible to this store.
+	if err := os.Rename(s.snapshotDir, s.snapshotDir+"-unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Prune(context.Background(), PruneOptions{})
+	if err == nil || result.RemovedBlobs != 0 || !s.hasBlob(snapshot.Entries[0].BlobID) {
+		t.Fatalf("prune did not fail closed: %+v, %v", result, err)
+	}
 }
 
 func TestSnapshotCompareAndBinaryRestore(t *testing.T) {

@@ -25,6 +25,11 @@ type executionResult struct {
 func failure(err error) executionResult { return executionResult{err: err} }
 
 func (e *Executor) execute(ctx context.Context, item Item) executionResult {
+	if action := item.Action; action.Reason == ReasonResolutionKeepBoth && !(action.Kind == ActionUpload && action.Create) {
+		// The queue cannot yet make the second action depend on a durable
+		// conflict copy. Do not run either half of that resolution separately.
+		return failure(fmt.Errorf("%w: keep both requires an ordered conflict copy", ErrUnsupportedConflict))
+	}
 	switch item.Action.Kind {
 	case ActionUpload:
 		return e.executeUpload(ctx, item)
@@ -292,8 +297,21 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 		_ = e.root.Remove(tempRel)
 		return failure(err)
 	}
-	if err := e.root.Rename(tempRel, action.Path); err != nil {
+	if action.Create {
+		// Link publishes the fully written file without replacing a name that
+		// appeared after verifyDownloadDestination.
+		err = e.root.Link(tempRel, action.Path)
 		_ = e.root.Remove(tempRel)
+		if errors.Is(err, fs.ErrExist) {
+			err = ErrLocalChanged
+		}
+	} else {
+		err = e.root.Rename(tempRel, action.Path)
+		if err != nil {
+			_ = e.root.Remove(tempRel)
+		}
+	}
+	if err != nil {
 		return failure(err)
 	}
 	info, err := e.root.Lstat(action.Path)

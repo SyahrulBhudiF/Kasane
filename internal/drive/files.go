@@ -193,6 +193,7 @@ func (a *Adapter) CreateFolder(ctx context.Context, parent storage.ObjectID, nam
 	}
 	q := url.Values{}
 	q.Set("supportsAllDrives", "true")
+	q.Set("fields", fileFields)
 	resp, err := a.do(ctx, http.MethodPost, a.apiBase+"/files?"+q.Encode(), bytes.NewReader(body),
 		"application/json; charset=UTF-8", true)
 	if err != nil {
@@ -281,6 +282,7 @@ func (a *Adapter) Write(ctx context.Context, req storage.WriteRequest) (storage.
 	q := url.Values{}
 	q.Set("uploadType", "multipart")
 	q.Set("supportsAllDrives", "true")
+	q.Set("fields", fileFields)
 	resp, err := a.do(ctx, http.MethodPost, a.uploadBase+"/files?"+q.Encode(), &body,
 		"multipart/related; boundary="+writer.Boundary(), true)
 	if err != nil {

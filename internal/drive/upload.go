@@ -50,6 +50,7 @@ func (a *Adapter) BeginUpload(ctx context.Context, req storage.UploadRequest) (s
 	q := url.Values{}
 	q.Set("uploadType", "resumable")
 	q.Set("supportsAllDrives", "true")
+	q.Set("fields", fileFields)
 	reqHTTP, err := http.NewRequestWithContext(ctx, http.MethodPost, a.uploadBase+"/files?"+q.Encode(), bytes.NewReader(body))
 	if err != nil {
 		return storage.UploadSession{}, fmt.Errorf("%w: build upload request", storage.ErrInvalidRequest)
