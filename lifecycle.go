@@ -1,0 +1,157 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
+)
+
+// pendingInfo is the durable queue summary shown on Overview and after a
+// restart. It is read from the same journal the executor owns.
+type pendingInfo struct {
+	Count     int
+	Blocked   int
+	Retryable int
+	Paused    bool
+	Err       string
+}
+
+func (a *app) loadPending() {
+	a.pending = pendingInfo{}
+	if a.synced.path == "" || a.synced.pairID == "" {
+		return
+	}
+	pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path)
+	if pairID != a.synced.pairID {
+		// The saved local folder belongs to another provider root. Do not
+		// resume a queue against a different root.
+		return
+	}
+	store := ksync.NewFileStore(filepath.Join(filepath.Dir(a.configPath), "sync", pairID+".json"))
+	state, err := store.Load()
+	if err != nil {
+		a.pending.Err = "Could not read pending transfers: " + err.Error()
+		return
+	}
+	for _, item := range state.Items {
+		a.pending.Count++
+		switch item.State {
+		case ksync.ItemBlocked:
+			a.pending.Blocked++
+		case ksync.ItemRetryable:
+			a.pending.Retryable++
+		}
+	}
+	a.pending.Paused = state.Paused
+	if a.pending.Count == 0 {
+		a.pending = pendingInfo{}
+	}
+}
+
+func (a *app) pendingCard(c *ui.Context, t palette) {
+	if a.pending.Err != "" {
+		statusCard(c, t, toneDanger, "!", "Pending transfers need attention", a.pending.Err, nil)
+		return
+	}
+	if a.pending.Count == 0 {
+		return
+	}
+	noun := "transfers were"
+	if a.pending.Count == 1 {
+		noun = "transfer was"
+	}
+	detail := fmt.Sprintf("%d %s saved before Kasane stopped. Resume rechecks every file before continuing.", a.pending.Count, noun)
+	if a.pending.Blocked > 0 {
+		if a.pending.Blocked == 1 {
+			detail += " 1 needs review and will stay blocked."
+		} else {
+			detail += fmt.Sprintf(" %d need review and will stay blocked.", a.pending.Blocked)
+		}
+	}
+	if a.pending.Paused {
+		detail += " The queue is paused."
+	}
+	statusCard(c, t, toneWarning, "!", "Pending transfers", detail, func() {
+		if ui.PrimaryButton(c, "Resume transfers").Disabled(a.folder.busy()).Clicked() {
+			a.resumePending()
+		}
+	})
+}
+
+func (a *app) resumePending() {
+	if a.status != statusConnected || a.synced.path == "" || a.pending.Count == 0 || a.folder.busy() {
+		return
+	}
+	a.folder = folderSetup{
+		open: true, path: a.synced.path,
+		include: a.synced.include, exclude: a.synced.exclude,
+	}
+	a.runFolder(folderRun{resume: true})
+}
+
+// beginShutdown cancels the active pass and waits, off the main thread, for
+// the executor to checkpoint before the window is destroyed or the app quits.
+// It returns true when the caller must prevent the close/quit and let the
+// action run after the wait.
+func (a *app) beginShutdown(action func()) bool {
+	a.mu.Lock()
+	if a.shutdownFinished {
+		a.mu.Unlock()
+		return false
+	}
+	historyActive := a.hist.busy || a.hist.restoreBusy || a.hist.diffBusy
+	if a.folder.cancel == nil && !historyActive {
+		a.shutdownFinished = true
+		a.mu.Unlock()
+		return false
+	}
+	if a.shutdownStarted {
+		a.mu.Unlock()
+		return true
+	}
+	a.shutdownStarted = true
+	a.shuttingDown = true
+	if a.folder.cancel != nil {
+		a.folder.cancel()
+	}
+	done := a.folderDone
+	histDone := a.hist.done
+	a.mu.Unlock()
+	go func() {
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+			}
+		}
+		if histDone != nil {
+			select {
+			case <-histDone:
+			case <-time.After(10 * time.Second):
+			}
+		}
+		a.mu.Lock()
+		a.shutdownFinished = true
+		a.mu.Unlock()
+		if action != nil {
+			mygo.RunOnMain(action)
+		}
+	}()
+	return true
+}
+
+func (a *app) finishShutdownWait() {
+	for {
+		a.mu.Lock()
+		finished := a.shutdownFinished
+		a.mu.Unlock()
+		if finished {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -50,6 +50,11 @@ type app struct {
 	activities []activity
 	screen     appScreen
 	hist       historyView
+	pending    pendingInfo
+
+	shuttingDown     bool
+	shutdownStarted  bool
+	shutdownFinished bool
 
 	status connectionStatus
 	err    string
@@ -132,6 +137,7 @@ func newApp(opts appOptions) *app {
 	}
 	if a.configPath != "" {
 		a.loadSyncedFolder()
+		a.loadPending()
 	}
 	return a
 }

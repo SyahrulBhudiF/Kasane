@@ -80,6 +80,33 @@ func ApplyNewFileResolution(ctx context.Context, preview NewFilePreview, conflic
 	})
 }
 
+// ResumeTransfers starts a durable queue left by an interrupted pass. The
+// executor revalidates every action at its effect boundary; a recovered
+// unknown outcome remains blocked rather than being replayed blindly.
+func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Provider, store Store, progress func(ExecutorStatus), control func(TransferControl)) (result SyncResult, _ error) {
+	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store})
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		_ = e.Close(context.Background())
+		result.Transfers = e.Status()
+	}()
+	if len(e.state.Items) == 0 {
+		return result, nil
+	}
+	if e.state.Paused {
+		if err := e.Resume(); err != nil {
+			return result, err
+		}
+	}
+	if err := e.Start(ctx); err != nil {
+		return result, err
+	}
+	err = waitQueue(ctx, e, progress, control, &result)
+	return result, err
+}
+
 type applyOptions struct {
 	expected os.FileInfo
 	decide   func(Input) (Plan, error)
@@ -139,19 +166,24 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 	if err := e.Submit(plan, input); err != nil {
 		return result, err
 	}
-	if opts.control != nil {
-		opts.control(TransferControl{Pause: e.Pause, Resume: e.Resume})
+	err = waitQueue(ctx, e, opts.progress, opts.control, &result)
+	return result, err
+}
+
+func waitQueue(ctx context.Context, e *Executor, progress func(ExecutorStatus), control func(TransferControl), result *SyncResult) error {
+	if control != nil {
+		control(TransferControl{Pause: e.Pause, Resume: e.Resume})
 	}
 	var tick <-chan time.Time
-	if opts.progress != nil {
+	if progress != nil {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
 		tick = ticker.C
-		opts.progress(e.Status())
+		progress(e.Status())
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return err
 		}
 		// Progress events may come in for each chunk. Don't copy the full
 		// status for every event.
@@ -165,13 +197,13 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 		}
 		e.mu.Unlock()
 		if fatal != nil || !active {
-			return result, fatal
+			return fatal
 		}
 		select {
 		case <-ctx.Done():
-			return result, ctx.Err()
+			return ctx.Err()
 		case <-tick:
-			opts.progress(e.Status())
+			progress(e.Status())
 		case <-e.Updates():
 		}
 	}

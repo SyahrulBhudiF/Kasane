@@ -43,26 +43,34 @@ func (a *app) folderSetupModal(c *ui.Context) {
 	t := tokens(c)
 	s := &a.folder
 	ui.Column(c).Width(512).Gap(12).Children(func() {
-		modalHeader(c, t, "First sync preview", "")
+		title := "First sync preview"
+		if s.resumingPending {
+			title = "Pending transfers"
+		}
+		modalHeader(c, t, title, "")
 		ui.Scroll(c).FillWidth().MaxHeight(373).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Text(c, "Google Drive: "+a.cfg.RootName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 				if s.path != "" {
 					ui.Text(c, "On this device: "+s.path).FontSize(t.body).TextColor(t.muted).Wrap()
-					helperText(c, t, "Optional filters: one relative glob per line. Leave Include blank for all files. Ignore wins.")
-					include, exclude := s.include, s.exclude
-					ui.Row(c).FillWidth().Gap(10).Children(func() {
-						ui.Column(c).Grow(1).Gap(4).Children(func() {
-							ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
-							ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
+					if s.resumingPending {
+						helperText(c, t, "Kasane rechecks every saved file before continuing.")
+					} else {
+						helperText(c, t, "Optional filters: one relative glob per line. Leave Include blank for all files. Ignore wins.")
+						include, exclude := s.include, s.exclude
+						ui.Row(c).FillWidth().Gap(10).Children(func() {
+							ui.Column(c).Grow(1).Gap(4).Children(func() {
+								ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
+								ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
+							})
+							ui.Column(c).Grow(1).Gap(4).Children(func() {
+								ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
+								ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
+							})
 						})
-						ui.Column(c).Grow(1).Gap(4).Children(func() {
-							ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
-							ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
-						})
-					})
-					if s.include != include || s.exclude != exclude {
-						s.plan, s.err = nil, ""
+						if s.include != include || s.exclude != exclude {
+							s.plan, s.err = nil, ""
+						}
 					}
 				}
 				if s.err != "" {
@@ -70,7 +78,16 @@ func (a *app) folderSetupModal(c *ui.Context) {
 				}
 				if s.cancel != nil {
 					label := "Reading folder listings…"
-					if s.applying {
+					if s.resumingPending {
+						label = "Resuming saved transfers…"
+						if s.progress.RootID != "" {
+							label = fmt.Sprintf("Resumed %d of %d · %d waiting to retry · %d blocked",
+								s.total-len(s.progress.Items), s.total, s.progress.Retryable, s.progress.Blocked)
+						}
+						if s.progress.Paused {
+							label = "Paused · " + label
+						}
+					} else if s.applying {
 						label = "Rechecking the approved plan…"
 						if s.resolving {
 							label = "Resolving the conflict…"
@@ -98,11 +115,14 @@ func (a *app) folderSetupModal(c *ui.Context) {
 		note := "Preview only reads listings. Transferring creates new files; it won’t replace or delete anything."
 		cancelLabel := "Cancel"
 		if s.applying {
-			note = "Stopping won’t undo transfers that already finished."
+			note = "Pause stops new work; running transfers finish to a checkpoint. Closing Kasane saves pending work for the next launch."
 			cancelLabel = "Stop"
 		}
 		if s.resolving {
-			note = "Kasane rechecks both copies before writing. Your original is saved as a conflict copy."
+			note = "Kasane rechecks both copies before writing. Your original is saved as a conflict copy; stopping saves the remaining queue."
+		}
+		if s.resumingPending {
+			note = "Stopping saves the remaining queue for the next launch."
 		}
 		helperText(c, t, note)
 		actionRow(c, t, func() {
@@ -112,6 +132,9 @@ func (a *app) folderSetupModal(c *ui.Context) {
 				label := "Transfer new files"
 				if s.resolving {
 					label = "Resolving…"
+				}
+				if s.resumingPending {
+					label = "Resuming…"
 				}
 				ui.PrimaryButton(c, label).Disabled(true)
 			case s.plan != nil && !s.plan.Blocked && len(s.plan.Actions) != 0:
@@ -123,8 +146,10 @@ func (a *app) folderSetupModal(c *ui.Context) {
 					a.previewFolder()
 				}
 			}
-			if ui.Button(c, "Change folder").Disabled(blocked).Clicked() {
-				a.chooseLocalFolder()
+			if !s.resumingPending {
+				if ui.Button(c, "Change folder").Disabled(blocked).Clicked() {
+					a.chooseLocalFolder()
+				}
 			}
 			if s.applying && s.control.Pause != nil {
 				label := "Pause"

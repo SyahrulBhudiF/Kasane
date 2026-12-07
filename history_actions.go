@@ -47,7 +47,7 @@ func (a *app) localHistoryOptions(path, include, exclude string) (history.Option
 	return historyOptions(path, include, exclude, filepath.Dir(a.configPath), pairID)
 }
 
-func (a *app) saveSyncedFolder(path, include, exclude, pairID string) {
+func (a *app) saveSyncedFolder(path, include, exclude, pairID string) error {
 	cfg := ksync.Config{
 		Version: ksync.ConfigVersion,
 		Roots: []ksync.RootConfig{{
@@ -57,8 +57,9 @@ func (a *app) saveSyncedFolder(path, include, exclude, pairID string) {
 		}},
 	}
 	if err := ksync.SaveConfig(filepath.Join(filepath.Dir(a.configPath), "sync", "config.json"), cfg); err != nil {
-		a.recordActivity("Could not save folder settings: " + err.Error())
+		return err
 	}
+	return nil
 }
 
 // withHistory serializes every local history operation. The store itself

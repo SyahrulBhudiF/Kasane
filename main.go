@@ -22,10 +22,30 @@ func main() {
 			MinHeight: 580,
 			Content:   ui.View(a.view),
 		})
+		a.win.OnClose(func(e *mygo.CloseEvent) {
+			if a.beginShutdown(func() { a.win.Destroy() }) {
+				e.PreventDefault()
+			}
+		})
 		a.win.OnClosed(func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			a.closeFolderSetup()
+		})
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if a.beginShutdown(func() { mygo.App.Quit() }) {
+				e.PreventDefault()
+			}
+		})
+		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
+			mygo.RunOnMain(func() {
+				if a.win == nil {
+					return
+				}
+				a.win.Show()
+				a.win.Restore()
+				a.win.Focus()
+			})
 		})
 		a.start()
 	})

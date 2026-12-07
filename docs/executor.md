@@ -24,6 +24,7 @@
 - Bounded workers, at most one item per path, a queue limit, `MaxAttempts`, and exponential backoff. Errors that implement `RetryAfter() time.Duration` use that hint, capped by `RetryMax`.
 - An item with `DependsOn` waits until `Completed` holds that dependency. A committed dependency is pruned once no queued item needs it; a failed copy blocks its dependents with a visible reason.
 - `Pause` stops scheduling new work; running transfers continue to a checkpoint. `Close` cancels running work and persists interrupted items for the next start.
+- `ResumeTransfers` starts the existing durable queue after a restart. The desktop only calls it after showing the pending card; it never creates a fresh plan or replays a blocked unknown outcome.
 - `Updates` is a bounded, non-blocking progress stream; `Status` is the authoritative snapshot. `Baseline` and `Checkpoint` expose the durable state to the composition loop.
 
 ## Current limits

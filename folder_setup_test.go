@@ -187,8 +187,8 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(local, "download.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale review changed local files: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(a.configPath), "sync")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stale review wrote an executor journal: %v", err)
+	if entries, err := os.ReadDir(filepath.Join(filepath.Dir(a.configPath), "sync")); err != nil || len(entries) != 1 || entries[0].Name() != "config.json" {
+		t.Fatalf("stale review wrote an executor journal: %v, %v", entries, err)
 	}
 	clickAndWait("Preview sync")
 	clickAndWait("Transfer new files")

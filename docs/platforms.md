@@ -73,5 +73,6 @@ binary is build evidence, not a packaged release.
   still need the same check when the sync loop is wired.
 - macOS and Windows keyring, window, and packaging behavior have not been run in
   the Linux development orb.
-- Native dialogs and background lifecycle need per-platform verification; see
-  issue #15 and the release gate in issue #13.
+- Native close/quit, sleep/wake, dialogs, and session-end behavior on macOS and
+  Windows remain release evidence; see [desktop lifecycle](lifecycle.md) and the
+  release gate in issue #13.
