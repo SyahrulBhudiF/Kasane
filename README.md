@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current milestone is a native MyGO starter: it opens an honest empty Overview and does not ask for credentials, watch folders, or transfer files yet.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens an honest empty Overview and does not ask for credentials, watch folders, or transfer files yet. The local inventory and watcher are implemented in `internal/sync`; they are not wired to the UI yet.
 
 ## Run locally
 
@@ -23,3 +23,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Kasane verification](.agents/skills/verifying-kasane/SKILL.md): headless tests, native window smoke checks, and screenshot evidence.
 - [Data Oriented Object conventions](.agents/AGENTS.md): how to organize Go state, operations, and provider boundaries.
 - [Storage provider design](docs/storage-providers.md): the implemented provider contract, deterministic fixture, and shared contract suite for Drive and other storage.
+- [Local inventory and watcher](docs/local-inventory.md): path rules, root fingerprints, batch semantics, and watcher repair behavior.

@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "sync",
+    srcs = [
+        "config.go",
+        "doc.go",
+        "errors.go",
+        "fingerprint_other.go",
+        "fingerprint_unix.go",
+        "path.go",
+        "root.go",
+        "rules.go",
+        "scan.go",
+        "types.go",
+        "watch_flush.go",
+        "watch_loop.go",
+        "watch_scan.go",
+        "watcher.go",
+    ],
+    importpath = "github.com/syahrulbhudif/kasane/internal/sync",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "@com_github_bmatcuk_doublestar_v4//:doublestar",
+        "@com_github_fsnotify_fsnotify//:fsnotify",
+    ],
+)
+
+go_test(
+    name = "sync_test",
+    srcs = [
+        "config_test.go",
+        "rules_test.go",
+        "scan_test.go",
+        "watcher_test.go",
+    ],
+    embed = [":sync"],
+    deps = ["@com_github_fsnotify_fsnotify//:fsnotify"],
+)

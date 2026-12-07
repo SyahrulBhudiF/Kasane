@@ -8,4 +8,9 @@ go_sdk.from_file(go_mod = "//:go.mod")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
-use_repo(go_deps, "com_github_egoist_mygo")
+use_repo(
+    go_deps,
+    "com_github_bmatcuk_doublestar_v4",
+    "com_github_egoist_mygo",
+    "com_github_fsnotify_fsnotify",
+)

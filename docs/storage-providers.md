@@ -28,7 +28,7 @@ Dependencies point inward to `internal/storage`. The contract imports only the s
 | `internal/storage` | Identity, provider interfaces, requests, changes, errors | Standard library | MyGO, provider SDKs, `fixture`, `storagetest`, app packages |
 | `internal/storage/fixture` | Deterministic adapter and fault controls | `internal/storage`, standard library | MyGO, provider SDKs, app packages |
 | `internal/storage/storagetest` | Shared behavioral contract and scenarios | `internal/storage`, standard library, `testing` | MyGO, provider SDKs, app packages; production code must not import it |
-| `internal/sync` (planned) | Local inventory, reconciliation plans, durable queue, retries, conflicts | `internal/storage`, standard library | MyGO, provider SDKs, `fixture`, `storagetest` |
+| `internal/sync` | Local inventory, watcher, root config; reconciliation and queue are planned | `internal/storage`, standard library, `fsnotify`, `doublestar` | MyGO, provider SDKs, `fixture`, `storagetest` |
 | `internal/history` (planned) | Snapshots, blobs, manifests, comparison, restore | `internal/storage` where needed, standard library | MyGO, provider SDKs, `fixture`, `storagetest` |
 | `internal/drive`, `internal/webdav` (planned) | Concrete provider adapters | `internal/storage`, their provider SDKs, standard library | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest` |
 | `main`, UI packages | MyGO window and composition | The app packages it wires together | Provider-specific logic inside views; sync/history must not import MyGO |
@@ -41,6 +41,8 @@ Dependencies point inward to `internal/storage`. The contract imports only the s
 - Add a package only when it owns a boundary. Do not add `utils`, `common`, or `models` packages that cut across these boundaries.
 
 Bazel visibility and Go's internal-package rule restrict access. Add a `go list` or `depguard` check to CI (see #10) so a forbidden import fails the build rather than relying on review.
+
+The local inventory and watcher contract is documented in [local-inventory.md](local-inventory.md).
 
 ### Provider details to verify in the first integration
 

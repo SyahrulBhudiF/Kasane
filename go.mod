@@ -2,7 +2,11 @@ module github.com/syahrulbhudif/kasane
 
 go 1.27.3
 
-require github.com/egoist/mygo v0.11.1
+require (
+	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/egoist/mygo v0.11.1
+	github.com/fsnotify/fsnotify v1.10.1
+)
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
