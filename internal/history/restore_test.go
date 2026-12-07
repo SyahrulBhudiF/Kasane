@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -89,6 +90,9 @@ func TestFolderRestorePreviewAndExtras(t *testing.T) {
 }
 
 func TestRestoreFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose POSIX file modes")
+	}
 	s, root := newTestStore(t, nil)
 	ctx := context.Background()
 	writeTestFile(t, root, "mode.txt", []byte("same"))
@@ -465,7 +469,7 @@ func TestRestoreRejectsSymlinkParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("other", filepath.Join(root, "dir")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlink unavailable: %v", err)
 	}
 	plan, err := s.Preview(ctx, a.ID, []string{"dir/file.txt"})
 	if err != nil {
@@ -487,7 +491,7 @@ func TestStateSymlinkInsideRootRejected(t *testing.T) {
 	}
 	link := filepath.Join(t.TempDir(), "state-link")
 	if err := os.Symlink(inside, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlink unavailable: %v", err)
 	}
 	if _, err := NewStore(Options{RootPath: root, StateDir: link}); !errors.Is(err, ErrStateInsideRoot) {
 		t.Fatalf("state symlink err = %v", err)

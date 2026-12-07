@@ -35,13 +35,26 @@ var ErrNoToken = errors.New("drive: no stored OAuth token")
 // ErrRevoke means local credentials were removed but remote revocation failed.
 var ErrRevoke = errors.New("drive: could not revoke access in Google")
 
+// TokenBinding records which Kasane connection a stored token belongs to.
+// RootID and ClientID prevent a token from being silently reused for another
+// folder or OAuth client after settings change. ClientSecret is stored only in
+// the OS keyring, never in the settings file, so legacy desktop clients can
+// still refresh their grant.
+type TokenBinding struct {
+	Provider     string `json:"provider,omitempty"`
+	ClientID     string `json:"clientID,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+	RootID       string `json:"rootID,omitempty"`
+}
+
 // Token is the refreshable OAuth token persisted by the composition layer.
 type Token struct {
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token,omitempty"`
-	TokenType    string    `json:"token_type,omitempty"`
-	Expiry       time.Time `json:"expiry,omitempty"`
-	Scope        string    `json:"scope,omitempty"`
+	AccessToken  string       `json:"access_token"`
+	RefreshToken string       `json:"refresh_token,omitempty"`
+	TokenType    string       `json:"token_type,omitempty"`
+	Expiry       time.Time    `json:"expiry,omitempty"`
+	Scope        string       `json:"scope,omitempty"`
+	Binding      TokenBinding `json:"binding,omitempty"`
 }
 
 // TokenStore is the credential boundary. Production must use the OS credential
@@ -226,17 +239,18 @@ func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore) (*ht
 	sourceCtx := context.WithValue(ctx, oauth2.HTTPClient, cfg.HTTPClient)
 	source := &persistingTokenSource{
 		source: cfg.oauth2Config("").TokenSource(sourceCtx, baseToken),
-		store:  store, token: *baseToken, scope: tok.Scope,
+		store:  store, token: *baseToken, scope: tok.Scope, binding: tok.Binding,
 	}
 	return cfg.client(source), nil
 }
 
 type persistingTokenSource struct {
-	mu     sync.Mutex
-	source oauth2.TokenSource
-	store  TokenStore
-	token  oauth2.Token
-	scope  string
+	mu      sync.Mutex
+	source  oauth2.TokenSource
+	store   TokenStore
+	token   oauth2.Token
+	scope   string
+	binding TokenBinding
 }
 
 func (s *persistingTokenSource) Token() (*oauth2.Token, error) {
@@ -252,7 +266,9 @@ func (s *persistingTokenSource) Token() (*oauth2.Token, error) {
 	}
 	if clone.AccessToken != s.token.AccessToken || clone.RefreshToken != s.token.RefreshToken ||
 		!clone.Expiry.Equal(s.token.Expiry) {
-		if err := s.store.Save(context.Background(), tokenFromOAuth(&clone, s.scope)); err != nil {
+		saved := tokenFromOAuth(&clone, s.scope)
+		saved.Binding = s.binding
+		if err := s.store.Save(context.Background(), saved); err != nil {
 			return nil, fmt.Errorf("drive: save refreshed OAuth token: %w", err)
 		}
 		s.token = clone

@@ -81,6 +81,10 @@ const (
 	// ProblemCaseCollision means two paths differ only by case. Syncing both
 	// would collide on a case-insensitive filesystem.
 	ProblemCaseCollision
+	// ProblemNormalizationCollision means two paths are canonically equivalent
+	// Unicode. A normalization-insensitive filesystem could map both onto one
+	// local path.
+	ProblemNormalizationCollision
 	// ProblemRootUnavailable means the root is missing or replaced.
 	ProblemRootUnavailable
 )

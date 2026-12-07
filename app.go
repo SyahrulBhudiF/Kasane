@@ -39,6 +39,7 @@ type app struct {
 	oauth      drive.OAuthConfig
 	signIn     *driveSignIn
 	folderName string
+	token      drive.Token
 
 	connectOpen       bool
 	connectBusy       bool
@@ -92,8 +93,7 @@ func newApp(opts appOptions) *app {
 		} else {
 			a.cfg = cfg
 			if cfg.Provider == providerGoogleDrive && cfg.RootID != "" {
-				oauth := a.connectionOAuth()
-				if oauth.ClientID == cfg.ClientID && oauth.ClientID != "" && oauth.ClientSecret != "" {
+				if cfg.ClientID != "" {
 					a.status = statusChecking
 				} else {
 					a.status = statusReconnect
@@ -125,18 +125,49 @@ func (a *app) checkStoredToken() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	token, err := a.store.Load(ctx)
-	a.publish(func() {
-		switch {
-		case err == nil && token.AccessToken != "":
-			a.status = statusConnected
-			a.err = ""
-		case err == nil || errors.Is(err, drive.ErrNoToken):
-			a.status = statusReconnect
-			a.err = ""
-		default:
-			a.status = statusFailed
-			a.err = "OS keyring: " + err.Error()
+	cfg := a.cfg
+	status := statusReconnect
+	message := ""
+	switch {
+	case err != nil && !errors.Is(err, drive.ErrNoToken):
+		status = statusFailed
+		message = "OS keyring: " + err.Error()
+	case err == nil && token.AccessToken != "":
+		if token.Binding.RootID == "" {
+			// Migrate a token saved before connection binding. The old client
+			// secret moves from settings into the OS keyring.
+			secret := cfg.ClientSecret
+			if secret == "" && cfg.ClientID == a.oauth.ClientID {
+				secret = a.oauth.ClientSecret
+			}
+			token.Binding = drive.TokenBinding{
+				Provider: providerGoogleDrive, ClientID: cfg.ClientID,
+				ClientSecret: secret, RootID: cfg.RootID,
+			}
+			if saveErr := a.store.Save(ctx, token); saveErr != nil {
+				status = statusFailed
+				message = "OS keyring: " + saveErr.Error()
+				break
+			}
+			cfg.ClientSecret = ""
+			if saveErr := saveConnectionConfig(a.configPath, cfg); saveErr != nil {
+				status = statusFailed
+				message = "Connection settings: " + saveErr.Error()
+				break
+			}
 		}
+		if token.Binding.Provider != providerGoogleDrive ||
+			token.Binding.ClientID != cfg.ClientID || token.Binding.RootID != cfg.RootID {
+			break
+		}
+		status = statusConnected
+	}
+	a.publish(func() {
+		a.cfg = cfg
+		if status == statusConnected {
+			a.token = token
+		}
+		a.status, a.err = status, message
 		close(a.startupDone)
 	})
 }
@@ -155,9 +186,11 @@ func (a *app) publish(fn func()) {
 }
 
 func (a *app) connectionOAuth() drive.OAuthConfig {
-	if a.cfg.RootID != "" && a.cfg.ClientSecret != "" && (a.oauth.ClientID != a.cfg.ClientID || a.oauth.ClientSecret == "") {
-		// Preserve the grant for folders connected with the old BYO client.
-		return drive.OAuthConfig{ClientID: a.cfg.ClientID, ClientSecret: a.cfg.ClientSecret}
+	if a.cfg.RootID != "" && a.cfg.ClientID != "" &&
+		(a.oauth.ClientID != a.cfg.ClientID || a.oauth.ClientSecret == "") &&
+		a.token.Binding.ClientSecret != "" {
+		// Preserve the grant for a folder connected with a legacy BYO client.
+		return drive.OAuthConfig{ClientID: a.cfg.ClientID, ClientSecret: a.token.Binding.ClientSecret}
 	}
 	return a.oauth
 }
@@ -211,6 +244,10 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 				cfg.ClientSecret = ""
 			}
 			cfg.RootID, cfg.RootName = string(root.ID), root.Name
+			session.token.Binding = drive.TokenBinding{
+				Provider: providerGoogleDrive, ClientID: oauth.ClientID,
+				ClientSecret: oauth.ClientSecret, RootID: string(root.ID),
+			}
 			// Once persistence begins, finish it even if the user cancels.
 			// Keep the old credentials if saving the settings fails.
 			err = saveConnectionConfig(a.configPath, cfg)
@@ -252,6 +289,7 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 				return
 			}
 			a.cfg = cfg
+			a.token = session.token
 			a.status = statusConnected
 			a.err = ""
 			a.closeConnect()
@@ -293,6 +331,7 @@ func (a *app) beginDisconnect() {
 				return
 			}
 			a.cfg = cfg
+			a.token = drive.Token{}
 			a.status = statusDisconnected
 			a.connectOpen = false
 			a.err = ""

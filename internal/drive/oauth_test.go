@@ -236,9 +236,10 @@ func TestAuthorizeCancellation(t *testing.T) {
 
 func TestTokenRefresh(t *testing.T) {
 	f := newOAuthFake(t)
+	binding := TokenBinding{Provider: "google-drive", ClientID: "client-id", ClientSecret: "client-secret", RootID: "root-1"}
 	store := &memoryStore{token: Token{
 		AccessToken: "old-access", RefreshToken: "refresh-1",
-		Expiry: time.Unix(1_699_000_000, 0),
+		Expiry: time.Unix(1_699_000_000, 0), Binding: binding,
 	}}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer refreshed-access" {
@@ -258,6 +259,9 @@ func TestTokenRefresh(t *testing.T) {
 	_ = resp.Body.Close()
 	if store.token.AccessToken != "refreshed-access" {
 		t.Fatalf("stored token = %+v", store.token)
+	}
+	if store.token.Binding != binding {
+		t.Fatalf("refresh lost the connection binding: %+v", store.token.Binding)
 	}
 	f.mu.Lock()
 	calls := f.tokenCalls

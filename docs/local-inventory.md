@@ -13,7 +13,7 @@
 
 - Paths are slash-separated, relative, cleaned, and reject absolute paths, `.`, `..`, and NUL. Entries are keyed by relative path within one root; a display name is not identity.
 - Rules are case-sensitive globs. `**` spans directories. A pattern that matches a directory covers its descendants. Excludes win over includes. If `Include` is empty, everything not excluded is included. A directory is scanned when it is included or may contain an included path.
-- Two paths that differ only by case are reported as `ProblemCaseCollision` and make the scan partial. Unicode normalization is not handled yet.
+- Two paths that differ only by case are reported as `ProblemCaseCollision`. Two paths that are canonically equivalent Unicode names are reported as `ProblemNormalizationCollision`. Both make the scan partial instead of mapping two objects onto one local path.
 - A state directory inside the root is excluded from scans and watches.
 
 ## Roots and identity

@@ -9,6 +9,7 @@ import (
 
 func main() {
 	mygo.App.WhenReady(func() {
+		configureCrashLog()
 		a := newApp(appOptions{})
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Kasane",

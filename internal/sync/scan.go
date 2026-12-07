@@ -8,6 +8,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type scanResult struct {
@@ -28,6 +30,11 @@ func scanTree(ctx context.Context, root *os.Root, matcher *Matcher, stateRel, st
 	collisions := caseCollisions(res.entries)
 	if len(collisions) > 0 {
 		res.problems = append(res.problems, collisions...)
+		res.partial = true
+	}
+	normalization := normalizationCollisions(res.entries)
+	if len(normalization) > 0 {
+		res.problems = append(res.problems, normalization...)
 		res.partial = true
 	}
 	sortProblems(res.problems)
@@ -143,6 +150,29 @@ func caseCollisions(entries map[string]Entry) []Problem {
 				RelPath: rel,
 				Kind:    ProblemCaseCollision,
 				Detail:  fmt.Sprintf("%s conflicts with %s", rel, prev),
+			})
+			continue
+		}
+		seen[key] = rel
+	}
+	return problems
+}
+
+func normalizationCollisions(entries map[string]Entry) []Problem {
+	seen := make(map[string]string, len(entries))
+	var problems []Problem
+	rels := make([]string, 0, len(entries))
+	for rel := range entries {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		key := norm.NFC.String(rel)
+		if prev, ok := seen[key]; ok && prev != rel {
+			problems = append(problems, Problem{
+				RelPath: rel,
+				Kind:    ProblemNormalizationCollision,
+				Detail:  fmt.Sprintf("%s is canonically equivalent to %s", rel, prev),
 			})
 			continue
 		}

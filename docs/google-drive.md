@@ -11,11 +11,13 @@ The default scope is `https://www.googleapis.com/auth/drive.file` (`DriveFileSco
 - `drive.file` does **not** let Kasane browse the user's whole Drive. Do not silently request the restricted `drive` scope to work around it.
 - `drive.file` is non-sensitive, so it needs basic OAuth verification rather than restricted-scope verification. A distributed client still needs the OAuth consent screen configured and, for external users, verification before release.
 - OAuth protocol handling uses `golang.org/x/oauth2` (authorization URL, PKCE, code exchange, refresh, expiry, and bearer transport). The Drive API calls remain a direct REST client; no Google Drive SDK is required.
-- `TokenStore` is the credential boundary. `KeyringStore` implements it with the OS keyring through `zalando/go-keyring`: macOS Keychain, Windows Credential Manager, or Linux Secret Service. There is deliberately no plaintext-file fallback. `Token` contains the access token, refresh token, expiry, and scope; do not put it in app config or logs.
-- New connections store the OAuth client ID, root ID/name, and Drive ID if known. The settings file is written atomically with mode `0600` and never contains a token. An old bring-your-own client secret is read only to preserve access to an existing connection and removed on disconnect.
+- `TokenStore` is the credential boundary. `KeyringStore` implements it with the OS keyring through `zalando/go-keyring`: macOS Keychain, Windows Credential Manager, or Linux Secret Service. There is deliberately no plaintext-file fallback. `Token` contains the access token, refresh token, expiry, scope, and a binding to the provider, OAuth client, and root; do not put it in app config or logs.
+- New connections store the OAuth client ID, root ID/name, and Drive ID if known. The settings file is written atomically with mode `0600` and never contains a token or client secret. A token whose binding does not match the saved root or client is ignored and prompts reconnect. An old bring-your-own client secret is migrated from settings into the keyring entry on first start.
 - `Disconnect` attempts Google revocation and removes the token from the OS keyring. If only revocation fails, Kasane disconnects locally and tells the user to revoke access in their Google Account. If local cleanup fails, Kasane keeps the saved folder so the user can retry.
 
 `NewTokenClient` returns an HTTP client that adds `Authorization: Bearer ...` and refreshes shortly before expiry. A refresh failure surfaces as `storage.ErrAuthRequired`, prompting reconnect. A 401 from Drive maps to the same state.
+
+**Copy diagnostics** in the connected view copies a report with the provider, status, an opaque root hash, the credential source, and an error category. It never includes tokens, client credentials, root names, file paths, provider IDs, upload sessions, or raw errors. See [local data and privacy](privacy.md).
 
 ### Configure a development or release build
 
@@ -144,7 +146,7 @@ These require a disposable Google account and a registered desktop OAuth client;
 
 - No real Google account or live OAuth verification has been run in this orb.
 - Selecting arbitrary existing Drive folders is not implemented. A Picker grant for a folder is not a guarantee that `drive.file` covers every existing descendant.
-- The OS keyring store is implemented and fake-backend tested, but the live desktop keyring (especially Linux Secret Service) needs a real desktop check.
+- The OS keyring store is implemented and fake-backend tested on all three platforms, but the live keyring needs a real Linux, macOS, and Windows check.
 - Updates and deletes are intentionally blocked because Drive has no documented conditional contract.
 - Shared Drive support requires an explicit `DriveID`; shortcut resolution and Workspace export/import are not implemented.
 - Moved-out detection after restart can wait for a full listing because the known-object index is in memory.

@@ -40,7 +40,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.confirmDisconnect && !a.disconnectBusy {
 		switch ui.AlertDialogWith(c, &a.confirmDisconnect, "Disconnect Google Drive?",
-			"Kasane will revoke its saved token and stop using this folder. Your files stay in Google Drive.",
+			"Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.",
 			ui.AlertButton{Label: "Cancel"},
 			ui.AlertButton{Label: "Disconnect", Destructive: true},
 		) {
@@ -298,6 +298,9 @@ func (a *app) connectedModal(c *ui.Context) {
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.PrimaryButton(c, "Disconnect Google Drive").Clicked() {
 				a.confirmDisconnect = true
+			}
+			if ui.Button(c, "Copy diagnostics").Clicked() {
+				c.WriteClipboard(a.diagnostics())
 			}
 			if ui.Button(c, "Close").Clicked() {
 				a.closeConnect()

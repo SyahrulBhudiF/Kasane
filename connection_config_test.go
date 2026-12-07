@@ -70,6 +70,31 @@ func TestConnectionConfigMissingAndInvalid(t *testing.T) {
 	}
 }
 
+func TestConnectionConfigNeverWritesClientSecret(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connection.json")
+	cfg := connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", ClientSecret: "legacy-secret",
+		RootID: "root-1", RootName: "Kasane",
+	}
+	if err := saveConnectionConfig(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "legacy-secret") || strings.Contains(string(data), "clientSecret") {
+		t.Fatalf("settings wrote a client secret: %s", data)
+	}
+	got, err := loadConnectionConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ClientSecret != "" {
+		t.Fatalf("loaded secret = %q", got.ClientSecret)
+	}
+}
+
 func TestDefaultConfigPath(t *testing.T) {
 	path, err := defaultConfigPath()
 	if err != nil {

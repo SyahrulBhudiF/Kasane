@@ -16,7 +16,8 @@ type connectionConfig struct {
 	Version  int    `json:"version"`
 	Provider string `json:"provider,omitempty"`
 	ClientID string `json:"clientId,omitempty"`
-	// Retained only for reconnecting folders linked by older BYO-client builds.
+	// Read only from older settings files, then moved into the keyring. It is
+	// never written by saveConnectionConfig.
 	ClientSecret string `json:"clientSecret,omitempty"`
 	RootID       string `json:"rootId,omitempty"`
 	RootName     string `json:"rootName,omitempty"`
@@ -63,6 +64,9 @@ func saveConnectionConfig(path string, cfg connectionConfig) error {
 		return errors.New("connection config path is empty")
 	}
 	cfg.Version = 1
+	// Credentials belong in the OS keyring. Never persist a client secret,
+	// including one loaded from an older settings file.
+	cfg.ClientSecret = ""
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

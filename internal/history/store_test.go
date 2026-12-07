@@ -385,6 +385,9 @@ func TestRestartRejectsMissingBlob(t *testing.T) {
 }
 
 func TestBackslashNameSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash is a path separator on Windows")
+	}
 	s, root := newTestStore(t, nil)
 	writeTestFile(t, root, "ok.txt", []byte("ok"))
 	writeTestFile(t, root, `back\slash.txt`, []byte("backslash"))

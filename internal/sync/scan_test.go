@@ -177,6 +177,21 @@ func TestScanSymlinkOutsideRoot(t *testing.T) {
 	}
 }
 
+func TestUnicodeNormalizationCollision(t *testing.T) {
+	entries := map[string]Entry{
+		"caf\u00e9":     {RelPath: "caf\u00e9", Kind: EntryFile},
+		"cafe\u0301":    {RelPath: "cafe\u0301", Kind: EntryFile},
+		"unrelated.txt": {RelPath: "unrelated.txt", Kind: EntryFile},
+	}
+	problems := normalizationCollisions(entries)
+	if len(problems) != 1 || problems[0].Kind != ProblemNormalizationCollision {
+		t.Fatalf("normalization problems = %+v", problems)
+	}
+	if problems[0].RelPath != "cafe\u0301" && problems[0].RelPath != "caf\u00e9" {
+		t.Fatalf("unexpected collision path %q", problems[0].RelPath)
+	}
+}
+
 func TestScanUnreadableDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod semantics differ on Windows")

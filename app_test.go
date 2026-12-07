@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -199,6 +202,10 @@ func TestConnectFlow(t *testing.T) {
 	if token, err := store.Load(context.Background()); err != nil || token.AccessToken != "new-token" {
 		t.Fatalf("expected validated connection token in credential store: %v", err)
 	}
+	if token, _ := store.Load(context.Background()); token.Binding.RootID != "folder-2" ||
+		token.Binding.ClientID != "client" || token.Binding.ClientSecret != "desktop-value" {
+		t.Fatalf("stored token is not bound to the selected connection: %+v", token.Binding)
+	}
 }
 
 func TestCreateFolderAfterSignIn(t *testing.T) {
@@ -288,7 +295,7 @@ func TestStartupReconnect(t *testing.T) {
 	store := &fakeTokenStore{}
 	conn := &fakeConnector{}
 	a := testApp(t, store, conn, &connectionConfig{
-		Provider: providerGoogleDrive, ClientID: "legacy-client", ClientSecret: "legacy-value", RootID: "folder-1", RootName: "Kasane",
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
@@ -307,7 +314,7 @@ func TestStartupReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, a.connectDone, "reconnect")
-	if conn.lastID != "folder-1" || conn.discover || conn.lastClientID != "legacy-client" {
+	if conn.lastID != "folder-1" || conn.discover || conn.lastClientID != "client" {
 		t.Fatalf("reconnect did not use saved folder and client: %q %v %q", conn.lastID, conn.discover, conn.lastClientID)
 	}
 }
@@ -322,6 +329,151 @@ func TestStartupKeyringFailure(t *testing.T) {
 	view := ui.NewTester(a.view, 1000, 650)
 	if !view.HasText("Connection needs attention") || !view.HasText("OS keyring: dbus unavailable") {
 		t.Fatalf("keyring failure missing; shows %q", view.Texts())
+	}
+}
+
+func TestStartupRejectsTokenForAnotherConnection(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{
+		AccessToken: "access",
+		Binding:     drive.TokenBinding{Provider: providerGoogleDrive, ClientID: "client", RootID: "other-folder"},
+	}}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if !view.HasText("Reconnect Google Drive") {
+		t.Fatalf("a token for another root was accepted; shows %q", view.Texts())
+	}
+	if a.token.AccessToken != "" {
+		t.Fatal("mismatched token was kept for use")
+	}
+}
+
+func TestStartupRejectsTokenForAnotherClient(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{
+		AccessToken: "access",
+		Binding:     drive.TokenBinding{Provider: providerGoogleDrive, ClientID: "other-client", RootID: "folder-1"},
+	}}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if !view.HasText("Reconnect Google Drive") || a.token.AccessToken != "" {
+		t.Fatalf("a token for another client was accepted; shows %q", view.Texts())
+	}
+}
+
+func TestStartupMigratesLegacyClientSecret(t *testing.T) {
+	path := t.TempDir() + "/connection.json"
+	raw := `{"version":1,"provider":"google-drive","clientId":"legacy-client","clientSecret":"legacy-secret","rootId":"folder-1","rootName":"Kasane"}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
+	a := newApp(appOptions{
+		ConfigPath: path, Store: store, Connector: &fakeConnector{},
+		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	if a.status != statusConnected {
+		t.Fatalf("legacy connection did not migrate: %s %s", statusName(a.status), a.err)
+	}
+	token, err := store.Load(context.Background())
+	if err != nil || token.Binding.ClientSecret != "legacy-secret" || token.Binding.RootID != "folder-1" {
+		t.Fatalf("legacy secret was not moved into the keyring: %+v, %v", token.Binding, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "legacy-secret") || strings.Contains(string(data), "clientSecret") {
+		t.Fatalf("settings still contain a client secret: %s", data)
+	}
+}
+
+func TestDiagnosticsRedacted(t *testing.T) {
+	store := &fakeTokenStore{token: drive.Token{
+		AccessToken: "SECRET-ACCESS", RefreshToken: "SECRET-REFRESH",
+		Binding: drive.TokenBinding{Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1"},
+	}}
+	a := testApp(t, store, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Private Project",
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	a.mu.Lock()
+	report := a.diagnostics()
+	a.mu.Unlock()
+	for _, forbidden := range []string{"SECRET-ACCESS", "SECRET-REFRESH", "desktop-value", "Private Project", "folder-1"} {
+		if strings.Contains(report, forbidden) {
+			t.Fatalf("diagnostics leaked %q:\n%s", forbidden, report)
+		}
+	}
+	if !strings.Contains(report, "status: connected") || !strings.Contains(report, "credential: os-keyring") {
+		t.Fatalf("diagnostics missing status or credential source:\n%s", report)
+	}
+	a.mu.Lock()
+	a.err = "SECRET-ACCESS at https://upload.example/session"
+	report = a.diagnostics()
+	a.mu.Unlock()
+	if strings.Contains(report, "SECRET-ACCESS") || strings.Contains(report, "upload.example") {
+		t.Fatalf("diagnostics leaked a raw error:\n%s", report)
+	}
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Manage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("Copy diagnostics"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view.Clipboard(), "Kasane diagnostics") || strings.Contains(view.Clipboard(), "SECRET-ACCESS") {
+		t.Fatalf("copied diagnostics = %q", view.Clipboard())
+	}
+}
+
+func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	local := filepath.Join(dir, "local", "notes.txt")
+	historyFile := filepath.Join(dir, "history", "manifest.json")
+	for _, path := range []string{local, historyFile} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(dir, "connection.json")
+	if err := saveConnectionConfig(configPath, connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "folder-1", RootName: "Kasane",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
+	a := newApp(appOptions{
+		ConfigPath: configPath, Store: store, Connector: &fakeConnector{},
+		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
+	})
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Disconnect Google Drive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("Disconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.disconnectDone, "disconnect")
+	for _, path := range []string{local, historyFile} {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "keep" {
+			t.Fatalf("disconnect touched %s: %q, %v", path, data, err)
+		}
 	}
 }
 

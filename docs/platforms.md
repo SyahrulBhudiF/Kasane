@@ -1,0 +1,77 @@
+# Supported platforms
+
+Kasane is a native MyGO desktop app. The same Go code targets Linux, macOS, and
+Windows; there is no webview and no platform-specific server.
+
+| Platform | Window backend | Credential store | Browser opener | Build | Runtime |
+| --- | --- | --- | --- | --- | --- |
+| Linux x86_64 / arm64 | GTK 3 + OpenGL | Secret Service | `xdg-open` | verified | headless tests and native Xvfb window verified |
+| macOS arm64 / x86_64 | Cocoa | Keychain | `open` | cross-build verified | pending a real Mac |
+| Windows x86_64 / arm64 | Win32 | Credential Manager | `rundll32` | cross-build verified | pending a real Windows machine |
+
+The GitHub Actions workflow builds on all three operating systems, runs the
+core packages (`internal/...`) on each, and runs the full native test suite on
+Linux. A green build is not a substitute for checking the window, keyring, and
+file dialogs on a real macOS or Windows machine; those checks remain release
+gates.
+
+## Platform behavior
+
+### Linux
+
+- Requires GTK 3 and an OpenGL driver. `.agents/setup` installs the runtime
+  packages for orbs.
+- The keyring needs a running Secret Service (GNOME Keyring, KWallet, or an
+  equivalent). Headless sessions may not provide one; Kasane shows the keyring
+  error and does not write a plaintext token.
+- File modes are enforced: settings and journals `0600`, state directories
+  `0700`.
+- Case-sensitive filesystems are the common case. A case collision is detected
+  and makes the scan partial.
+
+### macOS
+
+- Built with the Cocoa backend; no Xcode project is required for a Go build.
+- Keychain may prompt for access on first use.
+- The default filesystem is usually case-insensitive. Two paths that differ
+  only by case are reported as a collision rather than mapped to one file.
+- POSIX file modes apply, subject to the user's umask and ACLs.
+
+### Windows
+
+- Built with the Win32 backend. The OAuth browser opener uses `rundll32`.
+- Credential Manager stores the keyring entry for the current user.
+- POSIX `0600`/`0700` modes are not meaningful; files inherit the user
+  profile's ACLs. Do not claim world-readable protection based on mode bits.
+- Paths are case-insensitive by default; the scanner reports case collisions.
+- Reserved device names and trailing dots/spaces are not fully normalized yet;
+  a provider name that cannot be represented safely is skipped or surfaced as a
+  conflict, never written outside the root.
+- Root fingerprints are empty on Windows because the portable file identity is
+  unavailable; the running watcher still uses `os.SameFile` to detect a
+  replaced root.
+
+## Cross-build
+
+These commands are run in CI and can be run locally:
+
+```sh
+GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build ./...
+GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build ./...
+GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build ./...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build ./...
+```
+
+Packaging with `go tool mygo build` is done on the target operating system. The
+result is written under `build/` as configured in `mygo.json`; a cross-compiled
+binary is build evidence, not a packaged release.
+
+## Known platform limits
+
+- Unicode normalization collisions are detected for local scans; remote names
+  still need the same check when the sync loop is wired.
+- macOS and Windows keyring, window, and packaging behavior have not been run in
+  the Linux development orb.
+- Native dialogs and background lifecycle need per-platform verification; see
+  issue #15 and the release gate in issue #13.
