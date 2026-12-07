@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+case "$version/$(uname -m)" in
+	1.27.3/x86_64) arch=amd64; checksum=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40 ;;
+	1.27.3/aarch64|1.27.3/arm64) arch=arm64; checksum=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49 ;;
+	*) echo "No Go archive checksum pinned for $version/$(uname -m)" >&2; exit 1 ;;
+esac
+
+missing=()
+for package in libgtk-3-0 libgl1 libgl1-mesa-dri xvfb xauth xdotool imagemagick grim; do
+	if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) != 'install ok installed' ]]; then
+		missing+=("$package")
+	fi
+done
+if ((${#missing[@]})); then
+	apt=(apt-get)
+	if ((EUID != 0)); then apt=(sudo -n apt-get); fi
+	echo "Installing native runtime and smoke-test packages: ${missing[*]}"
+	"${apt[@]}" update
+	"${apt[@]}" install -y --no-install-recommends "${missing[@]}"
+fi
+
+root="$HOME/.local/share/go/$version"
+if [[ ! -x "$root/bin/go" ]]; then
+	echo "Installing Go $version ($arch)"
+	mkdir -p "$(dirname -- "$root")"
+	tmp=$(mktemp -d "${root}.XXXXXX")
+	trap 'rm -rf -- "$tmp"' EXIT
+	archive="go${version}.linux-${arch}.tar.gz"
+	curl --compressed -fsSL --retry 3 "https://go.dev/dl/$archive" -o "$tmp/$archive"
+	printf '%s  %s\n' "$checksum" "$tmp/$archive" | sha256sum --check
+	tar -xzf "$tmp/$archive" -C "$tmp"
+	mv -T -- "$tmp/go" "$root"
+fi
+
+mkdir -p "$HOME/.local/bin"
+ln -sfn -- "$root/bin/go" "$HOME/.local/bin/go"
+ln -sfn -- "$root/bin/gofmt" "$HOME/.local/bin/gofmt"
+export PATH="$HOME/.local/bin:$PATH"
+echo "Downloading Kasane modules with $(go version)"
+go mod download

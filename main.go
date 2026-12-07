@@ -1,0 +1,24 @@
+package main
+
+import (
+	"log"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func main() {
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{
+			Title:     "Kasane",
+			Width:     1000,
+			Height:    650,
+			MinWidth:  760,
+			MinHeight: 580,
+			Content:   ui.View(overview),
+		})
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Kasane",
+  "identifier": "com.syahrulbhudif.kasane",
+  "version": "0.1.0",
+  "out": "build",
+  "linux": {
+    "webview": false
+  }
+}
