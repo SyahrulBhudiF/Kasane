@@ -47,3 +47,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Google Drive adapter](docs/google-drive.md): installed-app OAuth, OS keyring connection flow, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.
 - [Local data and privacy](docs/privacy.md): stored data, credential binding, path containment, network destinations, and redacted diagnostics.
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
+- [Release evidence](docs/release-evidence.md): the fixture journey, packaged Linux run and measurements, and the remaining live-provider and OS gates.

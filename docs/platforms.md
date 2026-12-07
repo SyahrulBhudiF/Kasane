@@ -13,7 +13,8 @@ The GitHub Actions workflow builds on all three operating systems, runs the
 core packages (`internal/...`) on each, and runs the full native test suite on
 Linux. A green build is not a substitute for checking the window, keyring, and
 file dialogs on a real macOS or Windows machine; those checks remain release
-gates.
+gates. The packaged Linux run and the remaining gates are recorded in
+[release evidence](release-evidence.md).
 
 ## Platform behavior
 
@@ -44,9 +45,10 @@ gates.
 - POSIX `0600`/`0700` modes are not meaningful; files inherit the user
   profile's ACLs. Do not claim world-readable protection based on mode bits.
 - Paths are case-insensitive by default; the scanner reports case collisions.
-- Reserved device names and trailing dots/spaces are not fully normalized yet;
-  a provider name that cannot be represented safely is skipped or surfaced as a
-  conflict, never written outside the root.
+- The planner rejects Windows device names, stream syntax, trailing dots or
+  spaces, and the download staging prefix on every platform. A provider name
+  that cannot be represented safely is skipped or surfaced as a conflict,
+  never written outside the root.
 - Root fingerprints are empty on Windows because the portable file identity is
   unavailable; the running watcher still uses `os.SameFile` to detect a
   replaced root.
@@ -69,10 +71,12 @@ binary is build evidence, not a packaged release.
 
 ## Known platform limits
 
-- Unicode normalization collisions are detected for local scans; remote names
-  still need the same check when the sync loop is wired.
+- Case-folded and Unicode-normalized collisions are detected across local and
+  remote observations. Live provider names still need runtime coverage on a
+  real account.
 - macOS and Windows keyring, window, and packaging behavior have not been run in
-  the Linux development orb.
+  the Linux development orb. The macOS satellite attempt was blocked by account
+  credits; Windows has no runner.
 - Native close/quit, sleep/wake, dialogs, and session-end behavior on macOS and
   Windows remain release evidence; see [desktop lifecycle](lifecycle.md) and the
   release gate in issue #13.

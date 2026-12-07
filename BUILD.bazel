@@ -52,6 +52,7 @@ go_test(
         "history_view_test.go",
         "lifecycle_test.go",
         "privacy_test.go",
+        "release_journey_test.go",
         "ui_components_preview_test.go",
     ],
     embed = [":kasane_lib"],
