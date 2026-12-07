@@ -19,6 +19,29 @@ storagetest.Run(t, harness)
 
 The suite runs the same consumer against full, minimal, and resumable-only capability sets. A provider that lacks a capability is tested to return `ErrUnsupported`, not to silently proceed. Drive and WebDAV integrations must pass this suite before their first end-to-end run.
 
+## Package boundaries
+
+Dependencies point inward to `internal/storage`. The contract imports only the standard library and knows nothing about MyGO, the filesystem, the network, or provider SDKs.
+
+| Package | Owns | May import | Must not import |
+| --- | --- | --- | --- |
+| `internal/storage` | Identity, provider interfaces, requests, changes, errors | Standard library | MyGO, provider SDKs, `fixture`, `storagetest`, app packages |
+| `internal/storage/fixture` | Deterministic adapter and fault controls | `internal/storage`, standard library | MyGO, provider SDKs, app packages |
+| `internal/storage/storagetest` | Shared behavioral contract and scenarios | `internal/storage`, standard library, `testing` | MyGO, provider SDKs, app packages; production code must not import it |
+| `internal/sync` (planned) | Local inventory, reconciliation plans, durable queue, retries, conflicts | `internal/storage`, standard library | MyGO, provider SDKs, `fixture`, `storagetest` |
+| `internal/history` (planned) | Snapshots, blobs, manifests, comparison, restore | `internal/storage` where needed, standard library | MyGO, provider SDKs, `fixture`, `storagetest` |
+| `internal/drive`, `internal/webdav` (planned) | Concrete provider adapters | `internal/storage`, their provider SDKs, standard library | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest` |
+| `main`, UI packages | MyGO window and composition | The app packages it wires together | Provider-specific logic inside views; sync/history must not import MyGO |
+
+- `internal/storage` is the innermost package. It cannot import another Kasane package.
+- `fixture` and `storagetest` are test support. Only test files or adapter test harnesses may import them; production packages must not.
+- `internal/sync` and `internal/history` depend on the contract, not on concrete adapters. The composition layer selects the adapter when a connection opens.
+- Provider adapters may import their SDKs; no other package may. The UI and sync engine see only `storage.Provider`.
+- The UI never performs file or network I/O. It renders state and dispatches actions; background work lives outside MyGO.
+- Add a package only when it owns a boundary. Do not add `utils`, `common`, or `models` packages that cut across these boundaries.
+
+Bazel visibility and Go's internal-package rule restrict access. Add a `go list` or `depguard` check to CI (see #10) so a forbidden import fails the build rather than relying on review.
+
 ### Provider details to verify in the first integration
 
 - [Google Drive change feed](https://developers.google.com/workspace/drive/api/guides/manage-changes): initial cursor, paging, and new start token. A [removed entry](https://developers.google.com/workspace/drive/api/guides/about-changes#tombstones) can mean loss of access, not deletion; it must not automatically delete a local file. Use [resumable uploads](https://developers.google.com/workspace/drive/api/guides/manage-uploads#resumable) where appropriate.
