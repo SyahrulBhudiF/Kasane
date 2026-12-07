@@ -25,3 +25,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Storage provider design](docs/storage-providers.md): the implemented provider contract, deterministic fixture, and shared contract suite for Drive and other storage.
 - [Local inventory and watcher](docs/local-inventory.md): path rules, root fingerprints, batch semantics, and watcher repair behavior.
 - [Reconciliation planner](docs/reconciliation.md): the decision table, conflict resolution, and deterministic transfer actions.
+- [Durable sync executor](docs/executor.md): queue states, staged downloads, resumable uploads, retries, pause/resume, and recovery.

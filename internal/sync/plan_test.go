@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"path"
 	"reflect"
 	"testing"
 	"time"
@@ -19,10 +20,12 @@ func localFile(path, hash string, size int64) LocalEntry {
 	}
 }
 
-func remoteFile(path, id, revision, hash string, size int64) RemoteEntry {
+func remoteFile(rel, id, revision, hash string, size int64) RemoteEntry {
 	return RemoteEntry{
-		Path:     path,
+		Path:     rel,
 		ID:       storage.ObjectID(id),
+		Parent:   "root",
+		Name:     path.Base(rel),
 		Kind:     EntryFile,
 		Revision: storage.Revision(revision),
 		Size:     size,
@@ -40,7 +43,7 @@ func completeLocal(entries ...LocalEntry) LocalState {
 }
 
 func completeRemote(entries ...RemoteEntry) RemoteState {
-	return RemoteState{State: StateComplete, Entries: entries}
+	return RemoteState{State: StateComplete, RootID: "root", Entries: entries}
 }
 
 func requireAction(t *testing.T, plan Plan, kind ActionKind, path string) Action {
@@ -388,7 +391,8 @@ func TestBuildPlanDeterministic(t *testing.T) {
 			Problems: []Problem{{RelPath: "link", Kind: ProblemSymlink}},
 		},
 		Remote: RemoteState{
-			State: StateComplete,
+			State:  StateComplete,
+			RootID: "root",
 			Entries: []RemoteEntry{
 				remoteFile("c.txt", "rc", "revc", "hc", 1),
 				remoteFile("d.txt", "rd1", "revd1", "hd1", 1),
@@ -481,6 +485,7 @@ func TestBuildPlanRenameDeleteRace(t *testing.T) {
 			},
 			Remote: RemoteState{
 				State:    StateComplete,
+				RootID:   "root",
 				Entries:  []RemoteEntry{remoteFile("b.txt", "r2", "rev2", "h1", 1)},
 				Removals: []RemoteRemoval{{Path: "old.txt", Reason: storage.RemovalDeleted}},
 			},

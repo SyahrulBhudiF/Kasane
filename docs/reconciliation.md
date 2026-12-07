@@ -15,7 +15,7 @@ A `Partial` or `Unavailable` observation blocks the plan with no actions. The ex
 
 | Local | Remote | Base | Result |
 | --- | --- | --- | --- |
-| file | absent | none | Upload (create) |
+| file | absent | none | Upload (create) when the remote parent exists; otherwise Skip unsupported |
 | absent | file | none | Download (create) |
 | file | file, equal hash | none | Skip equal content |
 | file | file, different | none | Conflict both-created |
@@ -54,6 +54,7 @@ Directories are structural in this slice; files carry the transfers. Empty-direc
 Every action carries:
 
 - `Path`, `Local`, `Remote`.
+- `Parent` and `Name` for uploads, using the remote parent folder ID.
 - `ExpectedRemote` revision for uploads, downloads, and remote deletes.
 - `ExpectedLocal` version for uploads, downloads, and local deletes.
 - `Create` for a new object or file.

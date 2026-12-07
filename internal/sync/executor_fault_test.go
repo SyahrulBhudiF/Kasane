@@ -1,0 +1,320 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	stdsync "sync"
+	"testing"
+	"time"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
+)
+
+type interruptedWriteProvider struct {
+	storage.Provider
+	mu     stdsync.Mutex
+	writes int
+}
+
+func (p *interruptedWriteProvider) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
+	p.mu.Lock()
+	p.writes++
+	attempt := p.writes
+	p.mu.Unlock()
+	if attempt == 1 {
+		buf := make([]byte, 2)
+		_, _ = io.ReadFull(req.Content, buf)
+		return storage.Object{}, storage.ErrRetryable
+	}
+	return p.Provider.Write(ctx, req)
+}
+
+func TestExecutorRetriesInterruptedUpload(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "a.txt", []byte("abcdef"))
+	p := &interruptedWriteProvider{Provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})}
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	input, plan := planForLocal(t, localRoot, "a.txt", fixtureRemoteState(t, p))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	waitExecutor(t, e, 5*time.Second)
+	if p.writes != 2 {
+		t.Fatalf("writes = %d, want 2", p.writes)
+	}
+	page, err := p.List(context.Background(), storage.ListRequest{Parent: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Objects) != 1 {
+		t.Fatalf("remote objects = %d, want 1 (no duplicate after retry)", len(page.Objects))
+	}
+	base := e.Baseline()
+	requireRemoteContent(t, p, base["a.txt"].Remote.ID, "abcdef")
+}
+
+type failingBody struct {
+	io.ReadCloser
+	after int
+	read  int
+}
+
+func (b *failingBody) Read(p []byte) (int, error) {
+	if b.read >= b.after {
+		return 0, storage.ErrRetryable
+	}
+	remaining := b.after - b.read
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.read += n
+	if err != nil {
+		return n, err
+	}
+	if b.read >= b.after {
+		return n, storage.ErrRetryable
+	}
+	return n, nil
+}
+
+type faultyBodyProvider struct {
+	storage.Provider
+	mu    stdsync.Mutex
+	first bool
+}
+
+func (p *faultyBodyProvider) Open(ctx context.Context, req storage.ReadRequest) (storage.ReadResult, error) {
+	result, err := p.Provider.Open(ctx, req)
+	if err != nil {
+		return result, err
+	}
+	p.mu.Lock()
+	first := p.first
+	p.first = false
+	p.mu.Unlock()
+	if first {
+		result.Body = &failingBody{ReadCloser: result.Body, after: 2}
+	}
+	return result, nil
+}
+
+func TestExecutorRetriesInterruptedDownload(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	p := &faultyBodyProvider{Provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()}), first: true}
+	obj, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", Name: "b.txt", Precondition: storage.MustNotExist, Size: 6},
+		Content:       strings.NewReader("remote"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := RemoteEntry{Path: "b.txt", ID: obj.ID, Parent: "root", Name: "b.txt", Kind: EntryFile, Revision: obj.Revision, Size: 6, Hash: shaBytes([]byte("remote"))}
+	input := Input{Local: LocalState{State: StateComplete}, Remote: RemoteState{State: StateComplete, RootID: "root", Entries: []RemoteEntry{remote}}}
+	plan := BuildPlan(input)
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	waitExecutor(t, e, 5*time.Second)
+	data, err := os.ReadFile(filepath.Join(localRoot, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "remote" {
+		t.Fatalf("local b.txt = %q, want remote", data)
+	}
+	entries, err := os.ReadDir(localRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".kasane-download-") {
+			t.Fatalf("leftover staged file %q", entry.Name())
+		}
+	}
+}
+
+type unknownOutcomeProvider struct {
+	storage.Provider
+	once stdsync.Once
+}
+
+func (p *unknownOutcomeProvider) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
+	var firstErr error
+	p.once.Do(func() { firstErr = storage.ErrUnknownOutcome })
+	if firstErr != nil {
+		return storage.Object{}, firstErr
+	}
+	return p.Provider.Write(ctx, req)
+}
+
+func TestExecutorUnknownOutcomeBlocks(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "a.txt", []byte("unknown"))
+	p := &unknownOutcomeProvider{Provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})}
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	input, plan := planForLocal(t, localRoot, "a.txt", fixtureRemoteState(t, p))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	if status.Blocked != 1 {
+		t.Fatalf("status = %+v, want one blocked unknown outcome", status)
+	}
+	page, err := p.List(context.Background(), storage.ListRequest{Parent: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Objects) != 0 {
+		t.Fatal("unknown outcome was blindly replayed")
+	}
+}
+
+func TestExecutorStaleRevisionBlocks(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "a.txt", []byte("old"))
+	baseLocal := localEntryFromPath(t, localRoot, "a.txt")
+	writeLocal(t, localRoot, "a.txt", []byte("new"))
+	localNew := localEntryFromPath(t, localRoot, "a.txt")
+
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	obj, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", Name: "a.txt", Precondition: storage.MustNotExist, Size: 3},
+		Content:       strings.NewReader("old"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteOld := RemoteEntry{Path: "a.txt", ID: obj.ID, Parent: "root", Name: "a.txt", Kind: EntryFile, Revision: obj.Revision, Size: 3, Hash: shaBytes([]byte("old"))}
+	input := Input{
+		Local:    LocalState{State: StateComplete, Entries: []LocalEntry{localNew}},
+		Remote:   RemoteState{State: StateComplete, RootID: "root", Entries: []RemoteEntry{remoteOld}},
+		Baseline: Baseline{"a.txt": {Path: "a.txt", Local: localVersion(baseLocal), Remote: remoteVersion(remoteOld)}},
+	}
+	plan := BuildPlan(input)
+	requireAction(t, plan, ActionUpload, "a.txt")
+
+	if _, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{
+			Parent: "root", Name: "a.txt", ID: remoteOld.ID,
+			Precondition: storage.MustMatchRevision, Expected: remoteOld.Revision, Size: 5,
+		},
+		Content: strings.NewReader("other"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	if status.Blocked != 1 {
+		t.Fatalf("status = %+v, want one blocked stale revision", status)
+	}
+	requireRemoteContent(t, p, remoteOld.ID, "other")
+}
+
+func TestExecutorRecoversStagedDownload(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	obj, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", Name: "b.txt", Precondition: storage.MustNotExist, Size: 6},
+		Content:       strings.NewReader("remote"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := RemoteEntry{Path: "b.txt", ID: obj.ID, Parent: "root", Name: "b.txt", Kind: EntryFile, Revision: obj.Revision, Size: 6, Hash: shaBytes([]byte("remote"))}
+	action := Action{Kind: ActionDownload, Path: "b.txt", Remote: &remote, ExpectedRemote: obj.Revision, Create: true, Reason: ReasonRemoteCreated}
+	tempPath := downloadTempPath(itemID(action), "b.txt")
+	writeLocal(t, localRoot, tempPath, []byte("rem"))
+	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
+	if err := store.Save(ExecutorState{
+		Version: ExecutorStateVersion,
+		RootID:  "root",
+		Items: []Item{{
+			ID:         itemID(action),
+			Action:     action,
+			State:      ItemStaged,
+			TempPath:   tempPath,
+			BytesTotal: 6,
+		}},
+		Baseline: Baseline{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newTestExecutor(t, localRoot, p, store)
+	waitExecutor(t, e, 5*time.Second)
+	data, err := os.ReadFile(filepath.Join(localRoot, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "remote" {
+		t.Fatalf("local b.txt = %q, want remote", data)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, tempPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged file still exists: %v", err)
+	}
+	base := e.Baseline()
+	if _, ok := base["b.txt"]; !ok {
+		t.Fatal("recovered staged download did not update the baseline")
+	}
+}
+
+func TestExecutorProgressAndCheckpoint(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "a.txt", []byte("hello"))
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	storePath := filepath.Join(t.TempDir(), "state.json")
+	store := NewFileStore(storePath)
+	e := newTestExecutor(t, localRoot, p, store)
+	if err := e.Checkpoint("cursor-1"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Cursor != "cursor-1" {
+		t.Fatalf("cursor = %q, want cursor-1", state.Cursor)
+	}
+
+	input, plan := planForLocal(t, localRoot, "a.txt", fixtureRemoteState(t, p))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2 * time.Second)
+	seen := false
+	for !seen {
+		select {
+		case update := <-e.Updates():
+			if update.Path == "a.txt" && update.State == ItemCommitted {
+				if update.BytesTotal != 5 {
+					t.Errorf("committed update bytes = %d, want 5", update.BytesTotal)
+				}
+				seen = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for a committed progress update")
+		}
+	}
+	waitExecutor(t, e, 5*time.Second)
+	state, err = store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Cursor != "cursor-1" {
+		t.Fatalf("cursor after upload = %q, want cursor-1", state.Cursor)
+	}
+}

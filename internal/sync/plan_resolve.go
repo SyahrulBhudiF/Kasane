@@ -1,6 +1,10 @@
 package sync
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
 
 // Resolve revalidates a conflict against the current input and returns a plan
 // for the chosen resolution. It never applies effects. If any fact changed,
@@ -31,13 +35,21 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 		}
 		switch resolution.Choice {
 		case KeepLocal:
-			plan.upload(conflict.Path, *facts.local, facts.remote, ReasonResolutionKeepLocal)
+			parent, err := uploadParent(input, conflict.Path)
+			if err != nil {
+				return Plan{}, err
+			}
+			plan.upload(conflict.Path, *facts.local, facts.remote, parent, ReasonResolutionKeepLocal)
 		case KeepRemote:
 			plan.download(conflict.Path, *facts.remote, facts.local, ReasonResolutionKeepRemote)
 		case KeepBoth:
+			parent, err := uploadParent(input, conflict.Path)
+			if err != nil {
+				return Plan{}, err
+			}
 			copyPath := conflictPath(conflict.Path, string(facts.remote.ID), localMap(input), remoteMap(input))
 			plan.download(copyPath, *facts.remote, nil, ReasonResolutionKeepBoth)
-			plan.upload(conflict.Path, *facts.local, facts.remote, ReasonResolutionKeepBoth)
+			plan.upload(conflict.Path, *facts.local, facts.remote, parent, ReasonResolutionKeepBoth)
 		}
 	case ConflictLocalDeletedRemoteChanged:
 		if facts.local != nil || facts.remote == nil {
@@ -59,13 +71,21 @@ func Resolve(input Input, conflict Conflict, resolution Resolution) (Plan, error
 		}
 		switch resolution.Choice {
 		case KeepLocal:
-			plan.upload(conflict.Path, *facts.local, nil, ReasonResolutionKeepLocal)
+			parent, err := uploadParent(input, conflict.Path)
+			if err != nil {
+				return Plan{}, err
+			}
+			plan.upload(conflict.Path, *facts.local, nil, parent, ReasonResolutionKeepLocal)
 		case KeepRemote:
 			plan.deleteLocal(conflict.Path, *facts.local, ReasonResolutionKeepRemote)
 		case KeepBoth:
 			// The remote side has no bytes left to preserve; keep the local
 			// content as the new remote object at the original path.
-			plan.upload(conflict.Path, *facts.local, nil, ReasonResolutionKeepBoth)
+			parent, err := uploadParent(input, conflict.Path)
+			if err != nil {
+				return Plan{}, err
+			}
+			plan.upload(conflict.Path, *facts.local, nil, parent, ReasonResolutionKeepBoth)
 		}
 	case ConflictTypeChange:
 		return Plan{}, fmt.Errorf("%w: type changes need manual resolution", ErrUnsupportedConflict)
@@ -81,6 +101,14 @@ type resolvedFacts struct {
 	local   *LocalEntry
 	remote  *RemoteEntry
 	remotes []RemoteEntry
+}
+
+func uploadParent(input Input, rel string) (storage.ObjectID, error) {
+	parent := parentFor(input, rel)
+	if parent == "" {
+		return "", fmt.Errorf("%w: remote parent folder is missing", ErrUnsupportedConflict)
+	}
+	return parent, nil
 }
 
 func revalidate(input Input, conflict Conflict) (resolvedFacts, error) {

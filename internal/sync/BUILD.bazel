@@ -6,6 +6,10 @@ go_library(
         "config.go",
         "doc.go",
         "errors.go",
+        "executor.go",
+        "executor_action.go",
+        "executor_store.go",
+        "executor_types.go",
         "fingerprint_other.go",
         "fingerprint_unix.go",
         "path.go",
@@ -36,6 +40,8 @@ go_test(
     name = "sync_test",
     srcs = [
         "config_test.go",
+        "executor_fault_test.go",
+        "executor_test.go",
         "plan_resolve_test.go",
         "plan_test.go",
         "plan_two_clients_test.go",
@@ -46,6 +52,7 @@ go_test(
     embed = [":sync"],
     deps = [
         "//internal/storage",
+        "//internal/storage/fixture",
         "@com_github_fsnotify_fsnotify//:fsnotify",
     ],
 )

@@ -1,0 +1,31 @@
+# Durable sync executor
+
+`internal/sync.Executor` applies planner actions through a durable queue. It is independent of MyGO and provider SDKs; it uses the `storage.Provider` contract.
+
+## Lifecycle
+
+- `ExecutorState` persists the schema version, root ID, paused flag, remote cursor, queue items, and last-common baseline.
+- `FileStore` atomically replaces a `0600` JSON file. `Checkpoint` saves a cursor only after the caller durably records the corresponding changes.
+- Item states are `queued`, `running`, `staged`, `verifying`, `retryable`, `blocked`, and `committed`. A committed item is removed only after the baseline save succeeds.
+- On `Start`, `running`, `staged`, and `verifying` items return to `queued` with `Recovered` set. A download that already replaced its destination is verified and committed; an upload or delete with an unknown outcome is blocked for replanning.
+
+## Effects
+
+- **Upload:** revalidate the local hash and metadata, then write with `MustNotExist` or `MustMatchRevision`. When the provider supports resumable uploads and the file is above the threshold, send chunks and persist the session token/offset after each acknowledged chunk. An expired session resets and retries from scratch.
+- **Download:** create parent directories, stream into `.kasane-download-<item>` beside the destination, verify the remote revision, size, and SHA-256, revalidate the local precondition, fsync, then rename. The destination is never partially replaced.
+- **Delete:** allowed only when `AllowDestructive` is set. Remote deletes carry the expected revision; local deletes carry the expected local version. An unknown outcome is re-observed; if it cannot be resolved, the item is blocked and the caller replans.
+- Every action carries expected revisions and local preconditions. A stale fact blocks the item instead of overwriting.
+- The executor computes SHA-256 hashes for baseline records. A planner-supplied remote hash is compared as SHA-256.
+
+## Scheduling
+
+- Bounded workers, at most one item per path, a queue limit, `MaxAttempts`, and exponential backoff. Errors that implement `RetryAfter() time.Duration` use that hint, capped by `RetryMax`.
+- `Pause` stops scheduling new work; running transfers continue to a checkpoint. `Close` cancels running work and persists interrupted items for the next start.
+- `Updates` is a bounded, non-blocking progress stream; `Status` is the authoritative snapshot. `Baseline` and `Checkpoint` expose the durable state to the composition loop.
+
+## Current limits
+
+- Remote parent folders must already exist. The planner skips a local-only file under a missing remote parent; folder creation is a follow-up.
+- Downloads restart from the beginning after interruption; the provider contract has no ranged read yet.
+- Destructive deletes are disabled by default until #5 recovery is wired in.
+- The executor does not start the local watcher or fetch remote listings. The composition loop that feeds it remains for #6/#7.

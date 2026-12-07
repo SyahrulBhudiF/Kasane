@@ -1,6 +1,11 @@
 package sync
 
-import "sort"
+import (
+	"path"
+	"sort"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
 
 func localMap(input Input) map[string]LocalEntry {
 	out := make(map[string]LocalEntry, len(input.Local.Entries))
@@ -19,6 +24,28 @@ func remoteMap(input Input) map[string][]RemoteEntry {
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
 	return out
+}
+
+func remoteFolderIDs(input Input) map[string]storage.ObjectID {
+	out := make(map[string]storage.ObjectID)
+	for rel, list := range remoteMap(input) {
+		if len(list) == 1 && list[0].Kind == EntryDir {
+			out[rel] = list[0].ID
+		}
+	}
+	return out
+}
+
+func parentForMaps(rootID storage.ObjectID, folders map[string]storage.ObjectID, rel string) storage.ObjectID {
+	parent := path.Dir(rel)
+	if parent == "." {
+		return rootID
+	}
+	return folders[parent]
+}
+
+func parentFor(input Input, rel string) storage.ObjectID {
+	return parentForMaps(input.Remote.RootID, remoteFolderIDs(input), rel)
 }
 
 func localVersion(entry LocalEntry) LocalVersion {

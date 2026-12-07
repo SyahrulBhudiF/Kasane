@@ -39,4 +39,18 @@ var (
 	ErrAmbiguousRemote = errors.New("sync: remote path is ambiguous")
 	// ErrInvalidChoice means a conflict resolution choice is unknown.
 	ErrInvalidChoice = errors.New("sync: invalid conflict choice")
+	// ErrStateMismatch means a durable state file belongs to another root or
+	// schema.
+	ErrStateMismatch = errors.New("sync: executor state mismatch")
+	// ErrQueueFull means the durable queue is at its configured limit.
+	ErrQueueFull = errors.New("sync: executor queue is full")
+	// ErrPathBusy means an operation for the same path is already running.
+	ErrPathBusy = errors.New("sync: path has a running operation")
+	// ErrDestructiveDisabled means deletes are disabled until recovery is in
+	// place.
+	ErrDestructiveDisabled = errors.New("sync: destructive operation disabled")
+	// ErrLocalChanged means a local file changed after it was planned.
+	ErrLocalChanged = errors.New("sync: local file changed")
+	// ErrIntegrity means downloaded content failed size or hash verification.
+	ErrIntegrity = errors.New("sync: downloaded content failed verification")
 )

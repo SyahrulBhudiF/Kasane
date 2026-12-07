@@ -1,6 +1,7 @@
 package sync
 
 import (
+	pathpkg "path"
 	"sort"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
@@ -16,6 +17,7 @@ func BuildPlan(input Input) Plan {
 
 	locals := localMap(input)
 	remotes := remoteMap(input)
+	folders := remoteFolderIDs(input)
 	localRemovals := make(map[string]RemovalReason, len(input.Local.Removals))
 	for _, removal := range input.Local.Removals {
 		localRemovals[removal.Path] = removal.Reason
@@ -64,6 +66,7 @@ func BuildPlan(input Input) Plan {
 	var plan Plan
 	for _, p := range ordered {
 		facts := pathFacts{path: p}
+		facts.parent = parentForMaps(input.Remote.RootID, folders, p)
 		if entry, ok := locals[p]; ok {
 			facts.local = &entry
 		}
@@ -96,6 +99,7 @@ func BuildPlan(input Input) Plan {
 
 type pathFacts struct {
 	path          string
+	parent        storage.ObjectID
 	local         *LocalEntry
 	remote        *RemoteEntry
 	remotes       []RemoteEntry
@@ -161,7 +165,11 @@ func planFirst(plan *Plan, f pathFacts) {
 			plan.skip(f.path, SkipUnchanged, "directory is structural")
 			return
 		}
-		plan.upload(f.path, *f.local, nil, ReasonLocalCreated)
+		if f.parent == "" {
+			plan.skip(f.path, SkipUnsupported, "remote parent folder is missing")
+			return
+		}
+		plan.upload(f.path, *f.local, nil, f.parent, ReasonLocalCreated)
 	case hasRemote:
 		if f.remote.Kind == EntryDir {
 			plan.skip(f.path, SkipUnchanged, "directory is structural")
@@ -198,7 +206,15 @@ func planBaseline(plan *Plan, f pathFacts) {
 		case !localChanged && !remoteChanged:
 			plan.skip(f.path, SkipUnchanged, "both sides match the baseline")
 		case localChanged && !remoteChanged:
-			plan.upload(f.path, *f.local, f.remote, ReasonLocalChanged)
+			parent := f.parent
+			if f.remote.Parent != "" {
+				parent = f.remote.Parent
+			}
+			if parent == "" {
+				plan.skip(f.path, SkipUnsupported, "remote parent folder is missing")
+				return
+			}
+			plan.upload(f.path, *f.local, f.remote, parent, ReasonLocalChanged)
 		case !localChanged && remoteChanged:
 			plan.download(f.path, *f.remote, f.local, ReasonRemoteChanged)
 		case equalContent(*f.local, *f.remote):
@@ -248,12 +264,14 @@ func planBaseline(plan *Plan, f pathFacts) {
 	}
 }
 
-func (p *Plan) upload(path string, local LocalEntry, remote *RemoteEntry, reason ActionReason) {
+func (p *Plan) upload(path string, local LocalEntry, remote *RemoteEntry, parent storage.ObjectID, reason ActionReason) {
 	l := local
 	version := localVersion(l)
 	action := Action{
 		Kind:          ActionUpload,
 		Path:          path,
+		Parent:        parent,
+		Name:          pathpkg.Base(path),
 		Local:         &l,
 		ExpectedLocal: &version,
 		Reason:        reason,
@@ -262,6 +280,12 @@ func (p *Plan) upload(path string, local LocalEntry, remote *RemoteEntry, reason
 		action.Create = true
 	} else {
 		r := *remote
+		if r.Parent != "" {
+			action.Parent = r.Parent
+		}
+		if r.Name != "" {
+			action.Name = r.Name
+		}
 		action.Remote = &r
 		action.ExpectedRemote = r.Revision
 	}

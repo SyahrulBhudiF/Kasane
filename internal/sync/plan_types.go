@@ -23,6 +23,8 @@ type LocalEntry struct {
 type RemoteEntry struct {
 	Path     string
 	ID       storage.ObjectID
+	Parent   storage.ObjectID
+	Name     string
 	Kind     EntryKind
 	Revision storage.Revision
 	Size     int64
@@ -61,9 +63,11 @@ type LocalState struct {
 }
 
 // RemoteState is one normalized remote observation. Entries and Removals
-// should be disjoint; the current entry wins if both are present.
+// should be disjoint; the current entry wins if both are present. RootID is
+// the provider's root folder ID and is used for creates at the top level.
 type RemoteState struct {
 	State    State
+	RootID   storage.ObjectID
 	Entries  []RemoteEntry
 	Removals []RemoteRemoval
 	Problems []RemoteProblem
@@ -143,6 +147,8 @@ const (
 type Action struct {
 	Kind           ActionKind
 	Path           string
+	Parent         storage.ObjectID
+	Name           string
 	Local          *LocalEntry
 	Remote         *RemoteEntry
 	ExpectedRemote storage.Revision

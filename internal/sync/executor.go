@@ -1,0 +1,656 @@
+package sync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	stdsync "sync"
+	"time"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+// Executor applies planner actions through a durable queue. Transfers run in
+// bounded workers; downloads are staged beside their destination and renamed
+// only after verification.
+type Executor struct {
+	opts  ExecutorOptions
+	store Store
+	root  *os.Root
+	caps  storage.Capabilities
+
+	updates chan Update
+	wake    chan struct{}
+	done    chan struct{}
+
+	closeOnce stdsync.Once
+	wg        stdsync.WaitGroup
+
+	mu           stdsync.Mutex
+	state        ExecutorState
+	running      map[string]context.CancelFunc
+	runningPaths map[string]struct{}
+	started      bool
+	closed       bool
+	fatal        error
+	cancel       context.CancelFunc
+	clock        func() time.Time
+}
+
+// NewExecutor loads durable state and opens the local root. Start performs the
+// provider handshake and recovery.
+func NewExecutor(opts ExecutorOptions) (*Executor, error) {
+	if opts.RootID == "" {
+		return nil, fmt.Errorf("%w: root ID is required", ErrInvalidConfig)
+	}
+	if opts.RootPath == "" {
+		return nil, fmt.Errorf("%w: root path is required", ErrInvalidConfig)
+	}
+	if opts.Provider == nil {
+		return nil, fmt.Errorf("%w: provider is required", ErrInvalidConfig)
+	}
+	if opts.Store == nil {
+		return nil, fmt.Errorf("%w: store is required", ErrInvalidConfig)
+	}
+	if opts.Workers <= 0 {
+		opts.Workers = 2
+	}
+	if opts.MaxQueue <= 0 {
+		opts.MaxQueue = 1000
+	}
+	if opts.MaxAttempts <= 0 {
+		opts.MaxAttempts = 5
+	}
+	if opts.RetryBase <= 0 {
+		opts.RetryBase = time.Second
+	}
+	if opts.RetryMax <= 0 {
+		opts.RetryMax = time.Minute
+	}
+	if opts.ResumableThreshold <= 0 {
+		opts.ResumableThreshold = 8 << 20
+	}
+	if opts.ChunkSize <= 0 {
+		opts.ChunkSize = 1 << 20
+	}
+	if opts.Clock == nil {
+		opts.Clock = time.Now
+	}
+
+	root, err := os.OpenRoot(opts.RootPath)
+	if err != nil {
+		return nil, err
+	}
+	state, err := opts.Store.Load()
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if state.Version == 0 {
+		state.Version = ExecutorStateVersion
+	}
+	if state.Version != ExecutorStateVersion {
+		_ = root.Close()
+		return nil, fmt.Errorf("%w: unsupported version %d", ErrStateMismatch, state.Version)
+	}
+	if state.RootID == "" {
+		state.RootID = opts.RootID
+	}
+	if state.RootID != opts.RootID {
+		_ = root.Close()
+		return nil, fmt.Errorf("%w: state root %q, want %q", ErrStateMismatch, state.RootID, opts.RootID)
+	}
+	if state.Baseline == nil {
+		state.Baseline = Baseline{}
+	}
+	return &Executor{
+		opts:         opts,
+		store:        opts.Store,
+		root:         root,
+		updates:      make(chan Update, 64),
+		wake:         make(chan struct{}, 1),
+		done:         make(chan struct{}),
+		state:        state,
+		running:      make(map[string]context.CancelFunc),
+		runningPaths: make(map[string]struct{}),
+		clock:        opts.Clock,
+	}, nil
+}
+
+// Start performs the provider handshake, recovers in-flight items, and starts
+// the scheduler.
+func (e *Executor) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return ErrClosed
+	}
+	if e.started {
+		e.mu.Unlock()
+		return ErrAlreadyStarted
+	}
+	root, err := e.opts.Provider.Root(ctx)
+	if err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	e.caps = root.Capabilities
+
+	now := e.clock()
+	items := e.state.Items[:0]
+	for _, item := range e.state.Items {
+		switch item.State {
+		case ItemRunning, ItemStaged, ItemVerifying:
+			item.State = ItemQueued
+			item.Recovered = true
+			item.NextAttempt = now
+			item.LastError = "recovered after restart"
+			items = append(items, item)
+		case ItemCommitted:
+			// Terminal items are removed.
+		default:
+			items = append(items, item)
+		}
+	}
+	e.state.Items = items
+	if err := e.saveLocked(); err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	e.started = true
+	runCtx, cancel := context.WithCancel(ctx)
+	e.cancel = cancel
+	e.wg.Add(1)
+	go e.run(runCtx)
+	e.mu.Unlock()
+	e.signal()
+	return nil
+}
+
+// Submit merges a plan into the durable queue and applies baseline updates for
+// skips. A running path rejects replacement with ErrPathBusy.
+func (e *Executor) Submit(plan Plan, input Input) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	if e.fatal != nil {
+		return e.fatal
+	}
+
+	replace := make(map[string]struct{}, len(plan.Actions))
+	for _, action := range plan.Actions {
+		if _, ok := replace[action.Path]; ok {
+			return fmt.Errorf("%w: duplicate action for %s", ErrPathBusy, action.Path)
+		}
+		replace[action.Path] = struct{}{}
+		if _, busy := e.runningPaths[action.Path]; busy {
+			return fmt.Errorf("%w: %s", ErrPathBusy, action.Path)
+		}
+	}
+
+	next := make([]Item, 0, len(e.state.Items)+len(plan.Actions))
+	for _, item := range e.state.Items {
+		if _, ok := replace[item.Action.Path]; ok {
+			if item.State == ItemRunning || item.State == ItemStaged || item.State == ItemVerifying {
+				return fmt.Errorf("%w: %s", ErrPathBusy, item.Action.Path)
+			}
+			continue
+		}
+		next = append(next, item)
+	}
+	added := make([]Item, 0, len(plan.Actions))
+	for _, action := range plan.Actions {
+		item := Item{
+			ID:         itemID(action),
+			Action:     action,
+			State:      ItemQueued,
+			BytesTotal: actionBytesTotal(action),
+		}
+		switch {
+		case action.Kind == ActionDeleteRemote || action.Kind == ActionDeleteLocal:
+			if !e.opts.AllowDestructive {
+				item.State = ItemBlocked
+				item.LastError = ErrDestructiveDisabled.Error()
+			}
+		case action.Kind == ActionUpload && action.Parent == "":
+			item.State = ItemBlocked
+			item.LastError = "remote parent folder is missing"
+		}
+		next = append(next, item)
+		added = append(added, item)
+	}
+	if len(next) > e.opts.MaxQueue {
+		return ErrQueueFull
+	}
+
+	locals := localMap(input)
+	remotes := remoteMap(input)
+	for _, skip := range plan.Skipped {
+		switch skip.Reason {
+		case SkipUnchanged, SkipEqualContent:
+			local, ok := locals[skip.Path]
+			list := remotes[skip.Path]
+			if !ok || len(list) != 1 || local.Kind != EntryFile || list[0].Kind != EntryFile {
+				continue
+			}
+			e.state.Baseline[skip.Path] = BaselineEntry{
+				Path:   skip.Path,
+				Local:  localVersion(local),
+				Remote: remoteVersion(list[0]),
+			}
+		case SkipExcluded, SkipBothDeleted:
+			delete(e.state.Baseline, skip.Path)
+		}
+	}
+	e.state.Items = next
+	if err := e.saveLocked(); err != nil {
+		return err
+	}
+	for _, item := range added {
+		e.emitLocked(itemUpdate(item))
+	}
+	e.signal()
+	return nil
+}
+
+// Pause stops scheduling new work. Running transfers continue to a checkpoint.
+func (e *Executor) Pause() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	e.state.Paused = true
+	if err := e.saveLocked(); err != nil {
+		return err
+	}
+	e.signal()
+	return nil
+}
+
+// Resume allows scheduling again.
+func (e *Executor) Resume() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	e.state.Paused = false
+	if err := e.saveLocked(); err != nil {
+		return err
+	}
+	e.signal()
+	return nil
+}
+
+// Checkpoint persists a remote cursor after the caller durably records the
+// corresponding changes.
+func (e *Executor) Checkpoint(cursor storage.Cursor) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	e.state.Cursor = cursor
+	return e.saveLocked()
+}
+
+// Baseline returns a copy of the last-common state.
+func (e *Executor) Baseline() Baseline {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(Baseline, len(e.state.Baseline))
+	for path, entry := range e.state.Baseline {
+		out[path] = entry
+	}
+	return out
+}
+
+// ClearBlocked removes blocked items so a replan can replace them.
+func (e *Executor) ClearBlocked() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	out := e.state.Items[:0]
+	for _, item := range e.state.Items {
+		if item.State != ItemBlocked {
+			out = append(out, item)
+		}
+	}
+	e.state.Items = out
+	if err := e.saveLocked(); err != nil {
+		return err
+	}
+	e.signal()
+	return nil
+}
+
+// Status returns a consistent snapshot.
+func (e *Executor) Status() ExecutorStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	status := ExecutorStatus{RootID: e.state.RootID, Paused: e.state.Paused}
+	if e.fatal != nil {
+		status.Fatal = e.fatal.Error()
+	}
+	for _, item := range e.state.Items {
+		switch item.State {
+		case ItemQueued:
+			status.Queued++
+		case ItemRunning, ItemStaged, ItemVerifying:
+			status.Running++
+		case ItemRetryable:
+			status.Retryable++
+		case ItemBlocked:
+			status.Blocked++
+		}
+		status.Items = append(status.Items, ItemStatus{
+			ID:         item.ID,
+			Path:       item.Action.Path,
+			Kind:       item.Action.Kind,
+			State:      item.State,
+			BytesDone:  item.BytesDone,
+			BytesTotal: item.BytesTotal,
+			Attempts:   item.Attempts,
+			LastError:  item.LastError,
+		})
+	}
+	sort.Slice(status.Items, func(i, j int) bool {
+		if status.Items[i].Path != status.Items[j].Path {
+			return status.Items[i].Path < status.Items[j].Path
+		}
+		return status.Items[i].ID < status.Items[j].ID
+	})
+	return status
+}
+
+// Updates returns progress notifications. The channel closes after Close.
+func (e *Executor) Updates() <-chan Update { return e.updates }
+
+// Close stops scheduling, cancels running work, and releases the local root.
+// It is idempotent.
+func (e *Executor) Close(ctx context.Context) error {
+	var closeErr error
+	e.closeOnce.Do(func() {
+		e.mu.Lock()
+		e.closed = true
+		started := e.started
+		if e.cancel != nil {
+			e.cancel()
+		}
+		close(e.done)
+		e.mu.Unlock()
+
+		if started {
+			done := make(chan struct{})
+			go func() {
+				e.wg.Wait()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				closeErr = ctx.Err()
+				return
+			}
+		}
+		e.mu.Lock()
+		close(e.updates)
+		_ = e.root.Close()
+		e.mu.Unlock()
+	})
+	return closeErr
+}
+
+func (e *Executor) run(ctx context.Context) {
+	defer e.wg.Done()
+	timer := time.NewTimer(time.Hour)
+	stopTimer(timer)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.done:
+			return
+		case <-e.wake:
+		case <-timer.C:
+		}
+		wait := e.schedule(ctx)
+		if wait > 0 {
+			resetTimer(timer, wait)
+		} else {
+			stopTimer(timer)
+		}
+	}
+}
+
+func (e *Executor) schedule(ctx context.Context) time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || e.fatal != nil || e.state.Paused {
+		return 0
+	}
+	now := e.clock()
+	slots := e.opts.Workers - len(e.running)
+	for i := 0; i < len(e.state.Items) && slots > 0; i++ {
+		item := &e.state.Items[i]
+		if item.State != ItemQueued && item.State != ItemRetryable {
+			continue
+		}
+		if !item.NextAttempt.IsZero() && item.NextAttempt.After(now) {
+			continue
+		}
+		if _, busy := e.runningPaths[item.Action.Path]; busy {
+			continue
+		}
+		item.State = ItemRunning
+		item.Attempts++
+		item.NextAttempt = time.Time{}
+		item.LastError = ""
+		if err := e.saveLocked(); err != nil {
+			return 0
+		}
+		wctx, cancel := context.WithCancel(ctx)
+		e.running[item.ID] = cancel
+		e.runningPaths[item.Action.Path] = struct{}{}
+		e.emitLocked(itemUpdate(*item))
+		e.wg.Add(1)
+		go e.worker(wctx, item.ID)
+		slots--
+	}
+	return e.nextWaitLocked(now)
+}
+
+func (e *Executor) worker(ctx context.Context, id string) {
+	defer e.wg.Done()
+	e.mu.Lock()
+	item, ok := e.itemLocked(id)
+	if !ok {
+		e.mu.Unlock()
+		e.signal()
+		return
+	}
+	action := item.Action
+	e.mu.Unlock()
+
+	result := e.execute(ctx, *item)
+
+	e.mu.Lock()
+	delete(e.running, id)
+	delete(e.runningPaths, action.Path)
+	current, ok := e.itemLocked(id)
+	if !ok {
+		e.mu.Unlock()
+		e.signal()
+		return
+	}
+	if result.baseline != nil {
+		e.state.Baseline[action.Path] = *result.baseline
+	} else if result.removeBaseline {
+		delete(e.state.Baseline, action.Path)
+	}
+	switch {
+	case result.err == nil:
+		e.removeItemLocked(id)
+		e.emitLocked(Update{ItemID: id, Path: action.Path, Kind: action.Kind, State: ItemCommitted, BytesDone: current.BytesDone, BytesTotal: current.BytesTotal, Attempts: current.Attempts})
+	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
+		current.State = ItemQueued
+		current.NextAttempt = e.clock()
+		current.LastError = "interrupted"
+		e.emitLocked(itemUpdate(*current))
+	case result.effectApplied:
+		current.State = ItemBlocked
+		current.LastError = result.err.Error()
+		e.emitLocked(itemUpdate(*current))
+	case e.isRetryable(result.err) && current.Attempts < e.opts.MaxAttempts:
+		current.State = ItemRetryable
+		current.NextAttempt = e.clock().Add(e.retryDelay(result.err, current.Attempts))
+		current.LastError = result.err.Error()
+		e.emitLocked(itemUpdate(*current))
+	default:
+		current.State = ItemBlocked
+		current.LastError = result.err.Error()
+		e.emitLocked(itemUpdate(*current))
+	}
+	if err := e.saveLocked(); err != nil {
+		e.fatal = err
+	}
+	e.mu.Unlock()
+	e.signal()
+}
+
+func (e *Executor) itemLocked(id string) (*Item, bool) {
+	for i := range e.state.Items {
+		if e.state.Items[i].ID == id {
+			return &e.state.Items[i], true
+		}
+	}
+	return nil, false
+}
+
+func (e *Executor) removeItemLocked(id string) {
+	out := e.state.Items[:0]
+	for _, item := range e.state.Items {
+		if item.ID != id {
+			out = append(out, item)
+		}
+	}
+	e.state.Items = out
+}
+
+func (e *Executor) nextWaitLocked(now time.Time) time.Duration {
+	var next time.Time
+	for _, item := range e.state.Items {
+		if item.State != ItemQueued && item.State != ItemRetryable {
+			continue
+		}
+		if _, busy := e.runningPaths[item.Action.Path]; busy {
+			continue
+		}
+		if item.NextAttempt.IsZero() || !item.NextAttempt.After(now) {
+			return 0
+		}
+		if next.IsZero() || item.NextAttempt.Before(next) {
+			next = item.NextAttempt
+		}
+	}
+	if next.IsZero() {
+		return 0
+	}
+	return next.Sub(now)
+}
+
+func (e *Executor) saveLocked() error {
+	if err := e.store.Save(e.state); err != nil {
+		e.fatal = err
+		return err
+	}
+	return nil
+}
+
+func (e *Executor) signal() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Executor) emitLocked(update Update) {
+	select {
+	case e.updates <- update:
+	default:
+	}
+}
+
+func (e *Executor) isRetryable(err error) bool {
+	return errors.Is(err, storage.ErrRetryable) || errors.Is(err, ErrIntegrity)
+}
+
+func (e *Executor) retryDelay(err error, attempt int) time.Duration {
+	var hint interface{ RetryAfter() time.Duration }
+	if errors.As(err, &hint) {
+		if d := hint.RetryAfter(); d > 0 {
+			if d > e.opts.RetryMax {
+				return e.opts.RetryMax
+			}
+			return d
+		}
+	}
+	delay := e.opts.RetryBase
+	for i := 1; i < attempt; i++ {
+		delay *= 2
+		if delay >= e.opts.RetryMax {
+			return e.opts.RetryMax
+		}
+	}
+	return delay
+}
+
+func itemID(action Action) string {
+	h := sha256.New()
+	hash := ""
+	if action.ExpectedLocal != nil {
+		hash = action.ExpectedLocal.Hash
+	}
+	fmt.Fprintf(h, "%d|%s|%s|%s|%s|%s", action.Kind, action.Path, action.Parent, action.Name, action.ExpectedRemote, hash)
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func actionBytesTotal(action Action) int64 {
+	switch action.Kind {
+	case ActionUpload:
+		if action.Local != nil {
+			return action.Local.Size
+		}
+	case ActionDownload:
+		if action.Remote != nil {
+			return action.Remote.Size
+		}
+	}
+	return 0
+}
+
+func itemUpdate(item Item) Update {
+	return Update{
+		ItemID:     item.ID,
+		Path:       item.Action.Path,
+		Kind:       item.Action.Kind,
+		State:      item.State,
+		BytesDone:  item.BytesDone,
+		BytesTotal: item.BytesTotal,
+		Attempts:   item.Attempts,
+		Err:        item.LastError,
+	}
+}

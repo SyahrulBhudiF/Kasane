@@ -252,7 +252,7 @@ func TestResolveEditDelete(t *testing.T) {
 	t.Run("local changed remote deleted", func(t *testing.T) {
 		input := Input{
 			Local:    completeLocal(localFile("doc.txt", "h2", 1)),
-			Remote:   RemoteState{State: StateComplete, Removals: []RemoteRemoval{{Path: "doc.txt", Reason: storage.RemovalDeleted}}},
+			Remote:   RemoteState{State: StateComplete, RootID: "root", Removals: []RemoteRemoval{{Path: "doc.txt", Reason: storage.RemovalDeleted}}},
 			Baseline: base,
 		}
 		conflict := requireConflict(t, BuildPlan(input), ConflictLocalChangedRemoteDeleted, "doc.txt")
