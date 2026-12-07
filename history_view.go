@@ -46,8 +46,9 @@ type historyView struct {
 }
 
 func (a *app) historyScreen(c *ui.Context) {
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(background).Children(func() {
-		a.sidebar(c)
+	t := tokens(c)
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.bg).Children(func() {
+		a.sidebar(c, t)
 		if a.hist.scrollTop {
 			a.hist.scroll.Y = 0
 			a.hist.scrollTop = false
@@ -57,51 +58,41 @@ func (a *app) historyScreen(c *ui.Context) {
 			a.hist.scrollEnd = false
 		}
 		ui.Scroll(c).Fill().TrackScroll(&a.hist.scroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(34, 32).Gap(22).Children(func() {
-				ui.Column(c).Gap(5).Children(func() {
-					ui.Text(c, "History").FontSize(36).Bold().TextColor(ink)
-					ui.Text(c, "Snapshots, comparisons, and recovery for your files.").FontSize(17).TextColor(muted)
-				})
+			ui.Column(c).FillWidth().Padding(t.pagePaddingX, t.pagePaddingY).Gap(22).Children(func() {
+				pageHeader(c, t, "History", "Snapshots, comparisons, and recovery for your files.")
 				if a.synced.path == "" {
-					a.historyEmpty(c)
+					a.historyEmpty(c, t)
 					return
 				}
-				ui.Text(c, a.synced.path).FontSize(14).TextColor(muted).Wrap()
-				a.historyToolbar(c)
+				helperText(c, t, a.synced.path)
+				a.historyToolbar(c, t)
 				if a.hist.busy {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).Width(18).Height(18)
-						ui.Text(c, "Reading snapshots…").FontSize(14).TextColor(muted)
-					})
+					progressRow(c, t, "Reading snapshots…")
 				}
 				if a.hist.err != "" {
-					ui.Row(c).FillWidth().Radius(10).Padding(12).Background(dangerBg).Children(func() {
-						ui.Text(c, a.hist.err).FontSize(13).TextColor(dangerInk).Wrap()
-					})
+					errorBanner(c, t, a.hist.err)
 				}
-				a.snapshotList(c)
-				a.compareSection(c)
-				a.diffSection(c)
-				ui.Text(c, "LOCAL FIRST").FontSize(12).Bold().TextColor(accent)
+				a.snapshotList(c, t)
+				a.compareSection(c, t)
+				a.diffSection(c, t)
+				ui.Text(c, "LOCAL FIRST").FontSize(t.micro).Bold().TextColor(t.accent)
 			})
 		})
 	})
 }
 
-func (a *app) historyEmpty(c *ui.Context) {
-	ui.Row(c).FillWidth().Radius(13).Border(1, border).Padding(18).Children(func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Text(c, "Choose a local folder on Overview before using history.").FontSize(15).TextColor(muted).Wrap()
-			if ui.PrimaryButton(c, "Go to Overview").Clicked() {
-				a.navigate(screenOverview)
-			}
-		})
+func (a *app) historyEmpty(c *ui.Context, t palette) {
+	statusCard(c, t, toneWarning, "–", "No folder selected", "Choose a local folder on Overview before using history.", func() {
+		if ui.PrimaryButton(c, "Go to Overview").Clicked() {
+			a.navigate(screenOverview)
+		}
 	})
 }
 
-func (a *app) historyToolbar(c *ui.Context) {
+func (a *app) historyToolbar(c *ui.Context, t palette) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, &a.hist.name).Label("Snapshot name").Placeholder("Manual snapshot").Grow(1).Disabled(a.hist.busy || a.hist.diffBusy)
+		ui.TextInput(c, &a.hist.name).Label("Snapshot name").Placeholder("Manual snapshot").Grow(1).
+			Disabled(a.hist.busy || a.hist.diffBusy)
 		if ui.PrimaryButton(c, "Snapshot now").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
 			a.createSnapshot()
 		}
@@ -111,14 +102,16 @@ func (a *app) historyToolbar(c *ui.Context) {
 	})
 }
 
-func (a *app) snapshotList(c *ui.Context) {
-	ui.Text(c, "Snapshots").FontSize(19).Bold().TextColor(ink)
+func (a *app) snapshotList(c *ui.Context, t palette) {
+	sectionTitle(c, t, "Snapshots")
 	if a.hist.busy && len(a.hist.snapshots) == 0 {
 		return
 	}
 	if len(a.hist.snapshots) == 0 {
-		ui.Row(c).FillWidth().Radius(13).Border(1, border).Padding(18).Children(func() {
-			ui.Text(c, "No snapshots yet. Kasane adds one after a successful transfer, or use Snapshot now.").FontSize(15).TextColor(muted).Wrap()
+		listCard(c, t, func() {
+			listRow(c, t, func() {
+				ui.Text(c, "No snapshots yet. Kasane adds one after a successful transfer, or use Snapshot now.").FontSize(15).TextColor(t.muted).Wrap()
+			})
 		})
 		return
 	}
@@ -126,13 +119,13 @@ func (a *app) snapshotList(c *ui.Context) {
 	if shown > 50 {
 		shown = 50
 	}
-	ui.Column(c).FillWidth().Radius(13).Border(1, border).Children(func() {
+	listCard(c, t, func() {
 		for i := 0; i < shown; i++ {
 			meta := a.hist.snapshots[i]
-			ui.Column(c).FillWidth().Padding(12, 16).Gap(6).Children(func() {
-				ui.Text(c, meta.CreatedAt.Local().Format("02 Jan 15:04")).FontSize(14).Bold().TextColor(ink)
-				ui.Text(c, snapshotMeta(meta)).FontSize(13).TextColor(muted).Wrap()
-				ui.Row(c).Gap(8).Children(func() {
+			listRow(c, t, func() {
+				ui.Text(c, meta.CreatedAt.Local().Format("02 Jan 15:04")).FontSize(t.body).Bold().TextColor(t.ink)
+				ui.Text(c, snapshotMeta(meta)).FontSize(t.small).TextColor(t.muted).Wrap()
+				actionRow(c, t, func() {
 					if i+1 < len(a.hist.snapshots) {
 						if ui.Button(c.Key("compare-"+meta.ID), "Compare with previous").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
 							a.compareHistory(a.hist.snapshots[i+1].ID, meta.ID)
@@ -144,88 +137,89 @@ func (a *app) snapshotList(c *ui.Context) {
 				})
 			})
 			if i < shown-1 {
-				ui.Row(c).FillWidth().Height(1).Background(border)
+				divider(c, t)
 			}
 		}
 	})
 	if len(a.hist.snapshots) > shown {
-		ui.Text(c, fmt.Sprintf("Showing %d of %d snapshots. Older snapshots are kept on disk.", shown, len(a.hist.snapshots))).FontSize(13).TextColor(muted)
+		helperText(c, t, fmt.Sprintf("Showing %d of %d snapshots. Older snapshots are kept on disk.", shown, len(a.hist.snapshots)))
 	}
 }
 
-func (a *app) compareSection(c *ui.Context) {
+func (a *app) compareSection(c *ui.Context, t palette) {
 	if a.hist.compareBefore == "" || a.hist.compareAfter == "" {
 		return
 	}
-	ui.Text(c, "Changes").FontSize(19).Bold().TextColor(ink)
+	sectionTitle(c, t, "Changes")
 	changed := changedDiffs(a.hist.diffs)
 	added, modified, removed := countDiffs(changed)
-	ui.Text(c, fmt.Sprintf("%d added · %d modified · %d removed", added, modified, removed)).FontSize(14).TextColor(muted)
+	ui.Text(c, fmt.Sprintf("%d added · %d modified · %d removed", added, modified, removed)).FontSize(t.body).TextColor(t.muted)
 	if len(changed) == 0 {
-		ui.Text(c, "No changes between these snapshots.").FontSize(14).TextColor(muted)
+		ui.Text(c, "No changes between these snapshots.").FontSize(t.body).TextColor(t.muted)
 		return
 	}
-	ui.Column(c).FillWidth().Radius(13).Border(1, border).Children(func() {
+	listCard(c, t, func() {
 		for i, d := range changed {
 			if i >= 50 {
 				break
 			}
-			ui.Row(c).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, diffStatusLabel(d.Status)).FontSize(12).Bold().TextColor(diffStatusColor(d.Status))
-				ui.Text(c, d.Path).FontSize(14).TextColor(ink).Grow(1).Wrap()
-				if d.Before != nil || d.After != nil {
-					busy := a.hist.busy || a.hist.diffBusy
-					if ui.Button(c.Key("diff-"+d.Path), "Diff").Disabled(busy).Clicked() {
-						a.loadDiff(d)
+			listRow(c, t, func() {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, diffStatusLabel(d.Status)).FontSize(t.micro).Bold().TextColor(diffStatusColor(t, d.Status))
+					ui.Text(c, d.Path).FontSize(t.body).TextColor(t.ink).Grow(1).Wrap()
+					if d.Before != nil || d.After != nil {
+						busy := a.hist.busy || a.hist.diffBusy
+						if ui.Button(c.Key("diff-"+d.Path), "Diff").Disabled(busy).Clicked() {
+							a.loadDiff(d)
+						}
+						restoreLabel := "Restore file"
+						if d.Before != nil && d.Before.Kind == history.EntryDir || d.After != nil && d.After.Kind == history.EntryDir {
+							restoreLabel = "Restore folder"
+						}
+						if ui.Button(c.Key("restore-path-"+d.Path), restoreLabel).Disabled(busy).Clicked() {
+							a.previewRestore(a.snapshotForDiff(d), []string{d.Path}, d.Path)
+						}
 					}
-					restoreLabel := "Restore file"
-					if d.Before != nil && d.Before.Kind == history.EntryDir || d.After != nil && d.After.Kind == history.EntryDir {
-						restoreLabel = "Restore folder"
-					}
-					if ui.Button(c.Key("restore-path-"+d.Path), restoreLabel).Disabled(busy).Clicked() {
-						a.previewRestore(a.snapshotForDiff(d), []string{d.Path}, d.Path)
-					}
-				}
+				})
 			})
 			if i < len(changed)-1 && i < 49 {
-				ui.Row(c).FillWidth().Height(1).Background(border)
+				divider(c, t)
 			}
 		}
 	})
 	if len(changed) > 50 {
-		ui.Text(c, fmt.Sprintf("Showing 50 of %d changed paths.", len(changed))).FontSize(13).TextColor(muted)
+		helperText(c, t, fmt.Sprintf("Showing 50 of %d changed paths.", len(changed)))
 	}
 }
 
-func (a *app) diffSection(c *ui.Context) {
+func (a *app) diffSection(c *ui.Context, t palette) {
 	if a.hist.diffPath == "" {
 		return
 	}
-	ui.Text(c, "Version comparison").FontSize(19).Bold().TextColor(ink)
-	ui.Text(c, a.hist.diffPath).FontSize(14).Bold().TextColor(ink).Wrap()
+	sectionTitle(c, t, "Version comparison")
+	ui.Text(c, a.hist.diffPath).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 	if a.hist.diffBusy {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Width(16).Height(16)
-			ui.Text(c, "Reading saved content…").FontSize(13).TextColor(muted)
-		})
+		progressRow(c, t, "Reading saved content…")
 	}
 	if a.hist.diffNote != "" {
-		ui.Text(c, a.hist.diffNote).FontSize(13).TextColor(muted).Wrap()
+		helperText(c, t, a.hist.diffNote)
 	}
 	if len(a.hist.diffLines) == 0 {
 		return
 	}
-	ui.Column(c).FillWidth().Radius(10).Border(1, border).Padding(12).Gap(2).Children(func() {
-		for _, line := range a.hist.diffLines {
-			color := muted
-			switch line.kind {
-			case '+':
-				color = successInk
-			case '-':
-				color = dangerInk
+	listCard(c, t, func() {
+		ui.Column(c).FillWidth().Padding(12).Gap(2).Children(func() {
+			for _, line := range a.hist.diffLines {
+				color := t.muted
+				switch line.kind {
+				case '+':
+					color = t.successInk
+				case '-':
+					color = t.dangerInk
+				}
+				ui.Text(c, string(line.kind)+line.text).FontSize(t.micro).TextColor(color)
 			}
-			ui.Text(c, string(line.kind)+line.text).FontSize(12).TextColor(color)
-		}
+		})
 	})
 }
 
@@ -234,10 +228,12 @@ func (a *app) restoreModal(c *ui.Context) {
 	if plan == nil {
 		return
 	}
+	t := tokens(c)
 	ui.Column(c).Width(560).Gap(12).Children(func() {
-		ui.Text(c, "Restore "+a.hist.restoreLabel).FontSize(22).Bold().TextColor(ink).Wrap()
-		ui.Text(c, "Kasane saves a safety snapshot first. Files added after this snapshot are left unchanged; a confirmed conflict is replaced with the snapshot version.").FontSize(13).TextColor(muted).Wrap()
-		ui.Text(c, fmt.Sprintf("%d to create · %d to replace · %d left unchanged", plan.Creates, plan.Conflicts, plan.Extras)).FontSize(14).Bold().TextColor(ink)
+		modalHeader(c, t, "Restore "+a.hist.restoreLabel,
+			"Kasane saves a safety snapshot first. Files added after this snapshot are left unchanged; a confirmed conflict is replaced with the snapshot version.")
+		ui.Text(c, fmt.Sprintf("%d to create · %d to replace · %d left unchanged", plan.Creates, plan.Conflicts, plan.Extras)).
+			FontSize(t.body).Bold().TextColor(t.ink)
 		ui.Scroll(c).FillWidth().MaxHeight(300).Children(func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				shown := 0
@@ -249,28 +245,24 @@ func (a *app) restoreModal(c *ui.Context) {
 						break
 					}
 					shown++
-					ui.Text(c, restoreActionLabel(change.Action)+" · "+change.Path).FontSize(13).TextColor(restoreActionColor(change.Action)).Wrap()
+					ui.Text(c, restoreActionLabel(change.Action)+" · "+change.Path).
+						FontSize(t.small).TextColor(restoreActionColor(t, change.Action)).Wrap()
 					if change.Reason != "" {
-						ui.Text(c, change.Reason).FontSize(12).TextColor(muted).Wrap()
+						helperText(c, t, change.Reason)
 					}
 				}
 				if shown == 0 {
-					ui.Text(c, "Nothing would change.").FontSize(14).TextColor(muted)
+					ui.Text(c, "Nothing would change.").FontSize(t.body).TextColor(t.muted)
 				}
 			})
 		})
 		if a.hist.restoreErr != "" {
-			ui.Row(c).FillWidth().Radius(10).Padding(12).Background(dangerBg).Children(func() {
-				ui.Text(c, a.hist.restoreErr).FontSize(13).TextColor(dangerInk).Wrap()
-			})
+			errorBanner(c, t, a.hist.restoreErr)
 		}
 		if a.hist.restoreBusy {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c).Width(18).Height(18)
-				ui.Text(c, "Restoring and recording the new state…").FontSize(13).TextColor(muted).Wrap()
-			})
+			progressRow(c, t, "Restoring and recording the new state…")
 		}
-		ui.Row(c).Gap(8).Children(func() {
+		actionRow(c, t, func() {
 			label := "Restore"
 			if plan.Conflicts > 0 {
 				label = fmt.Sprintf("Restore and replace %d", plan.Conflicts)
@@ -367,14 +359,14 @@ func diffStatusLabel(status history.DiffStatus) string {
 	}
 }
 
-func diffStatusColor(status history.DiffStatus) ui.Color {
+func diffStatusColor(t palette, status history.DiffStatus) ui.Color {
 	switch status {
 	case history.DiffAdded:
-		return successInk
+		return t.successInk
 	case history.DiffRemoved:
-		return dangerInk
+		return t.dangerInk
 	default:
-		return warningInk
+		return t.warningInk
 	}
 }
 
@@ -400,13 +392,13 @@ func restoreActionLabel(action history.RestoreAction) string {
 	}
 }
 
-func restoreActionColor(action history.RestoreAction) ui.Color {
+func restoreActionColor(t palette, action history.RestoreAction) ui.Color {
 	switch action {
 	case history.RestoreCreate, history.RestoreMkdir:
-		return successInk
+		return t.successInk
 	case history.RestoreConflict:
-		return dangerInk
+		return t.dangerInk
 	default:
-		return muted
+		return t.muted
 	}
 }

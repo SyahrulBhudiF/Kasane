@@ -8,32 +8,23 @@ import (
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
-func (a *app) folderCard(c *ui.Context) {
+func (a *app) folderCard(c *ui.Context, t palette) {
 	if a.status != statusConnected {
-		emptySection(c, "Synced Folders", "No folders are being watched.")
+		emptyState(c, t, "Synced Folders", "No folders are being watched.")
 		return
 	}
 	if a.synced.path != "" {
-		ui.Row(c).FillWidth().Radius(15).Padding(18).Gap(14).Background(successBg).Children(func() {
-			ui.Row(c).Width(38).Height(38).Radius(19).Center().Background(ui.Hex("#ffffff88")).Children(func() {
-				ui.Text(c, "✓").FontSize(21).Bold().TextColor(successInk)
-			})
-			ui.Column(c).Grow(1).Gap(6).Children(func() {
-				ui.Text(c, "Synced folder").FontSize(19).Bold().TextColor(ink)
-				ui.Text(c, a.synced.path).FontSize(14).TextColor(muted).Wrap()
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "Review again").Disabled(a.folder.busy()).Clicked() {
-						a.reviewSavedFolder()
-					}
-					if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
-						a.chooseLocalFolder()
-					}
-				})
-			})
+		syncedFolderCard(c, t, a.synced.path, func() {
+			if ui.Button(c, "Review again").Disabled(a.folder.busy()).Clicked() {
+				a.reviewSavedFolder()
+			}
+			if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
+				a.chooseLocalFolder()
+			}
 		})
 		return
 	}
-	card(c, warningBg, warningInk, "", "Sync a folder", "Choose a local folder and review the new files before transferring them.", func() {
+	statusCard(c, t, toneWarning, "", "Sync a folder", "Choose a local folder and review the new files before transferring them.", func() {
 		if ui.PrimaryButton(c, "Choose local folder").Disabled(a.folder.busy()).Clicked() {
 			a.chooseLocalFolder()
 		}
@@ -49,23 +40,24 @@ func (a *app) reviewSavedFolder() {
 }
 
 func (a *app) folderSetupModal(c *ui.Context) {
+	t := tokens(c)
 	s := &a.folder
 	ui.Column(c).Width(512).Gap(12).Children(func() {
-		ui.Text(c, "First sync preview").FontSize(24).Bold().TextColor(ink)
+		modalHeader(c, t, "First sync preview", "")
 		ui.Scroll(c).FillWidth().MaxHeight(373).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, "Google Drive: "+a.cfg.RootName).FontSize(14).Bold().TextColor(ink).Wrap()
+				ui.Text(c, "Google Drive: "+a.cfg.RootName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 				if s.path != "" {
-					ui.Text(c, "On this device: "+s.path).FontSize(14).TextColor(muted).Wrap()
-					ui.Text(c, "Optional filters: one relative glob per line. Leave Include blank for all files. Ignore wins.").FontSize(13).TextColor(muted).Wrap()
+					ui.Text(c, "On this device: "+s.path).FontSize(t.body).TextColor(t.muted).Wrap()
+					helperText(c, t, "Optional filters: one relative glob per line. Leave Include blank for all files. Ignore wins.")
 					include, exclude := s.include, s.exclude
 					ui.Row(c).FillWidth().Gap(10).Children(func() {
 						ui.Column(c).Grow(1).Gap(4).Children(func() {
-							ui.Text(c, "Include").FontSize(13).Bold().TextColor(ink)
+							ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
 							ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
 						})
 						ui.Column(c).Grow(1).Gap(4).Children(func() {
-							ui.Text(c, "Ignore").FontSize(13).Bold().TextColor(ink)
+							ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
 							ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
 						})
 					})
@@ -74,35 +66,32 @@ func (a *app) folderSetupModal(c *ui.Context) {
 					}
 				}
 				if s.err != "" {
-					ui.Text(c, s.err).FontSize(14).TextColor(dangerInk).Wrap()
+					errorBanner(c, t, s.err)
 				}
 				if s.cancel != nil {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Spinner(c).Width(18).Height(18)
-						label := "Reading folder listings…"
-						if s.applying {
-							label = "Rechecking the approved plan…"
+					label := "Reading folder listings…"
+					if s.applying {
+						label = "Rechecking the approved plan…"
+						if s.resolving {
+							label = "Resolving the conflict…"
+						}
+						if s.progress.RootID != "" {
 							if s.resolving {
-								label = "Resolving the conflict…"
-							}
-							if s.progress.RootID != "" {
-								if s.resolving {
-									label = fmt.Sprintf("%s · %d running · %d waiting to retry · %d blocked",
-										label, s.progress.Running, s.progress.Retryable, s.progress.Blocked)
-								} else {
-									label = fmt.Sprintf("Transferred %d of %d · %d waiting to retry · %d blocked",
-										s.total-len(s.progress.Items), s.total, s.progress.Retryable, s.progress.Blocked)
-								}
-							}
-							if s.progress.Paused {
-								label = "Paused · " + label
+								label = fmt.Sprintf("%s · %d running · %d waiting to retry · %d blocked",
+									label, s.progress.Running, s.progress.Retryable, s.progress.Blocked)
+							} else {
+								label = fmt.Sprintf("Transferred %d of %d · %d waiting to retry · %d blocked",
+									s.total-len(s.progress.Items), s.total, s.progress.Retryable, s.progress.Blocked)
 							}
 						}
-						ui.Text(c, label).FontSize(14).TextColor(muted).Wrap()
-					})
+						if s.progress.Paused {
+							label = "Paused · " + label
+						}
+					}
+					progressRow(c, t, label)
 				}
 				if s.plan != nil {
-					a.showFolderPreview(c, *s.plan)
+					a.showFolderPreview(c, t, *s.plan)
 				}
 			})
 		})
@@ -115,8 +104,8 @@ func (a *app) folderSetupModal(c *ui.Context) {
 		if s.resolving {
 			note = "Kasane rechecks both copies before writing. Your original is saved as a conflict copy."
 		}
-		ui.Text(c, note).FontSize(13).TextColor(muted).Wrap()
-		ui.Row(c).Gap(8).Children(func() {
+		helperText(c, t, note)
+		actionRow(c, t, func() {
 			blocked := a.status != statusConnected || s.busy()
 			switch {
 			case s.applying:
@@ -153,10 +142,10 @@ func (a *app) folderSetupModal(c *ui.Context) {
 	})
 }
 
-func (a *app) showFolderPreview(c *ui.Context, preview ksync.NewFilePreview) {
+func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFilePreview) {
 	plan := preview.Plan
 	if plan.Blocked {
-		ui.Text(c, "Preview incomplete: "+plan.BlockReason+". Check folder access and try again.").FontSize(14).TextColor(dangerInk).Wrap()
+		errorBanner(c, t, "Preview incomplete: "+plan.BlockReason+". Check folder access and try again.")
 		return
 	}
 	var uploads, downloads, skipped int
@@ -172,54 +161,51 @@ func (a *app) showFolderPreview(c *ui.Context, preview ksync.NewFilePreview) {
 			skipped++
 		}
 	}
-	ui.Text(c, fmt.Sprintf("Uploads: %d   Downloads: %d   Conflicts: %d   Skipped: %d", uploads, downloads, len(plan.Conflicts), skipped)).FontSize(14).Bold().TextColor(ink).Wrap()
+	ui.Text(c, fmt.Sprintf("Uploads: %d   Downloads: %d   Conflicts: %d   Skipped: %d", uploads, downloads, len(plan.Conflicts), skipped)).
+		FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 	if uploads+downloads+len(plan.Conflicts)+skipped == 0 {
-		ui.Text(c, "No new files to transfer.").FontSize(14).TextColor(muted)
+		ui.Text(c, "No new files to transfer.").FontSize(t.body).TextColor(t.muted)
 		return
 	}
-	// Bound the rendered rows; counts above always describe the full plan.
 	shown := 0
 	row := func(label, path string, color ui.Color) {
 		if shown < 30 {
-			ui.Text(c, label+" · "+path).FontSize(13).TextColor(color).Wrap()
+			ui.Text(c, label+" · "+path).FontSize(t.small).TextColor(color).Wrap()
 		}
 		shown++
 	}
 	for i, conflict := range plan.Conflicts {
-		row("Conflict", conflict.Path, dangerInk)
+		row("Conflict", conflict.Path, t.dangerInk)
 		if i < 5 && !a.folder.applying {
-			a.conflictChoices(c, conflict, preview.Capabilities)
+			a.conflictChoices(c, t, conflict, preview.Capabilities)
 		}
 	}
 	if len(plan.Conflicts) > 5 {
-		ui.Text(c, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts))).FontSize(13).TextColor(muted)
+		helperText(c, t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
 	}
 	for _, action := range plan.Actions {
 		label := "Download"
 		if action.Kind == ksync.ActionUpload {
 			label = "Upload"
 		}
-		row(label, action.Path, ink)
+		row(label, action.Path, t.ink)
 	}
 	for _, skip := range plan.Skipped {
 		switch skip.Reason {
 		case ksync.SkipExcluded:
-			row("Excluded", skip.Path, muted)
+			row("Excluded", skip.Path, t.muted)
 		case ksync.SkipUnsupported:
-			row("Skipped", skip.Path+" — "+skip.Detail, muted)
+			row("Skipped", skip.Path+" — "+skip.Detail, t.muted)
 		}
 	}
 	if shown > 30 {
-		ui.Text(c, fmt.Sprintf("Showing 30 of %d results.", shown)).FontSize(13).TextColor(muted)
+		helperText(c, t, fmt.Sprintf("Showing 30 of %d results.", shown))
 	}
 }
 
-// conflictChoices offers only effects that cannot lose an unverified copy.
-// Remote replacement and deletion need provider-enforced preconditions; local
-// replacement always keeps the previous local bytes under a conflict name.
-func (a *app) conflictChoices(c *ui.Context, conflict ksync.Conflict, caps storage.Capabilities) {
+func (a *app) conflictChoices(c *ui.Context, t palette, conflict ksync.Conflict, caps storage.Capabilities) {
 	local, remote, both, note := resolutionOptions(conflict, caps)
-	ui.Row(c).Gap(6).Children(func() {
+	actionRow(c, t, func() {
 		if ui.Button(c.Key("keep-local-"+conflict.ID), "Keep local").Disabled(!local).Clicked() {
 			a.resolveConflict(conflict.ID, ksync.KeepLocal)
 		}
@@ -231,7 +217,7 @@ func (a *app) conflictChoices(c *ui.Context, conflict ksync.Conflict, caps stora
 		}
 	})
 	if note != "" {
-		ui.Text(c, note).FontSize(12).TextColor(muted).Wrap()
+		helperText(c, t, note)
 	}
 }
 

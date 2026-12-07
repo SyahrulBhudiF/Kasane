@@ -19,6 +19,8 @@ go_library(
         "history_view.go",
         "main.go",
         "overview.go",
+        "ui_components.go",
+        "ui_tokens.go",
     ],
     importpath = "github.com/syahrulbhudif/kasane",
     visibility = ["//visibility:private"],
@@ -47,6 +49,7 @@ go_test(
         "folder_setup_test.go",
         "history_diff_test.go",
         "history_view_test.go",
+        "ui_components_preview_test.go",
     ],
     embed = [":kasane_lib"],
     deps = [

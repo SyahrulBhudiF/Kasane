@@ -30,6 +30,7 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 [`.agents/setup`](.agents/setup) installs pinned Bazelisk, the host Go toolchain for MyGO packaging, and native Linux prerequisites. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore. The [roadmap](https://github.com/SyahrulBhudiF/Kasane/issues/11) tracks the unimplemented product flows and their release gates.
 
 - [MyGO maintenance](.agents/skills/mygo-maintenance/SKILL.md): how to write native views and handle state, input, and threading.
+- [Native design system](docs/design-system.md): shared tokens and components, light/dark treatment, focus and status conventions, and the review fixture.
 - [Kasane verification](.agents/skills/verifying-kasane/SKILL.md): headless tests, native window smoke checks, and screenshot evidence.
 - [Data Oriented Object conventions](.agents/AGENTS.md): how to organize Go state, operations, and provider boundaries.
 - [Storage provider design](docs/storage-providers.md): the implemented provider contract, deterministic fixture, and shared contract suite for Drive and other storage.
