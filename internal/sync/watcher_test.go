@@ -62,6 +62,12 @@ func tempDir(t *testing.T) string {
 				return
 			}
 			if time.Now().After(deadline) {
+				if runtime.GOOS == "windows" {
+					// fsnotify may retain the directory handle until process
+					// exit; the behavior assertions already ran.
+					t.Logf("leaving watcher temp dir: %v", err)
+					return
+				}
 				t.Errorf("remove watcher temp dir: %v", err)
 				return
 			}

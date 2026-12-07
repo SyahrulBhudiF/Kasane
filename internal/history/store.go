@@ -465,6 +465,9 @@ func (s *Store) Prune(ctx context.Context, opts PruneOptions) (PruneResult, erro
 	}
 	// Sync even when this pass has no removals: a previous pass may have
 	// unlinked manifests but failed before syncing the directory.
+	if err := checkDir(s.snapshotDir); err != nil {
+		return result, fmt.Errorf("history: snapshot directory unavailable before blob cleanup: %w", err)
+	}
 	if err := syncDir(s.snapshotDir); err != nil {
 		return result, fmt.Errorf("history: sync snapshot directory before blob cleanup: %w", err)
 	}
@@ -496,6 +499,17 @@ func (s *Store) Prune(ctx context.Context, opts PruneOptions) (PruneResult, erro
 	result.RemovedBlobs += removed
 	result.FreedBytes += freed
 	return result, err
+}
+
+func checkDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return nil
 }
 
 // Close releases the root handle.
