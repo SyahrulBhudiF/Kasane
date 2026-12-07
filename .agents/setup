@@ -8,6 +8,10 @@ case "$version/$(uname -m)" in
 	1.27.3/aarch64|1.27.3/arm64) arch=arm64; checksum=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49 ;;
 	*) echo "No Go archive checksum pinned for $version/$(uname -m)" >&2; exit 1 ;;
 esac
+case "$arch" in
+	amd64) bazelisk_checksum=a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8 ;;
+	arm64) bazelisk_checksum=b2bcc040c213b44586b121bda6d983c35df121b917c3a7a66fb16f2fa0df1a4f ;;
+esac
 
 missing=()
 for package in libgtk-3-0 libgl1 libgl1-mesa-dri xvfb xauth xdotool imagemagick grim; do
@@ -39,6 +43,25 @@ fi
 mkdir -p "$HOME/.local/bin"
 ln -sfn -- "$root/bin/go" "$HOME/.local/bin/go"
 ln -sfn -- "$root/bin/gofmt" "$HOME/.local/bin/gofmt"
+
+bazelisk_version=1.30.0
+bazelisk_root="$HOME/.local/share/bazelisk/$bazelisk_version"
+if [[ ! -x "$bazelisk_root/bazelisk" ]]; then
+	echo "Installing Bazelisk $bazelisk_version ($arch)"
+	mkdir -p -- "$bazelisk_root"
+	bazelisk_tmp=$(mktemp "$bazelisk_root/.download.XXXXXX")
+	if ! curl --compressed -fsSL --retry 3 "https://github.com/bazelbuild/bazelisk/releases/download/v$bazelisk_version/bazelisk-linux-$arch" -o "$bazelisk_tmp" ||
+		! printf '%s  %s\n' "$bazelisk_checksum" "$bazelisk_tmp" | sha256sum --check; then
+		rm -f -- "$bazelisk_tmp"
+		exit 1
+	fi
+	chmod +x "$bazelisk_tmp"
+	mv -f -- "$bazelisk_tmp" "$bazelisk_root/bazelisk"
+fi
+ln -sfn -- "$bazelisk_root/bazelisk" "$HOME/.local/bin/bazelisk"
+ln -sfn -- "$bazelisk_root/bazelisk" "$HOME/.local/bin/bazel"
 export PATH="$HOME/.local/bin:$PATH"
+echo "Checking Bazel $(cat .bazelversion)"
+bazel --version
 echo "Downloading Kasane modules with $(go version)"
 go mod download

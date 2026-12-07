@@ -1,5 +1,6 @@
 /.amp/in/
 /.amp/portals/
+/bazel-*
 /build/
 /kasane
 /kasane.exe

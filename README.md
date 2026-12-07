@@ -4,17 +4,20 @@ Kasane is a local-first desktop app in development for syncing ordinary folders 
 
 ## Run locally
 
-Install Go 1.27.3 or newer. Linux needs GTK 3 and an OpenGL driver; on Debian/Ubuntu the GTK runtime is `libgtk-3-0`. No Node.js, webview, or backend server is needed.
+Install [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` (or substitute `bazelisk` below). It reads `.bazelversion`; Bazel provisions the Go SDK from the version in `go.mod`. Linux needs GTK 3 and an OpenGL driver; on Debian 12 the GTK runtime is `libgtk-3-0`. No Node.js, webview, or backend server is needed.
 
 ```sh
-go run .
+bazel run //:kasane
+bazel test //...
 ```
 
-Run `go test ./...` and `go vet ./...` before submitting changes. `go tool mygo build` packages for the current platform; this starter has been checked on Linux only.
+`bazel build //:kasane` compiles the executable. MyGO's host tooling handles desktop packaging separately: with Go installed, `go tool mygo build` writes platform packages under `build/`. For Go-only development, `go run .`, `go test ./...`, and `go vet ./...` remain available. The starter has been checked on Linux only.
+
+When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, then run `bazel mod tidy`. Run `bazel run //:gazelle` after adding or moving Go files, and review the generated BUILD and lockfile changes.
 
 ## Develop in an Amp orb
 
-[`.agents/setup`](.agents/setup) installs the pinned Go toolchain and native Linux prerequisites and downloads the Go modules. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore.
+[`.agents/setup`](.agents/setup) installs pinned Bazelisk, the host Go toolchain for MyGO packaging, and native Linux prerequisites. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore. The [roadmap](https://github.com/SyahrulBhudiF/Kasane/issues/11) tracks the unimplemented product flows and their release gates.
 
 - [MyGO maintenance](.agents/skills/mygo-maintenance/SKILL.md): how to write native views and handle state, input, and threading.
 - [Kasane verification](.agents/skills/verifying-kasane/SKILL.md): headless tests, native window smoke checks, and screenshot evidence.
