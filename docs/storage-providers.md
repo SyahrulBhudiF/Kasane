@@ -29,20 +29,20 @@ Dependencies point inward to `internal/storage`. The contract imports only the s
 | `internal/storage/fixture` | Deterministic adapter and fault controls | `internal/storage`, standard library | MyGO, provider SDKs, app packages |
 | `internal/storage/storagetest` | Shared behavioral contract and scenarios | `internal/storage`, standard library, `testing` | MyGO, provider SDKs, app packages; production code must not import it |
 | `internal/sync` | Local inventory, watcher, root config, reconciliation planner, durable transfer executor; remote orchestration and UI are planned | `internal/storage`, standard library, `fsnotify`, `doublestar` | MyGO, provider SDKs, `fixture`, `storagetest` |
-| `internal/history` (planned) | Snapshots, blobs, manifests, comparison, restore | `internal/storage` where needed, standard library | MyGO, provider SDKs, `fixture`, `storagetest` |
+| `internal/history` | Immutable snapshots, content-addressed blobs, comparison, previewed restore, retention | Standard library | MyGO, provider SDKs, `internal/storage`, `internal/sync`, `fixture`, `storagetest` |
 | `internal/drive`, `internal/webdav` (planned) | Concrete provider adapters | `internal/storage`, their provider SDKs, standard library | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest` |
 | `main`, UI packages | MyGO window and composition | The app packages it wires together | Provider-specific logic inside views; sync/history must not import MyGO |
 
 - `internal/storage` is the innermost package. It cannot import another Kasane package.
 - `fixture` and `storagetest` are test support. Only test files or adapter test harnesses may import them; production packages must not.
-- `internal/sync` and `internal/history` depend on the contract, not on concrete adapters. The composition layer selects the adapter when a connection opens.
+- `internal/sync` depends on the storage contract, not on concrete adapters. `internal/history` is local-only and does not import the provider contract; the composition layer selects an adapter when a connection opens.
 - Provider adapters may import their SDKs; no other package may. The UI and sync engine see only `storage.Provider`.
 - The UI never performs file or network I/O. It renders state and dispatches actions; background work lives outside MyGO.
 - Add a package only when it owns a boundary. Do not add `utils`, `common`, or `models` packages that cut across these boundaries.
 
 Bazel visibility and Go's internal-package rule restrict access. Add a `go list` or `depguard` check to CI (see #10) so a forbidden import fails the build rather than relying on review.
 
-The local inventory and watcher contract is documented in [local-inventory.md](local-inventory.md). The reconciliation decision table and conflict resolution rules are in [reconciliation.md](reconciliation.md). The durable queue, staged downloads, retries, and recovery semantics are in [executor.md](executor.md).
+The local inventory and watcher contract is documented in [local-inventory.md](local-inventory.md). The reconciliation decision table and conflict resolution rules are in [reconciliation.md](reconciliation.md). The durable queue, staged downloads, retries, and recovery semantics are in [executor.md](executor.md). Snapshot storage, comparison, restore previews, and retention are in [history.md](history.md).
 
 ### Provider details to verify in the first integration
 

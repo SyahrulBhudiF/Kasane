@@ -27,5 +27,16 @@
 
 - Remote parent folders must already exist. The planner skips a local-only file under a missing remote parent; folder creation is a follow-up.
 - Downloads restart from the beginning after interruption; the provider contract has no ranged read yet.
-- Destructive deletes are disabled by default until #5 recovery is wired in.
+- Destructive deletes are disabled by default. The composition layer must create an automatic snapshot from `internal/history` before applying any plan that overwrites or deletes local content, then set `AllowDestructive` only for that reviewed plan. History exists; the composition wiring is #7/#13.
 - The executor does not start the local watcher or fetch remote listings. The composition loop that feeds it remains for #6/#7.
+
+## Recovery boundary
+
+`internal/history` is independent of the executor. Before a plan with local overwrites or deletes, the composition layer:
+
+1. Pauses the watcher/executor.
+2. Creates an automatic snapshot; aborts the destructive plan if `CreateAuto` fails.
+3. Applies the plan.
+4. Resumes and lets the watcher produce a new batch.
+
+A restore is itself a local change. The caller previews it, pauses sync, applies it with explicit overwrite choices, then rescans and snapshots the restored state. A restore never deletes files added after the snapshot and never rewrites an old manifest.

@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "history",
+    srcs = [
+        "blob.go",
+        "restore.go",
+        "scan.go",
+        "store.go",
+        "types.go",
+    ],
+    importpath = "github.com/syahrulbhudif/kasane/internal/history",
+    visibility = ["//:__subpackages__"],
+)
+
+go_test(
+    name = "history_test",
+    srcs = [
+        "restore_test.go",
+        "store_test.go",
+    ],
+    embed = [":history"],
+)
