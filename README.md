@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens an honest empty Overview and does not ask for credentials, watch folders, or transfer files yet. The local inventory, watcher, reconciliation planner, durable executor, and snapshot/restore core are implemented in `internal/sync` and `internal/history`; they are not wired to the UI yet.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The current app milestone is a native MyGO starter: it opens an honest empty Overview and does not ask for credentials, watch folders, or transfer files yet. The local inventory, watcher, reconciliation planner, durable executor, snapshot/restore core, and Google Drive adapter are implemented in `internal/sync`, `internal/history`, and `internal/drive`; they are not wired to the UI yet.
 
 ## Run locally
 
@@ -27,3 +27,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Reconciliation planner](docs/reconciliation.md): the decision table, conflict resolution, and deterministic transfer actions.
 - [Durable sync executor](docs/executor.md): queue states, staged downloads, resumable uploads, retries, pause/resume, and recovery.
 - [Snapshots and restore](docs/history.md): immutable manifests, content-addressed blobs, comparison, previewed restores, and retention.
+- [Google Drive adapter](docs/google-drive.md): installed-app OAuth, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.

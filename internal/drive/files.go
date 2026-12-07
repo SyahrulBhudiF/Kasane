@@ -1,0 +1,312 @@
+package drive
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+// List returns direct children of a folder under the selected root.
+func (a *Adapter) List(ctx context.Context, req storage.ListRequest) (storage.ListPage, error) {
+	if err := req.Validate(); err != nil {
+		return storage.ListPage{}, err
+	}
+	parent, err := a.Stat(ctx, req.Parent)
+	if err != nil {
+		return storage.ListPage{}, err
+	}
+	if parent.Kind != storage.KindFolder {
+		return storage.ListPage{}, fmt.Errorf("%w: parent is not a folder", storage.ErrInvalidRequest)
+	}
+	pageSize := req.PageSize
+	if pageSize == 0 {
+		pageSize = a.pageSize
+	}
+	if pageSize > 1000 {
+		pageSize = 1000
+	}
+	q := url.Values{}
+	q.Set("q", fmt.Sprintf("'%s' in parents and trashed = false", req.Parent))
+	q.Set("pageSize", strconv.Itoa(pageSize))
+	q.Set("fields", "nextPageToken,files("+fileFields+")")
+	q.Set("supportsAllDrives", "true")
+	q.Set("spaces", "drive")
+	if a.driveID != "" {
+		q.Set("corpora", "drive")
+		q.Set("driveId", a.driveID)
+		q.Set("includeItemsFromAllDrives", "true")
+	} else {
+		q.Set("corpora", "user")
+	}
+	if req.Cursor != "" {
+		q.Set("pageToken", string(req.Cursor))
+	}
+	var page fileList
+	if err := a.getJSON(ctx, a.apiBase+"/files?"+q.Encode(), &page); err != nil {
+		return storage.ListPage{}, err
+	}
+	out := make([]storage.Object, 0, len(page.Files))
+	for i := range page.Files {
+		file := &page.Files[i]
+		if file.Trashed {
+			continue
+		}
+		if file.DriveID != "" {
+			if a.driveID == "" {
+				a.recordIssue(Issue{
+					ID: storage.ObjectID(file.ID), Name: file.Name, MimeType: file.MimeType,
+					Detail: "shared-drive object is outside the selected My Drive root",
+				})
+				continue
+			}
+			if file.DriveID != a.driveID {
+				continue
+			}
+		}
+		obj, err := a.mapFile(file)
+		if err != nil {
+			if !errors.Is(err, storage.ErrUnsupported) {
+				return storage.ListPage{}, err
+			}
+			continue
+		}
+		if obj.Parent != req.Parent {
+			continue
+		}
+		a.remember(obj)
+		out = append(out, obj)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return storage.ListPage{Objects: out, Next: storage.Cursor(page.NextPageToken)}, nil
+}
+
+// Stat returns metadata for one object under the selected root.
+func (a *Adapter) Stat(ctx context.Context, id storage.ObjectID) (storage.Object, error) {
+	if id == "" {
+		return storage.Object{}, fmt.Errorf("%w: stat needs an object ID", storage.ErrInvalidRequest)
+	}
+	file, err := a.getFile(ctx, id)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if id == a.rootID {
+		if file.Trashed {
+			return storage.Object{}, storage.ErrNotFound
+		}
+		if file.MimeType != FolderMimeType {
+			return storage.Object{}, fmt.Errorf("%w: root is not a folder", storage.ErrUnsupported)
+		}
+		obj := storage.Object{
+			ID: storage.ObjectID(file.ID), Name: file.Name, Kind: storage.KindFolder,
+		}
+		if file.Version != "" {
+			obj.Revision = storage.Revision(file.Version)
+		} else if file.ModifiedTime != "" {
+			obj.Revision = storage.Revision(file.ModifiedTime)
+		} else {
+			obj.Revision = "0"
+		}
+		return obj, nil
+	}
+	obj, err := a.mapVisible(ctx, file)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	a.remember(obj)
+	return obj, nil
+}
+
+// Open downloads a file's bytes.
+func (a *Adapter) Open(ctx context.Context, req storage.ReadRequest) (storage.ReadResult, error) {
+	if err := req.Validate(); err != nil {
+		return storage.ReadResult{}, err
+	}
+	obj, err := a.Stat(ctx, req.ID)
+	if err != nil {
+		return storage.ReadResult{}, err
+	}
+	if obj.Kind != storage.KindFile {
+		return storage.ReadResult{}, fmt.Errorf("%w: object is not a file", storage.ErrInvalidRequest)
+	}
+	q := url.Values{}
+	q.Set("alt", "media")
+	q.Set("supportsAllDrives", "true")
+	resp, err := a.do(ctx, http.MethodGet, a.apiBase+"/files/"+url.PathEscape(string(req.ID))+"?"+q.Encode(), nil, "", false)
+	if err != nil {
+		return storage.ReadResult{}, err
+	}
+	return storage.ReadResult{Object: obj, Body: &retryBody{ReadCloser: resp.Body}}, nil
+}
+
+type retryBody struct {
+	io.ReadCloser
+}
+
+func (r *retryBody) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return n, err
+		}
+		return n, fmt.Errorf("%w: interrupted download", storage.ErrRetryable)
+	}
+	return n, err
+}
+
+// CreateFolder creates a folder under parent. It is an adapter-specific setup
+// operation, used by the composition layer to create a Kasane root when the
+// user has not selected an existing folder through Google Picker. The storage
+// contract has no folder-create operation, so the sync planner still requires
+// parent folders to exist.
+func (a *Adapter) CreateFolder(ctx context.Context, parent storage.ObjectID, name string) (storage.Object, error) {
+	if parent == "" || !storage.ValidName(name) {
+		return storage.Object{}, fmt.Errorf("%w: folder needs a parent and valid name", storage.ErrInvalidRequest)
+	}
+	parentObj, err := a.Stat(ctx, parent)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if parentObj.Kind != storage.KindFolder {
+		return storage.Object{}, fmt.Errorf("%w: parent is not a folder", storage.ErrInvalidRequest)
+	}
+	body, err := json.Marshal(map[string]any{
+		"name": name, "parents": []string{string(parent)}, "mimeType": FolderMimeType,
+	})
+	if err != nil {
+		return storage.Object{}, err
+	}
+	q := url.Values{}
+	q.Set("supportsAllDrives", "true")
+	resp, err := a.do(ctx, http.MethodPost, a.apiBase+"/files?"+q.Encode(), bytes.NewReader(body),
+		"application/json; charset=UTF-8", true)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	defer resp.Body.Close()
+	var file fileResource
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file); err != nil {
+		return storage.Object{}, fmt.Errorf("drive: decode folder response: %w", err)
+	}
+	obj, err := a.mapFile(&file)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	a.remember(obj)
+	return obj, nil
+}
+
+// Write creates a file with a bounded in-memory multipart request. Drive v3
+// has no documented conditional update, so updates are blocked rather than
+// raced.
+func (a *Adapter) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
+	if err := req.Validate(); err != nil {
+		return storage.Object{}, err
+	}
+	if req.Precondition != storage.MustNotExist {
+		return storage.Object{}, fmt.Errorf("%w: Drive has no conditional update", storage.ErrUnsupported)
+	}
+	parent, err := a.Stat(ctx, req.Parent)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if parent.Kind != storage.KindFolder {
+		return storage.Object{}, fmt.Errorf("%w: parent is not a folder", storage.ErrInvalidRequest)
+	}
+	var content bytes.Buffer
+	n, err := io.Copy(&content, io.LimitReader(req.Content, a.maxSimple+1))
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if n > a.maxSimple {
+		return storage.Object{}, fmt.Errorf("%w: file exceeds simple-write limit; use resumable upload", storage.ErrUnsupported)
+	}
+	if req.Size >= 0 && n != req.Size {
+		return storage.Object{}, fmt.Errorf("%w: content is %d bytes, expected %d", storage.ErrInvalidRequest, n, req.Size)
+	}
+
+	metadata := map[string]any{
+		"name":     req.Name,
+		"parents":  []string{string(req.Parent)},
+		"mimeType": "application/octet-stream",
+	}
+	if !req.ModTime.IsZero() {
+		metadata["modifiedTime"] = req.ModTime.UTC().Format(time.RFC3339Nano)
+	}
+	metaJSON, err := json.Marshal(metadata)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	metaPart, err := writer.CreatePart(map[string][]string{
+		"Content-Type":        {"application/json; charset=UTF-8"},
+		"Content-Disposition": {`form-data; name="metadata"`},
+	})
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if _, err := metaPart.Write(metaJSON); err != nil {
+		return storage.Object{}, err
+	}
+	mediaPart, err := writer.CreatePart(map[string][]string{
+		"Content-Type":        {"application/octet-stream"},
+		"Content-Disposition": {`form-data; name="file"`},
+	})
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if _, err := mediaPart.Write(content.Bytes()); err != nil {
+		return storage.Object{}, err
+	}
+	if err := writer.Close(); err != nil {
+		return storage.Object{}, err
+	}
+
+	q := url.Values{}
+	q.Set("uploadType", "multipart")
+	q.Set("supportsAllDrives", "true")
+	resp, err := a.do(ctx, http.MethodPost, a.uploadBase+"/files?"+q.Encode(), &body,
+		"multipart/related; boundary="+writer.Boundary(), true)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	defer resp.Body.Close()
+	var file fileResource
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file); err != nil {
+		return storage.Object{}, fmt.Errorf("drive: decode create response: %w", err)
+	}
+	obj, err := a.mapFile(&file)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	a.remember(obj)
+	return obj, nil
+}
+
+// Delete is blocked because Drive does not offer a documented revision
+// precondition for deletion.
+func (a *Adapter) Delete(ctx context.Context, req storage.DeleteRequest) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	if req.ID == a.rootID {
+		return fmt.Errorf("%w: cannot delete the selected root", storage.ErrInvalidRequest)
+	}
+	return fmt.Errorf("%w: Drive has no conditional delete", storage.ErrUnsupported)
+}

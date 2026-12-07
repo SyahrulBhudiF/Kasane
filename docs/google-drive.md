@@ -1,0 +1,135 @@
+# Google Drive adapter
+
+`internal/drive` implements `storage.Provider`, `storage.ChangeFeed`, and `storage.ResumableUpload` against the Google Drive REST API. It uses `net/http` directly; the sync core does not import it. The adapter is selected by the composition layer when a Drive connection opens.
+
+## OAuth and scopes
+
+The default scope is `https://www.googleapis.com/auth/drive.file` (`DriveFileScope`). It is non-sensitive and grants access only to files the app creates or the user explicitly opens with the app, normally through Google Picker.
+
+- A **desktop OAuth client** must be registered in Google Cloud. Kasane may distribute a client ID or let the user supply their own; the client secret of a desktop client is public and is not a security boundary.
+- The installed-app flow uses the system browser, a `127.0.0.1` loopback listener on a random port, PKCE S256, `state`, `access_type=offline`, and `prompt=consent`. The redirect URI is `http://127.0.0.1:<port>/oauth2callback`. `Authorize` takes an opener callback; `OpenSystemBrowser` is the production `xdg-open`/`open`/`rundll32` implementation.
+- `drive.file` does **not** let the app browse the user's whole Drive. Until the native UI implements Google Picker or a "create a Kasane folder" flow, a user can only select a folder the app created or one explicitly granted through a Picker flow. Do not silently request the restricted `drive` scope to work around this.
+- `drive.file` is non-sensitive, so it needs basic OAuth verification rather than restricted-scope verification. A distributed client still needs the OAuth consent screen configured and, for external users, verification before release.
+- `TokenStore` is the credential boundary. Production must implement it with the OS credential store. This package deliberately has no plaintext-file fallback. `Token` contains the access token, refresh token, expiry, and scope; do not put it in app config or logs.
+- `Disconnect` revokes the refresh token when possible and always deletes the local token. If revocation fails, the error is returned so the UI can tell the user to revoke access in their Google Account.
+
+`NewTokenClient` returns an HTTP client that adds `Authorization: Bearer ...` and refreshes shortly before expiry. A refresh failure surfaces as `storage.ErrAuthRequired`, prompting reconnect. A 401 from Drive maps to the same state.
+
+### Root selection
+
+The adapter takes a folder ID (`Options.RootID`). The composition layer must obtain it after authorization:
+
+- With `drive.file`, use Google Picker or create/select a folder the app owns. `Adapter.CreateFolder` is the adapter-specific setup call for creating a Kasane root under a parent the app can already access; it is not part of `storage.Provider`, and the sync planner still requires parent folders to exist.
+- A root in a Shared Drive requires `Options.DriveID`. Without it, `Root` returns `ErrUnsupported` rather than pretending the root is a My Drive folder.
+- A shortcut, Workspace document, or a file with multiple parents cannot be the selected root.
+
+## Capabilities and write safety
+
+| Capability | Value | Consequence |
+| --- | --- | --- |
+| `ChangeFeed` | true | Incremental changes with opaque cursors |
+| `ResumableUpload` | true | Create-only resumable sessions |
+| `ConditionalUpdate` | false | `Write` with `MustMatchRevision` returns `ErrUnsupported` |
+| `ConditionalDelete` | false | `Delete` returns `ErrUnsupported` |
+
+Drive API v3 exposes a monotonically increasing `version`, but does not document a server-enforced `If-Match`/ETag precondition for content updates or deletes. A check-then-write would still race with the user editing in Drive, so this adapter never performs a blind overwrite or delete.
+
+- Creates use `MustNotExist` and are safe: Drive permits duplicate names, and the adapter never replaces an existing object. Names are display metadata; IDs are identity.
+- Updates and deletes are blocked. The planner/executor must use a non-overwriting conflict copy or leave the path blocked. Do not set `AllowDestructive` for Drive until a provider-enforced precondition exists.
+- A simple create is limited to `MaxSimpleWrite` (8 MiB by default) and is sent as a multipart request. Larger creates use the resumable interface.
+- The adapter verifies the declared size before a simple upload; a mismatch returns `ErrInvalidRequest` without writing.
+
+## Listing, reads, and names
+
+- `List` queries direct children with `trashed = false`, paging through `nextPageToken`. It validates that the parent is a folder under the selected root. Duplicate names are returned as distinct objects.
+- A bad page token maps to `ErrInvalidRequest`; a missing parent maps to `ErrNotFound`; a file used as a parent maps to `ErrInvalidRequest`.
+- `Open` streams the binary media (`alt=media`). A partial body is reported as `ErrRetryable`; the caller must discard it. Folders cannot be opened.
+- A file outside the selected root is `ErrNotVisible`, even when the OAuth grant can see it.
+- `Stat` returns `ErrNotFound` for trashed objects, `ErrNotVisible` for objects outside the root or hidden by lost access, and `ErrUnsupported` for unsupported object types.
+
+## Unsupported Drive objects
+
+The adapter does not treat these as ordinary bytes:
+
+- Google Workspace documents (`application/vnd.google-apps.document`, Sheets, Slides, Drawings, Apps Script, Forms, and other `application/vnd.google-apps.*` types)
+- Drive shortcuts and third-party shortcuts
+- Objects with multiple parents (the sync tree is ambiguous)
+- Names that are not valid single path elements
+
+They are skipped from `List`, recorded in `Adapter.Issues()` with ID, name, MIME type, and reason, and return `ErrUnsupported` from `Stat`/`Open`. The composition layer should surface these as `sync.RemoteProblem` entries rather than silently pretending the folder is fully supported. `Issues()` is data; it is never logged with tokens or content.
+
+## Change feed
+
+`CurrentCursor` calls `changes.getStartPageToken`. The first-sync sequence is:
+
+1. `CurrentCursor`.
+2. Full `List` to completion.
+3. `Changes` from the cursor until the returned cursor is the new start token.
+
+This catches objects created during the initial listing.
+
+- `includeRemoved=true`, paging with `nextPageToken`, and `newStartPageToken` at the end are handled.
+- Empty, malformed, or expired cursors return `ErrCursorExpired`; the caller does a full listing and takes a fresh cursor.
+- A removed change is classified with `files.get`:
+  - 404 → `RemovalDeleted`
+  - 403 → `RemovalUnshared`
+  - still visible but outside the root → `RemovalMovedOut`
+  - still visible under the root → an upsert of the current state
+  - unsupported/ambiguous known object → `RemovalUnknown`
+- A folder removal expands to its known descendants so the sync core can clear the subtree.
+- `known` is populated by `List`, `Stat`, and upserts. It is not persisted. After a restart, a moved-out change for an object that has not been listed again can be missed until the next full listing; a full listing is always safe and is required after cursor expiry. This is an explicit limitation, not a confirmed deletion.
+
+## Resumable uploads
+
+- `BeginUpload` supports creates only and requires a known size. It initiates `uploadType=resumable` with `X-Upload-Content-Length`; the Drive session URL stays inside the adapter.
+- `UploadSession.Token` is a random opaque token, not the session URL. This keeps URLs out of logs, config, and error text. The mapping is in memory; after a restart the session is gone and the executor restarts the upload from scratch, as the contract allows.
+- `UploadChunk` sends `Content-Range`, accepts `308 Resume Incomplete`, and uses the response `Range` to report the bytes Drive actually accepted. A 503/network failure returns `ErrUnknownOutcome`; the caller re-observes or retries the same range. A 404 session returns `ErrInvalidRequest`.
+- The final chunk returns 200/201 and the object; `FinishUpload` returns that object once. A second finish is invalid.
+
+## Errors and privacy
+
+- 401 → `ErrAuthRequired`; 403 rate/quota → `ErrRetryable`; 403 permission → `ErrNotVisible`; 404 → `ErrNotFound`; 410 → `ErrCursorExpired`; 429/5xx reads → `ErrRetryable`; 5xx writes → `ErrUnknownOutcome`; 400 → `ErrInvalidRequest`.
+- Error messages contain status/reason, not tokens, resumable URLs, file contents, or full response bodies.
+- The adapter never logs. The UI should show `Issues()` and auth/reauth states without exposing tokens.
+- The executor may persist the opaque upload-session token in its durable state for resume; it is not a credential for the user's whole Drive, but it is still sensitive and must not be logged or copied into app config.
+
+## Verification
+
+`go test -race ./internal/drive` runs:
+
+- the shared `storagetest` contract against a deterministic Drive HTTP fixture (pagination, duplicate names, interrupted read/listing, revision/write/delete capability behavior, removal reasons, change replay, resumable upload, concurrent use);
+- a first-listing/change-cursor race;
+- moved-out change classification;
+- Workspace/shortcut issues and explicit unsupported errors;
+- 401/429/500 mapping and write unknown-outcome behavior;
+- blocked conditional update/delete;
+- an interrupted resumable chunk retried from the same offset;
+- opaque session tokens and Shared Drive root requirements;
+- OAuth PKCE, state mismatch, cancellation, token save failure, refresh, no-token, and disconnect/revoke.
+
+The shared suite uses `storagetest.Run` and the production packages do not import the fixture or test support.
+
+## Manual release checklist (not executed in the orb)
+
+These require a disposable Google account and a registered desktop OAuth client; the adapter tests use a fake server and cannot prove Google's live consent behavior.
+
+- [ ] Authorize through the system browser; verify the consent screen shows only `drive.file`.
+- [ ] Cancel the browser flow and confirm no token is saved.
+- [ ] Reconnect; verify repeated consent and refresh-token behavior.
+- [ ] Create a Kasane folder with `CreateFolder` or select a Picker-granted folder; confirm an unselected folder is not visible.
+- [ ] Upload and download a binary file; verify bytes and duplicate-name behavior.
+- [ ] Interrupt a resumable upload and resume it; verify the final bytes.
+- [ ] Move a file out of the selected root and confirm `RemovalMovedOut`; delete and unshare separately.
+- [ ] Confirm Workspace docs and shortcuts appear in `Issues()` and are not synced.
+- [ ] Restart offline, reconnect, and resolve a conflict; verify no blind overwrite/delete occurs.
+- [ ] Disconnect; verify the token is gone locally and revoked at Google.
+- [ ] Check logs and app config for tokens, authorization codes, and resumable-session URLs.
+
+## Current limits
+
+- No real Google account or live OAuth verification has been run in this orb.
+- Google Picker/native root selection and the OS keyring `TokenStore` implementation belong to the UI/credential work (#7/#12).
+- Updates and deletes are intentionally blocked because Drive has no documented conditional contract.
+- Shared Drive support requires an explicit `DriveID`; shortcut resolution and Workspace export/import are not implemented.
+- Moved-out detection after restart can wait for a full listing because the known-object index is in memory.
+- The adapter is not wired into the app; it is a storage package consumed by the composition layer.

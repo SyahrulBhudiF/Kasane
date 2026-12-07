@@ -15,6 +15,7 @@
 - **Download:** create parent directories, stream into `.kasane-download-<item>` beside the destination, verify the remote revision, size, and SHA-256, revalidate the local precondition, fsync, then rename. The destination is never partially replaced.
 - **Delete:** allowed only when `AllowDestructive` is set. Remote deletes carry the expected revision; local deletes carry the expected local version. An unknown outcome is re-observed; if it cannot be resolved, the item is blocked and the caller replans.
 - Every action carries expected revisions and local preconditions. A stale fact blocks the item instead of overwriting.
+- A provider that cannot enforce a precondition returns `storage.ErrUnsupported`; the executor blocks the item rather than retrying or overwriting. Google Drive currently advertises `ConditionalUpdate` and `ConditionalDelete` as false.
 - The executor computes SHA-256 hashes for baseline records. A planner-supplied remote hash is compared as SHA-256.
 
 ## Scheduling

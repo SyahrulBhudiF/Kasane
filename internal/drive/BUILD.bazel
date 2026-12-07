@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "drive",
+    srcs = [
+        "changes.go",
+        "client.go",
+        "files.go",
+        "oauth.go",
+        "oauth_browser.go",
+        "types.go",
+        "upload.go",
+    ],
+    importpath = "github.com/syahrulbhudif/kasane/internal/drive",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/storage"],
+)
+
+go_test(
+    name = "drive_test",
+    srcs = [
+        "adapter_test.go",
+        "fake_test.go",
+        "oauth_test.go",
+    ],
+    embed = [":drive"],
+    deps = [
+        "//internal/storage",
+        "//internal/storage/storagetest",
+    ],
+)
