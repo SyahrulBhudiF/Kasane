@@ -28,4 +28,15 @@ var (
 	ErrNotStarted = errors.New("sync: watcher not started")
 	// ErrClosed means the watcher has been closed.
 	ErrClosed = errors.New("sync: watcher closed")
+	// ErrStaleConflict means the facts a resolution was based on have changed.
+	ErrStaleConflict = errors.New("sync: conflict facts changed")
+	// ErrObservationIncomplete means planning or resolution needs a complete
+	// local and remote observation.
+	ErrObservationIncomplete = errors.New("sync: observation incomplete")
+	// ErrUnsupportedConflict means the conflict needs manual resolution.
+	ErrUnsupportedConflict = errors.New("sync: conflict cannot be resolved automatically")
+	// ErrAmbiguousRemote means more than one remote object has the same path.
+	ErrAmbiguousRemote = errors.New("sync: remote path is ambiguous")
+	// ErrInvalidChoice means a conflict resolution choice is unknown.
+	ErrInvalidChoice = errors.New("sync: invalid conflict choice")
 )

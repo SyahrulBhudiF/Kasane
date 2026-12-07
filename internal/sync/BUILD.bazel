@@ -9,6 +9,11 @@ go_library(
         "fingerprint_other.go",
         "fingerprint_unix.go",
         "path.go",
+        "plan.go",
+        "plan_compare.go",
+        "plan_identity.go",
+        "plan_resolve.go",
+        "plan_types.go",
         "root.go",
         "rules.go",
         "scan.go",
@@ -21,6 +26,7 @@ go_library(
     importpath = "github.com/syahrulbhudif/kasane/internal/sync",
     visibility = ["//:__subpackages__"],
     deps = [
+        "//internal/storage",
         "@com_github_bmatcuk_doublestar_v4//:doublestar",
         "@com_github_fsnotify_fsnotify//:fsnotify",
     ],
@@ -30,10 +36,16 @@ go_test(
     name = "sync_test",
     srcs = [
         "config_test.go",
+        "plan_resolve_test.go",
+        "plan_test.go",
+        "plan_two_clients_test.go",
         "rules_test.go",
         "scan_test.go",
         "watcher_test.go",
     ],
     embed = [":sync"],
-    deps = ["@com_github_fsnotify_fsnotify//:fsnotify"],
+    deps = [
+        "//internal/storage",
+        "@com_github_fsnotify_fsnotify//:fsnotify",
+    ],
 )

@@ -4,4 +4,5 @@
 - Respect the [package boundaries](docs/storage-providers.md#package-boundaries): `internal/storage` is the innermost contract; sync/history depend on it, provider adapters implement it, and only the composition layer wires them together. Production code never imports `internal/storage/fixture` or `internal/storage/storagetest`.
 - Build desktop views with native MyGO (`ui.View`), not a webview. Load the `mygo-maintenance` skill for view changes and `verifying-kasane` for application verification.
 - Run `bazel test //...` and `go vet ./...`. Regenerate BUILD targets with Gazelle when Go files change packages, and keep Bzlmod in sync with `go.mod`; see the README. On Linux orbs, `.agents/setup` installs Bazelisk, Go, and the native prerequisites.
+- Author commits as Syahrul Bhudi Ferdiansyah <syahrul4w@gmail.com>. Do not write an Amp `Co-authored-by` trailer; Amp adds its own when enabled.
 - Use Conventional Commits (for example, `feat(sync): ...`).

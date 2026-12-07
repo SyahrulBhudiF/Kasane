@@ -1,0 +1,354 @@
+package sync
+
+import (
+	"sort"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+func BuildPlan(input Input) Plan {
+	if input.Local.State != StateComplete {
+		return blockedPlan("local inventory is " + stateName(input.Local.State))
+	}
+	if input.Remote.State != StateComplete {
+		return blockedPlan("remote inventory is " + stateName(input.Remote.State))
+	}
+
+	locals := localMap(input)
+	remotes := remoteMap(input)
+	localRemovals := make(map[string]RemovalReason, len(input.Local.Removals))
+	for _, removal := range input.Local.Removals {
+		localRemovals[removal.Path] = removal.Reason
+	}
+	remoteRemovals := make(map[string]storage.RemovalReason, len(input.Remote.Removals))
+	for _, removal := range input.Remote.Removals {
+		remoteRemovals[removal.Path] = removal.Reason
+	}
+	localProblems := make(map[string]ProblemKind, len(input.Local.Problems))
+	for _, problem := range input.Local.Problems {
+		localProblems[problem.RelPath] = problem.Kind
+	}
+	remoteProblems := make(map[string]string, len(input.Remote.Problems))
+	for _, problem := range input.Remote.Problems {
+		remoteProblems[problem.Path] = problem.Detail
+	}
+
+	paths := make(map[string]struct{}, len(locals)+len(remotes)+len(input.Baseline))
+	for p := range locals {
+		paths[p] = struct{}{}
+	}
+	for p := range remotes {
+		paths[p] = struct{}{}
+	}
+	for p := range input.Baseline {
+		paths[p] = struct{}{}
+	}
+	for p := range localRemovals {
+		paths[p] = struct{}{}
+	}
+	for p := range remoteRemovals {
+		paths[p] = struct{}{}
+	}
+	for p := range localProblems {
+		paths[p] = struct{}{}
+	}
+	for p := range remoteProblems {
+		paths[p] = struct{}{}
+	}
+	ordered := make([]string, 0, len(paths))
+	for p := range paths {
+		ordered = append(ordered, p)
+	}
+	sort.Strings(ordered)
+
+	var plan Plan
+	for _, p := range ordered {
+		facts := pathFacts{path: p}
+		if entry, ok := locals[p]; ok {
+			facts.local = &entry
+		}
+		if list, ok := remotes[p]; ok {
+			facts.remotes = list
+			if len(list) == 1 {
+				facts.remote = &facts.remotes[0]
+			}
+		}
+		if base, ok := input.Baseline[p]; ok {
+			facts.base = &base
+		}
+		if reason, ok := localRemovals[p]; ok {
+			facts.localRemoval = &reason
+		}
+		if reason, ok := remoteRemovals[p]; ok {
+			facts.remoteRemoval = &reason
+		}
+		if kind, ok := localProblems[p]; ok {
+			facts.localProblem = &kind
+		}
+		if detail, ok := remoteProblems[p]; ok {
+			facts.remoteProblem = &detail
+		}
+		planPath(&plan, facts)
+	}
+	sortPlan(&plan)
+	return plan
+}
+
+type pathFacts struct {
+	path          string
+	local         *LocalEntry
+	remote        *RemoteEntry
+	remotes       []RemoteEntry
+	base          *BaselineEntry
+	localRemoval  *RemovalReason
+	remoteRemoval *storage.RemovalReason
+	localProblem  *ProblemKind
+	remoteProblem *string
+}
+
+func planPath(plan *Plan, f pathFacts) {
+	if f.localProblem != nil {
+		plan.skip(f.path, SkipUnsupported, "local path is unsupported")
+		return
+	}
+	if f.remoteProblem != nil {
+		plan.skip(f.path, SkipUnsupported, *f.remoteProblem)
+		return
+	}
+	if f.localRemoval != nil && *f.localRemoval == RemovedExcluded {
+		plan.skip(f.path, SkipExcluded, "a local rule excludes this path")
+		return
+	}
+	if f.localRemoval != nil && *f.localRemoval == RemovedUnavailable {
+		plan.skip(f.path, SkipLocalUnavailable, "the local path could not be observed")
+		return
+	}
+	if f.remoteRemoval != nil && *f.remoteRemoval != storage.RemovalDeleted {
+		plan.skip(f.path, SkipRemoteNotVisible, "the remote path is no longer visible")
+		return
+	}
+	if len(f.remotes) > 1 {
+		plan.conflict(f, ConflictDuplicateRemote, "multiple remote objects share this path")
+		return
+	}
+	if f.base == nil {
+		planFirst(plan, f)
+		return
+	}
+	planBaseline(plan, f)
+}
+
+func planFirst(plan *Plan, f pathFacts) {
+	hasLocal := f.local != nil
+	hasRemote := f.remote != nil
+	switch {
+	case hasLocal && hasRemote:
+		if f.local.Kind != f.remote.Kind {
+			plan.conflict(f, ConflictTypeChange, "local and remote kinds differ")
+			return
+		}
+		if f.local.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		if equalContent(*f.local, *f.remote) {
+			plan.skip(f.path, SkipEqualContent, "both sides have equal content")
+			return
+		}
+		plan.conflict(f, ConflictBothCreated, "both sides created different content")
+	case hasLocal:
+		if f.local.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		plan.upload(f.path, *f.local, nil, ReasonLocalCreated)
+	case hasRemote:
+		if f.remote.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		plan.download(f.path, *f.remote, nil, ReasonRemoteCreated)
+	default:
+		if f.localRemoval != nil && *f.localRemoval == RemovedDeleted &&
+			f.remoteRemoval != nil && *f.remoteRemoval == storage.RemovalDeleted {
+			plan.skip(f.path, SkipBothDeleted, "both sides deleted the path")
+			return
+		}
+		plan.skip(f.path, SkipRemoteUnknown, "no entry on either side")
+	}
+}
+
+func planBaseline(plan *Plan, f pathFacts) {
+	base := f.base
+	hasLocal := f.local != nil
+	hasRemote := f.remote != nil
+	switch {
+	case hasLocal && hasRemote:
+		if f.local.Kind != f.remote.Kind {
+			plan.conflict(f, ConflictTypeChange, "local and remote kinds differ")
+			return
+		}
+		if f.local.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		localChanged := !sameLocal(localVersion(*f.local), base.Local)
+		remoteChanged := !sameRemote(remoteVersion(*f.remote), base.Remote)
+		switch {
+		case !localChanged && !remoteChanged:
+			plan.skip(f.path, SkipUnchanged, "both sides match the baseline")
+		case localChanged && !remoteChanged:
+			plan.upload(f.path, *f.local, f.remote, ReasonLocalChanged)
+		case !localChanged && remoteChanged:
+			plan.download(f.path, *f.remote, f.local, ReasonRemoteChanged)
+		case equalContent(*f.local, *f.remote):
+			plan.skip(f.path, SkipEqualContent, "both sides changed to equal content")
+		default:
+			plan.conflict(f, ConflictEditEdit, "both sides changed differently")
+		}
+	case hasLocal:
+		if f.local.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		if f.remoteRemoval == nil || *f.remoteRemoval != storage.RemovalDeleted {
+			plan.skip(f.path, SkipRemoteUnknown, "remote absence is not a confirmed deletion")
+			return
+		}
+		if !sameLocal(localVersion(*f.local), base.Local) {
+			plan.conflict(f, ConflictLocalChangedRemoteDeleted, "local changed and the remote path was deleted")
+			return
+		}
+		plan.deleteLocal(f.path, *f.local, ReasonRemoteDeleted)
+	case hasRemote:
+		if f.localRemoval == nil || *f.localRemoval != RemovedDeleted {
+			plan.skip(f.path, SkipLocalUnknown, "local absence is not a confirmed deletion")
+			return
+		}
+		if f.remote.Kind == EntryDir {
+			plan.skip(f.path, SkipUnchanged, "directory is structural")
+			return
+		}
+		if !sameRemote(remoteVersion(*f.remote), base.Remote) {
+			plan.conflict(f, ConflictLocalDeletedRemoteChanged, "local deleted and the remote path changed")
+			return
+		}
+		plan.deleteRemote(f.path, *f.remote, ReasonLocalDeleted)
+	default:
+		if f.localRemoval != nil && *f.localRemoval == RemovedDeleted &&
+			f.remoteRemoval != nil && *f.remoteRemoval == storage.RemovalDeleted {
+			plan.skip(f.path, SkipBothDeleted, "both sides deleted the path")
+			return
+		}
+		if f.localRemoval == nil || *f.localRemoval != RemovedDeleted {
+			plan.skip(f.path, SkipLocalUnknown, "local absence is not a confirmed deletion")
+			return
+		}
+		plan.skip(f.path, SkipRemoteUnknown, "remote absence is not a confirmed deletion")
+	}
+}
+
+func (p *Plan) upload(path string, local LocalEntry, remote *RemoteEntry, reason ActionReason) {
+	l := local
+	version := localVersion(l)
+	action := Action{
+		Kind:          ActionUpload,
+		Path:          path,
+		Local:         &l,
+		ExpectedLocal: &version,
+		Reason:        reason,
+	}
+	if remote == nil {
+		action.Create = true
+	} else {
+		r := *remote
+		action.Remote = &r
+		action.ExpectedRemote = r.Revision
+	}
+	p.Actions = append(p.Actions, action)
+}
+
+func (p *Plan) download(path string, remote RemoteEntry, local *LocalEntry, reason ActionReason) {
+	r := remote
+	action := Action{
+		Kind:           ActionDownload,
+		Path:           path,
+		Remote:         &r,
+		ExpectedRemote: r.Revision,
+		Reason:         reason,
+	}
+	if local == nil {
+		action.Create = true
+	} else {
+		l := *local
+		version := localVersion(l)
+		action.Local = &l
+		action.ExpectedLocal = &version
+	}
+	p.Actions = append(p.Actions, action)
+}
+
+func (p *Plan) deleteRemote(path string, remote RemoteEntry, reason ActionReason) {
+	r := remote
+	p.Actions = append(p.Actions, Action{
+		Kind:           ActionDeleteRemote,
+		Path:           path,
+		Remote:         &r,
+		ExpectedRemote: r.Revision,
+		Reason:         reason,
+	})
+}
+
+func (p *Plan) deleteLocal(path string, local LocalEntry, reason ActionReason) {
+	l := local
+	version := localVersion(l)
+	p.Actions = append(p.Actions, Action{
+		Kind:          ActionDeleteLocal,
+		Path:          path,
+		Local:         &l,
+		ExpectedLocal: &version,
+		Reason:        reason,
+	})
+}
+
+func (p *Plan) conflict(f pathFacts, kind ConflictKind, detail string) {
+	c := Conflict{Kind: kind, Path: f.path, Detail: detail}
+	if f.local != nil {
+		local := *f.local
+		c.Local = &local
+	}
+	if f.remote != nil {
+		remote := *f.remote
+		c.Remote = &remote
+	}
+	if f.base != nil {
+		base := *f.base
+		c.Base = &base
+	}
+	if len(f.remotes) > 1 {
+		c.Remotes = append([]RemoteEntry(nil), f.remotes...)
+	}
+	c.ID = conflictID(c)
+	p.Conflicts = append(p.Conflicts, c)
+}
+
+func (p *Plan) skip(path string, reason SkipReason, detail string) {
+	p.Skipped = append(p.Skipped, Skip{Path: path, Reason: reason, Detail: detail})
+}
+
+func blockedPlan(reason string) Plan {
+	return Plan{Blocked: true, BlockReason: reason}
+}
+
+func stateName(state State) string {
+	switch state {
+	case StateComplete:
+		return "complete"
+	case StatePartial:
+		return "partial"
+	case StateUnavailable:
+		return "unavailable"
+	default:
+		return "unknown"
+	}
+}
