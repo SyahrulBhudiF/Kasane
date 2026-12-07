@@ -46,6 +46,31 @@ func newTestWatcher(t *testing.T, root string, opts Options) *Watcher {
 	return w
 }
 
+// tempDir retries removal because fsnotify's Windows backend may release its
+// directory handle shortly after Watcher.Close returns.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "kasane-watcher-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("remove watcher temp dir: %v", err)
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func startTestWatcher(t *testing.T, w *Watcher) {
 	t.Helper()
 	if err := w.Start(context.Background()); err != nil {
@@ -142,7 +167,7 @@ func batchHasProblem(batch Batch, rel string, kind ProblemKind) bool {
 }
 
 func TestWatcherInitialSnapshot(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	writePath(t, dir, "a.txt", "a")
 	writePath(t, dir, "dir/b.txt", "bb")
 	writePath(t, dir, ".env", "env")
@@ -169,7 +194,7 @@ func TestWatcherInitialSnapshot(t *testing.T) {
 }
 
 func TestWatcherDetectsChanges(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	w := newTestWatcher(t, dir, Options{})
 	startTestWatcher(t, w)
 	first := nextBatch(t, w, 3*time.Second)
@@ -221,7 +246,7 @@ func TestWatcherDetectsChanges(t *testing.T) {
 }
 
 func TestWatcherExcludedPath(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	writePath(t, dir, "keep/file.txt", "keep")
 	writePath(t, dir, "ignored/file.txt", "ignore")
 
@@ -264,7 +289,10 @@ func TestWatcherExcludedPath(t *testing.T) {
 }
 
 func TestWatcherRootUnavailableAndRecovery(t *testing.T) {
-	dir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows denies renaming an open watched root")
+	}
+	dir := tempDir(t)
 	writePath(t, dir, "file.txt", "data")
 	moved := dir + "-moved"
 	defer func() {
@@ -298,7 +326,7 @@ func TestWatcherRootUnavailableAndRecovery(t *testing.T) {
 }
 
 func TestWatcherRepairAfterOverflow(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	w := newTestWatcher(t, dir, Options{})
 	startTestWatcher(t, w)
 	nextBatch(t, w, 3*time.Second)
@@ -312,7 +340,7 @@ func TestWatcherRepairAfterOverflow(t *testing.T) {
 }
 
 func TestWatcherIncludeRulesApplyToEvents(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	writePath(t, dir, "docs/a.txt", "a")
 	writePath(t, dir, "other/b.txt", "b")
 
@@ -345,7 +373,7 @@ func TestWatcherIncludeRulesApplyToEvents(t *testing.T) {
 }
 
 func TestWatcherBurstConverges(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	w := newTestWatcher(t, dir, Options{MaxPending: 2})
 	startTestWatcher(t, w)
 	nextBatch(t, w, 3*time.Second)
@@ -369,7 +397,7 @@ func TestWatcherInitialPartial(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read a 000 directory")
 	}
-	dir := t.TempDir()
+	dir := tempDir(t)
 	writePath(t, dir, "locked/secret.txt", "secret")
 	if err := os.Chmod(filepath.Join(dir, "locked"), 0o000); err != nil {
 		t.Fatal(err)
@@ -391,7 +419,7 @@ func TestWatcherInitialPartial(t *testing.T) {
 }
 
 func TestWatcherLifecycle(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	w := newTestWatcher(t, dir, Options{})
 	if err := w.Rescan(); !errors.Is(err, ErrNotStarted) {
 		t.Fatalf("Rescan before Start = %v, want ErrNotStarted", err)
@@ -421,7 +449,7 @@ func TestWatcherLifecycle(t *testing.T) {
 }
 
 func TestWatcherRestartFromConfig(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	writePath(t, dir, "keep.txt", "keep")
 	rules := Rules{Exclude: []string{"cache/**"}}
 	id, err := NewRootID()
@@ -439,7 +467,7 @@ func TestWatcherRestartFromConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	cfgPath := filepath.Join(tempDir(t), "config.json")
 	cfg := Config{
 		Version: ConfigVersion,
 		Roots: []RootConfig{{

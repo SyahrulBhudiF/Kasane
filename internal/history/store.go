@@ -222,16 +222,6 @@ func cleanTempDir(dir string) {
 	}
 }
 
-// syncDir makes a directory entry update durable before a dependent write.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
 // CreateAuto records an automatic checkpoint.
 func (s *Store) CreateAuto(ctx context.Context) (Snapshot, error) {
 	return s.create(ctx, KindAutomatic, "")

@@ -7,6 +7,8 @@ go_library(
         "restore.go",
         "scan.go",
         "store.go",
+        "sync_dir_unix.go",
+        "sync_dir_windows.go",
         "types.go",
     ],
     importpath = "github.com/syahrulbhudif/kasane/internal/history",

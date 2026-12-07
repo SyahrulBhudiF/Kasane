@@ -118,7 +118,8 @@ func TestScanIncludesExcludesAndMetadata(t *testing.T) {
 	}
 
 	file := res.entries["docs/readme.txt"]
-	if file.Kind != EntryFile || file.Size != 5 || file.Mode.Perm() != 0o644 {
+	modeOK := runtime.GOOS == "windows" || file.Mode.Perm() == 0o644
+	if file.Kind != EntryFile || file.Size != 5 || !modeOK {
 		t.Errorf("file entry = %+v, want file size 5 mode 0644", file)
 	}
 	if runtime.GOOS != "windows" && file.FileID == "" {
