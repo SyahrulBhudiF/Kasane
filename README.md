@@ -55,7 +55,7 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 | Windows | portable `.exe` and an NSIS `-setup-<version>-<arch>.exe` installer |
 | macOS | `Kasane.app` and a `.dmg` disk image |
 
-The **Packages** GitHub Actions workflow builds all three platforms on every push to `main`, on `v*` tags, and on manual runs. It uploads the artifacts for download. To make Google sign-in work in those builds, add repository secrets `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`; the workflow passes them through `MYGO_LDFLAGS`. Without the secrets, packages still build but sign-in stays disabled.
+The **Packages** GitHub Actions workflow builds all three platforms on every push to `main`, on `v*` tags, and on manual runs. Each run keeps the installers under **Actions → Packages → Artifacts**. Pushing a `v*` tag also creates a **GitHub Release** with the Linux, Windows, and macOS files attached. To make Google sign-in work in those builds, add repository secrets `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`; the workflow passes them through `MYGO_LDFLAGS`. Without the secrets, packages still build but sign-in stays disabled.
 
 ## Develop in an Amp orb
 
