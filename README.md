@@ -48,3 +48,4 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Local data and privacy](docs/privacy.md): stored data, credential binding, path containment, network destinations, and redacted diagnostics.
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
 - [Release evidence](docs/release-evidence.md): the fixture journey, packaged Linux run and measurements, and the remaining live-provider and OS gates.
+- [Release checklist](docs/release-checklist.md): install, upgrade, restart, conflict, restore, privacy, footprint, signing, and go/no-go checks.

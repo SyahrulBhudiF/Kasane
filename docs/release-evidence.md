@@ -77,7 +77,9 @@ app with `go tool mygo build`, launches the packaged binary through
 - the Linux `.deb`, `.rpm`, and `.tar.gz` packages
 
 The job runs on pull requests and `main` pushes. It does not need provider
-credentials and does not contact Google Drive.
+credentials and does not contact Google Drive. Use the
+[release checklist](release-checklist.md) for install, upgrade, recovery,
+privacy, signing, and go/no-go checks.
 
 ## Remaining release gates
 

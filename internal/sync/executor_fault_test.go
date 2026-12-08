@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	stdsync "sync"
 	"testing"
@@ -299,6 +300,38 @@ func TestExecutorBlocksDownloadThroughReplacedParent(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(localRoot, "other"))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "untouched.txt" {
 		t.Fatalf("redirected directory = %v, %v; want only untouched.txt", entries, err)
+	}
+}
+
+func TestExecutorBlocksDownloadWhenDestinationIsReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions are not enforced the same way on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	if _, err := p.Create(context.Background(), "root", "b.txt", storage.KindFile, []byte("remote")); err != nil {
+		t.Fatal(err)
+	}
+	input := Input{Local: LocalState{State: StateComplete}, Remote: fixtureRemoteState(t, p)}
+	plan := BuildPlan(input)
+	requireAction(t, plan, ActionDownload, "b.txt")
+	if err := os.Chmod(localRoot, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(localRoot, 0o755) })
+	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	status := waitExecutor(t, e, 5*time.Second)
+	if status.Blocked != 1 {
+		t.Fatalf("status = %+v, want one blocked download", status)
+	}
+	if _, err := os.Stat(filepath.Join(localRoot, "b.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("blocked download left a destination: %v", err)
 	}
 }
 

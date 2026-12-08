@@ -36,6 +36,11 @@ jobs:
       - name: Test native app on Linux
         if: runner.os == 'Linux'
         run: go test ./...
+      - name: Race test on Linux
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...
       - name: Vet
         run: go vet ./...
 
