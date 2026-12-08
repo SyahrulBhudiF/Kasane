@@ -55,6 +55,7 @@ type app struct {
 	auto          autoSyncState
 	activities    []activity
 	screen        appScreen
+	browser       folderBrowser
 	openFolderErr string
 	directionErr  string
 	extraPairs    []*folderPair

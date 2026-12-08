@@ -32,7 +32,32 @@ var (
 	historyIcon  = outline("M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7M12 7v5l4 2")
 	settingsIcon = outline("M9 3h6l1 3 3 1 2 4-2 3v3l-4 3-3-1-3 1-4-3v-3l-2-3 2-4 3-1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z")
 	cloudIcon    = outline("M6 19a4 4 0 0 1-.5-8 6.5 6.5 0 0 1 12.5-1.5A4.8 4.8 0 1 1 18 19z")
+	gridIcon     = outline("M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z")
+	listIcon     = outline("M4 6h2m3 0h11M4 12h2m3 0h11M4 18h2m3 0h11")
 )
+
+var folderGlyph = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
+	<path fill="#bd7850" d="M3 13a4 4 0 0 1 4-4h12l5 5h17a4 4 0 0 1 4 4v18H3z"/>
+	<path fill="#e7aa66" d="M7 19h34a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V23a4 4 0 0 1 4-4z"/>
+	<path stroke="#f4c694" stroke-width="1.4" stroke-linecap="round" d="M8 22h32"/>
+</svg>`))
+
+var fileGlyph = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
+	<path fill="#e8ded6" stroke="#a89b90" stroke-width="1.3" d="M13 5h15l10 10v24a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"/>
+	<path fill="none" stroke="#a89b90" stroke-width="1.3" d="M28 5v10h10M16 24h15M16 31h11"/>
+</svg>`))
+
+func viewModeButton(c *ui.Context, t palette, icon lineIcon, label string, selected bool) bool {
+	b := ui.ButtonBase(c).Role(ui.RoleButton).Label(label).AccessSelected(selected).Tooltip(label).
+		Size(34, 32).Radius(t.radius).Center().FocusRing(true).FocusRingColor(t.focus)
+	if selected {
+		b.Background(t.accentSoft)
+	} else if b.Hovered() {
+		b.Background(t.bg)
+	}
+	b.Children(func() { drawIcon(c, icon) })
+	return b.Clicked()
+}
 
 func drawIcon(c *ui.Context, icon lineIcon) {
 	image := icon.light

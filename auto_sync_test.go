@@ -53,8 +53,8 @@ func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 	if err := view.Click("Folders"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.HasText(filepath.Base(local)) || !view.HasText("Google Drive / Example Drive") || !view.HasText("Change folder") || view.HasText(local) {
-		t.Fatalf("folder page should show names and offer the picker without exposing the local path: %q", view.Texts())
+	if !view.HasText(filepath.Base(local)) || !view.HasText("Google Drive / Example Drive") || view.HasText(local) {
+		t.Fatalf("folder library should show names without exposing the local path: %q", view.Texts())
 	}
 	if err := view.Click("Activity"); err != nil {
 		t.Fatal(err)

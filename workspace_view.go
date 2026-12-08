@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/url"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
@@ -34,7 +33,11 @@ func (a *app) workspace(c *ui.Context, t palette) {
 	ui.Column(c).Fill().Background(t.bg).Children(func() {
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			a.sidebar(c, t)
-			page := ui.Scroll(c.Key(a.screen)).Grow(1).MinWidth(0)
+			pageKey := c.Key(a.screen)
+			if a.screen == screenFolders {
+				pageKey = pageKey.Key(a.browser.root).Key(a.browser.rel).Key(a.browser.page)
+			}
+			page := ui.Scroll(pageKey).Grow(1).MinWidth(0)
 			if a.screen == screenHistory {
 				a.trackHistory(page)
 			}
@@ -154,73 +157,10 @@ func (a *app) folderStatus() (statusTone, string) {
 }
 
 func (a *app) foldersScreen(c *ui.Context, t palette) {
-	pageHeader(c, t, "Folders", "Choose where to put files and how each folder syncs.")
-	if a.matchesDriveFolder() {
-		a.addFolderButton(c)
-	}
-	if a.synced.path == "" {
-		if a.status == statusConnected {
-			a.folderCard(c, t)
-		} else {
-			emptyState(c, t, "Synced folders", "Connect Google Drive on Overview to choose your first folder.")
-		}
-		for _, pair := range a.extraPairs {
-			a.extraPairCard(c.Key(pair.root.ID), t, pair, true)
-		}
-		return
-	}
-	path := a.synced.path
-	linked := a.matchesDriveFolder()
-	listCard(c, t, func() {
-		listRow(c, t, func() {
-			ui.Row(c).FillWidth().Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-				drawIcon(c, folderIcon)
-				ui.Text(c, folderDisplayName(path)).Grow(1).FontSize(t.sectionSize).Bold().TextColor(t.ink).Wrap()
-				tone, label := a.folderStatus()
-				statusPill(c, t, tone, label)
-			})
-			if linked {
-				helperText(c, t, "Google Drive / "+a.cfg.RootName)
-			}
-			actionRow(c, t, func() {
-				a.openFolderButton(c)
-				if linked && ui.Button(c, "Open in Drive").Clicked() {
-					c.OpenURL("https://drive.google.com/drive/folders/" + url.PathEscape(a.cfg.RootID))
-				}
-				if ui.Button(c, "History for this folder").Clicked() {
-					a.showPairHistory(nil)
-				}
-			})
-			if a.status == statusConnected {
-				actionRow(c, t, func() {
-					if a.manualPreview {
-						if ui.Button(c, "Review again").Disabled(a.folder.busy() || !linked).Clicked() {
-							a.reviewSavedFolder()
-						}
-					} else {
-						a.autoReviewActions(c)
-					}
-					if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
-						a.chooseLocalFolder()
-					}
-				})
-			}
-			if linked && !a.manualPreview {
-				direction := a.synced.direction
-				if directionPicker(c, t, &direction, a.folder.busy() || a.folder.open) {
-					a.changeDirection(direction, nil)
-				}
-			}
-		})
-	})
-	if a.openFolderErr != "" {
-		errorBanner(c, t, a.openFolderErr)
-	}
-	for _, pair := range a.extraPairs {
-		a.extraPairCard(c.Key(pair.root.ID), t, pair, true)
-	}
-	if a.directionErr != "" {
-		errorBanner(c, t, a.directionErr)
+	if a.browser.root != "" {
+		a.folderContents(c, t)
+	} else {
+		a.folderLibrary(c, t)
 	}
 }
 
@@ -231,7 +171,7 @@ func (a *app) matchesDriveFolder() bool {
 
 func (a *app) openFolderButton(c *ui.Context) {
 	if ui.PrimaryButton(c, "Open folder").Clicked() {
-		go a.openLocalFolder(a.synced.path)
+		a.browseFolder(a.synced.path, nil)
 	}
 }
 

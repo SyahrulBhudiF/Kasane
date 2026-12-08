@@ -27,6 +27,7 @@ func (a *app) view(c *ui.Context) {
 	if a.addPair.busy && a.addPair.path != "" {
 		a.addPair.open = true
 	}
+	ui.Modal(c.Key("folder-settings"), &a.browser.settings, func() { a.folderSettings(c, tokens(c)) })
 	if a.confirmDisconnect && !a.disconnectBusy {
 		switch ui.AlertDialogWith(c, &a.confirmDisconnect, "Disconnect Google Drive?",
 			"Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.",
@@ -62,7 +63,7 @@ func (a *app) overview(c *ui.Context, t palette) {
 	if len(a.extraPairs) > 0 {
 		sectionTitle(c, t, "More synced folders")
 		for _, pair := range a.extraPairs {
-			a.extraPairCard(c.Key(pair.root.ID), t, pair, false)
+			a.extraPairCard(c.Key(pair.root.ID), t, pair)
 		}
 	}
 	a.pendingCard(c, t)

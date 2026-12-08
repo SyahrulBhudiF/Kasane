@@ -2,6 +2,24 @@
 
 Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. Kasane syncs new files while it runs, including when you hide its window to a supported system tray. **Review changes** is available for conflicts, filters, and advanced recovery.
 
+## What it looks like
+
+![Kasane folder library](docs/assets/kasane-folders.png)
+
+| Grid view | List view |
+| --- | --- |
+| ![Browsing a synced folder in Grid view](docs/assets/kasane-folder-grid.png) | ![Browsing the same folder in List view](docs/assets/kasane-folder-list.png) |
+
+![Folder settings with sync direction and history](docs/assets/kasane-folder-settings.png)
+
+![Adding a second folder pair](docs/assets/kasane-multiple-folders.png)
+
+![Pause and resume from the system tray](docs/assets/kasane-tray.png)
+
+![Browsing folders in Kasane](docs/assets/kasane-folder-browse.gif)
+
+The clip is also available as [a 14-second WebM video](docs/assets/kasane-folder-browse.webm).
+
 ## Run locally
 
 Install [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` (or substitute `bazelisk` below). It reads `.bazelversion`; Bazel provisions the Go SDK from the version in `go.mod`. Linux needs GTK 3 and an OpenGL driver; on Debian 12 the GTK runtime is `libgtk-3-0`. No Node.js, webview, or backend server is needed.
@@ -13,9 +31,9 @@ bazel test //...
 
 `bazel build //:kasane` compiles the executable. MyGO's host tooling handles desktop packaging separately: with Go installed, `go tool mygo build` writes platform packages under `build/`. For Go-only development, `go run .`, `go test ./...`, and `go vet ./...` remain available. Linux is verified end to end; macOS and Windows are build-verified and covered by the CI core test matrix. See [supported platforms](docs/platforms.md).
 
-Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
+Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, create a **Desktop app** OAuth client in Google Cloud, enable the Drive API, configure the consent screen with `https://www.googleapis.com/auth/drive.file`, and add yourself as a test user. Then set `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`, or embed them with `-ldflags`; see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
-After connecting, choose **Choose folder**. Use **Add another folder** to match another local folder with an existing Kasane-managed Drive folder or create a new one. In **Folders**, choose **Both ways**, **Computer to Google Drive**, or **Google Drive to computer** for each pair. Sync creates new files automatically; it does not overwrite or delete files in the background. For uploads from a subfolder, its matching remote parent must already exist. Drive only exposes items accessible under the `drive.file` permission.
+After connecting, choose **Choose folder**. Use **Add another folder** to match another local folder with an existing Kasane-managed Drive folder or create a new one. **Folders** opens a local browser with **Grid view** and **List view**; **Folder settings** holds the sync direction, Drive link, history, and review actions. Choose **Both ways**, **Computer to Google Drive**, or **Google Drive to computer** for each pair. Sync creates new files automatically; it does not overwrite or delete files in the background. For uploads from a subfolder, its matching remote parent must already exist. Drive only exposes items accessible under the `drive.file` permission.
 
 Closing or quitting during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview rechecks and resumes the saved queue; a second launch focuses the existing window instead of starting another worker.
 
@@ -26,6 +44,18 @@ Conflict choices are capability-aware. **Keep remote** saves the local bytes und
 Run the first sync round trip without an account using `go test ./internal/sync -run '^TestSyncNewFiles' -v`. The scenario uses temporary local files, a disk-backed journal, and an in-memory provider. The automatic pass only creates new files, and uploads require an existing remote parent folder. Conflict resolution is a separate reviewed pass: it preserves local bytes as a conflict copy before a local replacement, and replaces remote bytes only when the provider supports `ConditionalUpdate`. An unfinished journal is never replayed automatically.
 
 When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, then run `bazel mod tidy`. Run `bazel run //:gazelle` after adding or moving Go files, and review the generated BUILD and lockfile changes.
+
+## Build installable packages
+
+`go tool mygo build` writes production packages under `build/`:
+
+| Platform | Artifacts |
+| --- | --- |
+| Linux | `.deb`, `.rpm`, `.tar.gz` with `install.sh`, and a PKGBUILD |
+| Windows | portable `.exe` and an NSIS `-setup-<version>-<arch>.exe` installer |
+| macOS | `Kasane.app` and a `.dmg` disk image |
+
+The **Packages** GitHub Actions workflow builds all three platforms on every push to `main`, on `v*` tags, and on manual runs. It uploads the artifacts for download. To make Google sign-in work in those builds, add repository secrets `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`; the workflow passes them through `MYGO_LDFLAGS`. Without the secrets, packages still build but sign-in stays disabled.
 
 ## Develop in an Amp orb
 

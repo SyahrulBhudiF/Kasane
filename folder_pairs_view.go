@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -73,7 +72,7 @@ func (a *app) addPairModal(c *ui.Context, t palette) {
 	})
 }
 
-func (a *app) extraPairCard(c *ui.Context, t palette, pair *folderPair, settings bool) {
+func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 	connected := a.pairConnected(pair)
 	tone, status := toneNeutral, "Checking files…"
 	switch {
@@ -90,6 +89,11 @@ func (a *app) extraPairCard(c *ui.Context, t palette, pair *folderPair, settings
 	case !pair.auto.running:
 		status = "Idle"
 	}
+	return tone, status
+}
+
+func (a *app) extraPairCard(c *ui.Context, t palette, pair *folderPair) {
+	tone, status := a.extraPairStatus(pair)
 	listCard(c, t, func() {
 		listRow(c, t, func() {
 			ui.Row(c).FillWidth().Gap(t.gapS).AlignItems(ui.Center).Children(func() {
@@ -98,28 +102,11 @@ func (a *app) extraPairCard(c *ui.Context, t palette, pair *folderPair, settings
 				statusPill(c, t, tone, status)
 			})
 			helperText(c, t, "Google Drive / "+pair.root.RemoteName)
-			if connected && !a.paused && tone != toneSuccess && pair.auto.detail != "" {
+			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" {
 				helperText(c, t, pair.auto.detail)
 			}
-			actionRow(c, t, func() {
-				if ui.Button(c, "Open folder").Clicked() {
-					go a.openLocalFolder(pair.root.Path)
-				}
-				if connected && ui.Button(c, "Open in Drive").Clicked() {
-					c.OpenURL("https://drive.google.com/drive/folders/" + url.PathEscape(pair.root.RemoteID))
-				}
-				if ui.Button(c, "History").Clicked() {
-					a.showPairHistory(pair)
-				}
-				if connected && ui.Button(c, "Review changes").Disabled(a.folder.busy() || a.folder.open).Clicked() {
-					a.reviewExtraPair(pair)
-				}
-			})
-			if settings && connected && !a.manualPreview {
-				direction := pair.root.Direction
-				if directionPicker(c, t, &direction, a.folder.busy() || a.folder.open) {
-					a.changeDirection(direction, pair)
-				}
+			if ui.Button(c, "Open folder").AlignSelf(ui.Start).Clicked() {
+				a.browseFolder(pair.root.Path, pair)
 			}
 		})
 	})

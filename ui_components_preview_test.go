@@ -19,6 +19,10 @@ func componentPreview(c *ui.Context, dark bool, clicked *bool) {
 		ui.Column(c).Padding(24).Gap(16).Children(func() {
 			pageHeader(c, t, "Design system", "One vocabulary for every Kasane screen.")
 			sidebarItem(c, t, homeIcon, "Overview", true)
+			actionRow(c, t, func() {
+				viewModeButton(c.Key("grid"), t, gridIcon, "Grid view", true)
+				viewModeButton(c.Key("list"), t, listIcon, "List view", false)
+			})
 			statusPill(c, t, toneSuccess, "Up to date")
 			versionSummary(c, t, "On this device", "120 B")
 			statusCard(c, t, toneSuccess, "✓", "Connected", "The token is in the OS keyring.", nil)

@@ -26,7 +26,7 @@ Kasane saves the folder and starts syncing automatically. Put photos or other fi
 
 For more folders, choose **Add another folder**. Pick a folder on your computer, then choose an existing Kasane folder in Drive or enter a new folder name and select **Create folder and sync**. Each pair has its own status and history.
 
-Use **Folders** to open either copy or change **Sync direction**. **Both ways** copies new files in either direction. The other options copy only from the computer to Drive or from Drive to the computer. Use **Settings → Hide to tray** to keep syncing without an open window, and use the tray menu or Settings to pause or sync now.
+Open **Folders** and select a folder to browse its local files and subfolders in **Grid view** or **List view**. Select **Refresh** after adding files. Use **Folder settings** to open the pair in your file manager or in Drive, check its history, or change **Sync direction**. **Both ways** copies new files in either direction. The other options copy only from the computer to Drive or from Drive to the computer. Use **Settings → Hide to tray** to keep syncing without an open window, and use the tray menu or Settings to pause or sync now.
 
 ![Automatic sync status](assets/kasane-auto-sync.png)
 
@@ -36,7 +36,7 @@ Select **Review changes** for conflicts, filters, or recovery. This is the advan
 
 - **Keep remote** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
 - **Keep local** and **Keep both** require a provider that can safely replace a remote file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
-- **Change folder** in **Folders** stops the current folder and opens the native picker.
+- **Change folder** in the first pair’s **Folder settings** stops that folder and opens the native picker.
 - Kasane restarts automatic sync after you close **Review changes**, unless you paused it.
 
 Closing or quitting Kasane during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview offers **Resume transfers**.
