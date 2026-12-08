@@ -1,0 +1,113 @@
+name: Packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  linux:
+    name: Linux (deb, rpm, tar.gz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build packages
+        shell: bash
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.KASANE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.KASANE_GOOGLE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          flags=$(bash .github/scripts/google-ldflags.sh)
+          if [ -n "$flags" ]; then
+            export MYGO_LDFLAGS="$flags"
+          fi
+          go tool mygo build -platform linux/amd64
+          for file in build/linux-amd64/*.deb build/linux-amd64/*.rpm build/linux-amd64/*.tar.gz; do
+            test -s "$file"
+          done
+          ls -lh build/linux-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kasane-linux-amd64
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/linux-amd64/*.deb
+            build/linux-amd64/*.rpm
+            build/linux-amd64/*.tar.gz
+
+  windows:
+    name: Windows (portable exe, installer)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build packages
+        shell: bash
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.KASANE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.KASANE_GOOGLE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          flags=$(bash .github/scripts/google-ldflags.sh)
+          if [ -n "$flags" ]; then
+            export MYGO_LDFLAGS="$flags"
+          fi
+          go tool mygo build -platform windows/amd64
+          ls -lh build/windows-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kasane-windows-amd64
+          if-no-files-found: error
+          retention-days: 14
+          path: build/windows-amd64/*.exe
+
+  macos:
+    name: macOS (app, dmg)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build packages
+        shell: bash
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.KASANE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.KASANE_GOOGLE_CLIENT_SECRET || secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          flags=$(bash .github/scripts/google-ldflags.sh)
+          if [ -n "$flags" ]; then
+            export MYGO_LDFLAGS="$flags"
+          fi
+          go tool mygo build -platform darwin/universal
+          set -- build/darwin-universal/*.app
+          app=$1
+          test -d "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "build/darwin-universal/$(basename "$app" .app)-macOS-universal.zip"
+          ls -lh build/darwin-universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kasane-macos-universal
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/darwin-universal/*.dmg
+            build/darwin-universal/*.zip

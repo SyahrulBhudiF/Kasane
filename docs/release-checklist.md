@@ -16,7 +16,10 @@ verified from a cross-build alone.
 
 The `Test`, `Release evidence (Linux)`, and `Cross-build` CI jobs must pass on
 the release commit. Download `release-evidence-linux` and confirm it contains
-the journey log, native capture, metrics, and Linux packages.
+the journey log, native capture, metrics, and Linux packages. The `Packages`
+workflow must also produce `kasane-linux-amd64`, `kasane-windows-amd64`, and
+`kasane-macos-universal`; confirm the Google client secrets were configured so
+the downloaded apps can sign in.
 
 ## Package and install
 

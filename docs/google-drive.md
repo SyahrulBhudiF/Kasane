@@ -31,6 +31,8 @@ go build -ldflags "-X main.googleClientID=$KASANE_GOOGLE_CLIENT_ID -X main.googl
 
 Use the same Google OAuth app for builds that should discover the same folders. Do not commit credentials or ship a build using an unrelated client's credentials.
 
+The **Packages** workflow reads the repository secrets `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET` (or `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`) and passes them to `go tool mygo build` through `MYGO_LDFLAGS`. If neither pair is configured, the packages build with Google sign-in disabled; add the secrets before publishing a build that users should connect with.
+
 ### Root selection
 
 The adapter takes a folder ID (`Options.RootID`). The composition layer must obtain it after authorization:
