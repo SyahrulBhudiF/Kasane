@@ -3,6 +3,12 @@
   "identifier": "com.syahrulbhudif.kasane",
   "version": "0.1.0",
   "out": "build",
+  "updates": {
+    "publicKey": "iW4ZkcXqrZjITxRHh7zYuTDeOu4IjALyUKQrG6J9EHA=",
+    "github": "SyahrulBhudiF/Kasane",
+    "tagPrefix": "v",
+    "deltas": 3
+  },
   "linux": {
     "webview": false
   }

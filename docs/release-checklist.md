@@ -30,6 +30,9 @@ the downloaded apps can sign in.
       identity, install on a clean user account, and confirm Keychain access.
 - [ ] Windows: build the installer, sign it, install on a clean user profile,
       and confirm Credential Manager access.
+- [ ] Confirm `MYGO_UPDATER_PRIVATE_KEY` is set, the release contains
+      `update-<platform>.json` for every platform, and an installed copy offers
+      the next version.
 - [ ] Confirm no release artifact contains a client secret, token, test
       profile, or fixture credential.
 

@@ -42,6 +42,7 @@ func main() {
 		})
 		a.installTray()
 		a.start()
+		a.checkForUpdates()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

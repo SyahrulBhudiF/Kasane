@@ -34,6 +34,9 @@ type autoSyncState struct {
 	wake        chan struct{}
 }
 
+// autoSyncInterval is the remote poll interval. Tests shorten it.
+var autoSyncInterval = 10 * time.Second
+
 // startAutoSyncLocked starts the foreground automatic loop. It is called with
 // a.mu held from the UI and startup paths. The loop owns its provider, watcher,
 // and journal; closing the app cancels it and waits for the current checkpoint.
@@ -103,7 +106,7 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 	journal := ksync.NewFileStore(filepath.Join(profile, "sync", string(local.ID)+".json"))
 	set(autoSyncWatching, "Watching for new files…")
 
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(autoSyncInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -198,7 +201,7 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 		})
 		set(autoSyncAttention, "Sign in to Google Drive again to keep syncing.")
 	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):
-		set(autoSyncOffline, "No internet right now. Kasane will retry automatically.")
+		set(autoSyncOffline, "No internet right now. Your changes are saved and Kasane will retry automatically.")
 	case errors.Is(err, ksync.ErrRootReplaced), errors.Is(err, ksync.ErrRootUnavailable):
 		set(autoSyncAttention, "The folder moved or is unavailable. Choose the folder again.")
 	default:

@@ -31,8 +31,13 @@ Kasane does not write an application log. A crash may print a stack containing s
 | `accounts.google.com` | Google sign-in | You select **Continue with Google** |
 | `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
 | `www.googleapis.com` | Drive metadata, listings, downloads, uploads | While Kasane is open and connected, including the 10-second foreground poll, and during transfers |
+| `github.com` | Signed release metadata and update downloads | At launch, when Settings → Updates is opened, and while installing an update |
+| `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | Signed update archives and deltas | While installing an update |
 
-There is no analytics, telemetry, crash upload, update check, or Kasane relay. The system browser is used for authorization; the loopback listener binds only to `127.0.0.1`.
+There is no analytics, telemetry, crash upload, or Kasane relay. Update checks
+request release metadata only; they send no file contents, paths, tokens, or
+account information. The system browser is used for authorization; the loopback
+listener binds only to `127.0.0.1`.
 
 ## What enters cloud storage
 

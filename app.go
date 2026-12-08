@@ -66,6 +66,7 @@ type app struct {
 	trayState     trayStatus
 	hist          historyView
 	pending       pendingInfo
+	update        updateState
 
 	shuttingDown     bool
 	shutdownStarted  bool
@@ -155,6 +156,7 @@ func newApp(opts appOptions) *app {
 		a.loadSyncedFolder()
 		a.loadPending()
 	}
+	a.update.enabled = mygo.Updater.Enabled()
 	return a
 }
 

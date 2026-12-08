@@ -86,10 +86,14 @@ blocks the download instead of being removed.
 | `accounts.google.com` | Google authorization page | User starts sign-in |
 | `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
 | `www.googleapis.com` | Drive metadata, listing, downloads, uploads | While Kasane is open and connected (foreground watcher and 10-second poll) and during transfers |
+| `github.com` | Signed release metadata and update downloads | At launch, when Settings → Updates is opened, and while installing an update |
+| `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | Signed update archives and deltas | While installing an update |
 
-No other destination is contacted. There is no analytics, crash reporting,
-update check, or Kasane relay. Sync continues when the app is hidden to the tray
-and stops on close or quit. The system browser is opened for authorization;
+No other destination is contacted. Update checks request only release metadata
+for this platform; they never send file contents, paths, tokens, or account
+information. There is no analytics, crash reporting, or Kasane relay. Sync
+continues when the app is hidden to the tray and stops on close or quit. The
+system browser is opened for authorization;
 the loopback listener binds only to `127.0.0.1` on a random port.
 
 ## Logs and crash paths

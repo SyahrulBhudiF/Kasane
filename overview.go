@@ -66,6 +66,7 @@ func (a *app) overview(c *ui.Context, t palette) {
 			a.extraPairCard(c.Key(pair.root.ID), t, pair)
 		}
 	}
+	a.updateBanner(c, t)
 	a.pendingCard(c, t)
 	sectionTitle(c, t, "Recent activity")
 	a.activityList(c, t, 5)

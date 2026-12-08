@@ -103,6 +103,9 @@ func (a *app) navigate(target appScreen) {
 		return
 	}
 	a.screen = target
+	if target == screenSettings {
+		a.checkForUpdates()
+	}
 	if target == screenHistory {
 		a.loadHistory()
 	}
@@ -217,6 +220,7 @@ func (a *app) settingsScreen(c *ui.Context, t palette) {
 			})
 		})
 	})
+	a.updateSettings(c, t)
 	sectionTitle(c, t, "Diagnostics")
 	listCard(c, t, func() {
 		listRow(c, t, func() {

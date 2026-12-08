@@ -454,6 +454,8 @@ func TestDiagnosticsRedacted(t *testing.T) {
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
+	view.Scroll(500, 400, 0, 300)
+	view.Frame()
 	if err := view.Click("Copy diagnostics"); err != nil {
 		t.Fatal(err)
 	}

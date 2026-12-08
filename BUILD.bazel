@@ -28,6 +28,8 @@ go_library(
         "tray.go",
         "ui_components.go",
         "ui_tokens.go",
+        "updates.go",
+        "updates_view.go",
         "workspace_view.go",
     ],
     importpath = "github.com/syahrulbhudif/kasane",
@@ -52,6 +54,7 @@ go_test(
     name = "kasane_test",
     srcs = [
         "app_test.go",
+        "auto_sync_offline_test.go",
         "auto_sync_test.go",
         "connection_config_test.go",
         "crash_test.go",
@@ -64,6 +67,7 @@ go_test(
         "privacy_test.go",
         "release_journey_test.go",
         "ui_components_preview_test.go",
+        "updates_test.go",
     ],
     embed = [":kasane_lib"],
     deps = [

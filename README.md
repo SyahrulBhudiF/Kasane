@@ -57,6 +57,14 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 
 The **Packages** GitHub Actions workflow builds all three platforms on every push to `main`, on `v*` tags, and on manual runs. Each run keeps the installers under **Actions → Packages → Artifacts**. Pushing a `v*` tag also creates a **GitHub Release** with the Linux, Windows, and macOS files attached. To make Google sign-in work in those builds, add repository secrets `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`; the workflow passes them through `MYGO_LDFLAGS`. Without the secrets, packages still build but sign-in stays disabled.
 
+## Updates and offline work
+
+Kasane checks GitHub Releases at launch and again when you open **Settings → Updates**. When a newer signed version exists, Overview shows it; **Install and restart** stops the sync workers at a checkpoint, replaces the app, and relaunches. Builds installed from the Linux `.tar.gz`, the macOS `.dmg`, or the Windows portable/installer package can update themselves; Debian and RPM installs are updated by the package manager.
+
+Updates are signed with an Ed25519 key. The public key lives in `mygo.json`; the CI secret `MYGO_UPDATER_PRIVATE_KEY` holds the private key. Back it up: losing it means installed apps cannot accept future updates.
+
+If the network drops, Kasane keeps watching both sides and retries every 10 seconds. Files added locally while offline upload after recovery, and files added in Drive while offline download after recovery, without restarting the app.
+
 ## Develop in an Amp orb
 
 [`.agents/setup`](.agents/setup) installs pinned Bazelisk, the host Go toolchain for MyGO packaging, and native Linux prerequisites. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore. The [roadmap](https://github.com/SyahrulBhudiF/Kasane/issues/11) tracks the unimplemented product flows and their release gates.
@@ -79,4 +87,5 @@ The **Packages** GitHub Actions workflow builds all three platforms on every pus
 - [Local data and privacy](docs/privacy.md): stored data, credential binding, path containment, network destinations, and redacted diagnostics.
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
 - [Release evidence](docs/release-evidence.md): the fixture journey, packaged Linux run and measurements, and the remaining live-provider and OS gates.
+- [Updates and offline work](docs/updates.md): signed GitHub Releases, the update key, self-updating installs, and retry behavior.
 - [Release checklist](docs/release-checklist.md): install, upgrade, restart, conflict, restore, privacy, footprint, signing, and go/no-go checks.
