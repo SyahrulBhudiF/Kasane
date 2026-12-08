@@ -23,6 +23,7 @@ go_library(
         "overview.go",
         "ui_components.go",
         "ui_tokens.go",
+        "workspace_view.go",
     ],
     importpath = "github.com/syahrulbhudif/kasane",
     visibility = ["//visibility:private"],

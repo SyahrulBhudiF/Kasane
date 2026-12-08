@@ -25,17 +25,12 @@ const (
 )
 
 type autoSyncState struct {
-	running bool
-	phase   autoSyncPhase
-	detail  string
-	cancel  context.CancelFunc
-	done    chan struct{}
-}
-
-func (a *app) startAutoSync() {
-	a.mu.Lock()
-	a.startAutoSyncLocked()
-	a.mu.Unlock()
+	running     bool
+	phase       autoSyncPhase
+	detail      string
+	lastChecked time.Time
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 // startAutoSyncLocked starts the foreground automatic loop. It is called with
@@ -159,7 +154,7 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 			downloads++
 		}
 	}
-	transferred := uploads + downloads
+	transferred := max(0, uploads+downloads-len(result.Transfers.Items))
 	a.publish(func() {
 		a.loadPending()
 	})
@@ -182,6 +177,8 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 		a.publish(func() { a.snapshotAuto(path, include, exclude) })
 	}
 	switch {
+	case result.Plan.Blocked:
+		a.setAutoSync(autoSyncAttention, "Kasane couldn’t finish checking both folders. Choose Review changes for details.")
 	case len(result.Plan.Conflicts) > 0:
 		a.setAutoSync(autoSyncAttention, "Some files changed in both places. Choose Review changes to decide what to keep.")
 	case result.Transfers.Blocked > 0 || blocked > 0:
@@ -220,6 +217,9 @@ func (a *app) setAutoSync(phase autoSyncPhase, detail string) {
 			return
 		}
 		a.auto.phase, a.auto.detail = phase, detail
+		if phase == autoSyncUpToDate {
+			a.auto.lastChecked = time.Now()
+		}
 	})
 }
 

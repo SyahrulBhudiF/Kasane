@@ -76,7 +76,7 @@ func (a *app) pendingCard(c *ui.Context, t palette) {
 		detail += " The queue is paused."
 	}
 	statusCard(c, t, toneWarning, "!", "Pending transfers", detail, func() {
-		if ui.PrimaryButton(c, "Resume transfers").Disabled(a.folder.busy()).Clicked() {
+		if ui.PrimaryButton(c, "Resume transfers").Disabled(a.folder.busy() || !a.matchesDriveFolder()).Clicked() {
 			a.resumePending()
 		}
 	})

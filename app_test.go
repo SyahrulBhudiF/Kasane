@@ -151,7 +151,7 @@ func testApp(t *testing.T, store drive.TokenStore, conn connector, cfg *connecti
 func TestOverviewWithoutStorage(t *testing.T) {
 	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
 	view := ui.NewTester(a.view, 1000, 650)
-	for _, label := range []string{"No storage connected", "No folders are being watched.", "No file activity yet.", "Connect Google Drive"} {
+	for _, label := range []string{"Welcome to Kasane", "Not connected", "Connect Google Drive"} {
 		if !view.HasText(label) {
 			t.Errorf("empty overview is missing %q; shows %q", label, view.Texts())
 		}
@@ -207,11 +207,11 @@ func TestConnectFlow(t *testing.T) {
 	}
 	waitDone(t, a.connectDone, "connect selected folder")
 	view.Frame()
-	if !view.HasText("Google Drive connected") || !view.HasText("Kasane") {
+	if !view.HasText("Connected") || !view.HasText("Choose local folder") {
 		t.Fatalf("connected overview missing; shows %q", view.Texts())
 	}
-	if !view.HasText("Disconnect Google Drive") {
-		t.Fatalf("disconnect action missing; shows %q", view.Texts())
+	if view.HasText("Disconnect Google Drive") {
+		t.Fatalf("onboarding still shows an account management action: %q", view.Texts())
 	}
 	if conn.connectCalls != 1 || !conn.discover || conn.lastID != "folder-2" || conn.lastName != "" {
 		t.Fatalf("did not connect the selected folder by ID: sign-ins=%d discover=%v id=%q name=%q",
@@ -311,7 +311,7 @@ func TestStartupConnected(t *testing.T) {
 	a.start()
 	waitDone(t, a.startupDone, "startup")
 	view := ui.NewTester(a.view, 1000, 650)
-	if !view.HasText("Google Drive connected") || !view.HasText("Kasane") {
+	if !view.HasText("Connected") || !view.HasText("Choose local folder") {
 		t.Fatalf("startup connected missing; shows %q", view.Texts())
 	}
 }
@@ -451,7 +451,7 @@ func TestDiagnosticsRedacted(t *testing.T) {
 		t.Fatalf("diagnostics leaked a raw error:\n%s", report)
 	}
 	view := ui.NewTester(a.view, 1000, 650)
-	if err := view.Click("Manage"); err != nil {
+	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
 	if err := view.Click("Copy diagnostics"); err != nil {
@@ -489,6 +489,9 @@ func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
 	a.start()
 	waitDone(t, a.startupDone, "startup")
 	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("Disconnect Google Drive"); err != nil {
 		t.Fatal(err)
 	}
@@ -513,6 +516,9 @@ func TestDisconnectFlow(t *testing.T) {
 	a.start()
 	waitDone(t, a.startupDone, "startup")
 	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("Disconnect Google Drive"); err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +572,7 @@ func TestCancelConnect(t *testing.T) {
 	if a.connectBusy {
 		t.Fatal("connect still busy after cancel")
 	}
-	if !view.HasText("No storage connected") {
+	if !view.HasText("Welcome to Kasane") {
 		t.Fatalf("cancel did not restore overview; shows %q", view.Texts())
 	}
 	if cfg, err := loadConnectionConfig(a.configPath); err != nil || cfg.RootID != "" || store.saves != 0 {
@@ -582,6 +588,9 @@ func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
 	a.start()
 	waitDone(t, a.startupDone, "startup")
 	view := ui.NewTester(a.view, 1000, 650)
+	if err := view.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("Disconnect Google Drive"); err != nil {
 		t.Fatal(err)
 	}

@@ -109,6 +109,7 @@ func (a *app) chooseLocalFolderAuto() {
 				return
 			}
 			a.synced = syncedFolder{path: path, pairID: pairID}
+			a.openFolderErr = ""
 			a.recordActivity("This folder now syncs automatically.")
 			a.startAutoSyncLocked()
 		})

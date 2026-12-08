@@ -8,13 +8,6 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/history"
 )
 
-type appScreen uint8
-
-const (
-	screenOverview appScreen = iota
-	screenHistory
-)
-
 // historyView is the History screen's draft state. Snapshot content lives in
 // internal/history; this holds only the current view, selection, and operation.
 type historyView struct {
@@ -45,40 +38,35 @@ type historyView struct {
 	done chan struct{}
 }
 
-func (a *app) historyScreen(c *ui.Context) {
-	t := tokens(c)
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.bg).Children(func() {
-		a.sidebar(c, t)
-		if a.hist.scrollTop {
-			a.hist.scroll.Y = 0
-			a.hist.scrollTop = false
-		}
-		if a.hist.scrollEnd {
-			a.hist.scroll.Y = math.MaxFloat32
-			a.hist.scrollEnd = false
-		}
-		ui.Scroll(c).Fill().TrackScroll(&a.hist.scroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(t.pagePaddingX, t.pagePaddingY).Gap(22).Children(func() {
-				pageHeader(c, t, "History", "Snapshots, comparisons, and recovery for your files.")
-				if a.synced.path == "" {
-					a.historyEmpty(c, t)
-					return
-				}
-				helperText(c, t, a.synced.path)
-				a.historyToolbar(c, t)
-				if a.hist.busy {
-					progressRow(c, t, "Reading snapshots…")
-				}
-				if a.hist.err != "" {
-					errorBanner(c, t, a.hist.err)
-				}
-				a.snapshotList(c, t)
-				a.compareSection(c, t)
-				a.diffSection(c, t)
-				ui.Text(c, "LOCAL FIRST").FontSize(t.micro).Bold().TextColor(t.accent)
-			})
-		})
-	})
+func (a *app) trackHistory(page ui.Element) {
+	if a.hist.scrollTop {
+		a.hist.scroll.Y = 0
+		a.hist.scrollTop = false
+	}
+	if a.hist.scrollEnd {
+		a.hist.scroll.Y = math.MaxFloat32
+		a.hist.scrollEnd = false
+	}
+	page.TrackScroll(&a.hist.scroll)
+}
+
+func (a *app) historyScreen(c *ui.Context, t palette) {
+	pageHeader(c, t, "History", "Compare saved versions or bring back earlier files.")
+	if a.synced.path == "" {
+		a.historyEmpty(c, t)
+		return
+	}
+	helperText(c, t, folderDisplayName(a.synced.path))
+	a.historyToolbar(c, t)
+	if a.hist.busy {
+		progressRow(c, t, "Reading snapshots…")
+	}
+	if a.hist.err != "" {
+		errorBanner(c, t, a.hist.err)
+	}
+	a.snapshotList(c, t)
+	a.compareSection(c, t)
+	a.diffSection(c, t)
 }
 
 func (a *app) historyEmpty(c *ui.Context, t palette) {
@@ -120,11 +108,22 @@ func (a *app) snapshotList(c *ui.Context, t palette) {
 		shown = 50
 	}
 	listCard(c, t, func() {
+		var day string
 		for i := 0; i < shown; i++ {
 			meta := a.hist.snapshots[i]
-			listRow(c, t, func() {
-				ui.Text(c, meta.CreatedAt.Local().Format("02 Jan 15:04")).FontSize(t.body).Bold().TextColor(t.ink)
-				ui.Text(c, snapshotMeta(meta)).FontSize(t.small).TextColor(t.muted).Wrap()
+			local := meta.CreatedAt.Local()
+			if date := local.Format("2 January 2006"); date != day {
+				day = date
+				ui.Row(c.Key(day)).FillWidth().Padding(8, 16).Background(t.sidebar).Children(func() {
+					ui.Text(c, day).FontSize(t.small).Bold().TextColor(t.ink)
+				})
+			}
+			listRow(c.Key(meta.ID), t, func() {
+				ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
+					drawIcon(c, historyIcon)
+					ui.Text(c, local.Format("15:04")).FontSize(t.body).Bold().TextColor(t.ink)
+					helperText(c, t, snapshotMeta(meta))
+				})
 				actionRow(c, t, func() {
 					if i+1 < len(a.hist.snapshots) {
 						if ui.Button(c.Key("compare-"+meta.ID), "Compare with previous").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {

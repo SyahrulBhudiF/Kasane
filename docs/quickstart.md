@@ -6,7 +6,7 @@ This guide follows the labels in the shipped native app. Kasane is a foreground 
 
 Use a packaged build for Linux, macOS, or Windows from the release you are testing. See [supported platforms](platforms.md) for the current build and runtime matrix. For a source build, run `bazel run //:kasane` (see the [README](../README.md)).
 
-The first window is **Overview**. It shows **No storage connected** until you connect a provider.
+On your first launch, **Overview** welcomes you and offers **Connect Google Drive**.
 
 ## 2. Connect Google Drive
 
@@ -24,7 +24,7 @@ The token is stored in your OS keyring (Keychain, Credential Manager, or Secret 
 
 Kasane saves the folder and starts syncing automatically. Put photos or other files into it; they upload in the background while Kasane is open. New files from Google Drive download into the same folder. There is no preview or transfer button in the normal flow.
 
-Overview shows the folder name, a plain status such as **is up to date** or **Waiting to sync**, and the last activity entries. The status is text and icon, not color alone.
+**Overview** shows the folder name, a plain status such as **Up to date** or **Waiting to sync**, and recent activity. Use **Folders** to open the folder on this device or in Drive, and **Activity** to see more events from this session. The bottom bar shows whether Drive is connected.
 
 ![Automatic sync status](assets/kasane-auto-sync.png)
 
@@ -34,7 +34,7 @@ Select **Review changes** for conflicts, filters, or recovery. This is the advan
 
 - **Keep remote** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
 - **Keep local** and **Keep both** require a provider that can safely replace a remote file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
-- **Change folder** stops the current folder and opens the native picker.
+- **Change folder** in **Folders** stops the current folder and opens the native picker.
 - Use **Start syncing** if automatic sync was stopped by opening Review changes.
 
 Closing or quitting Kasane during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview offers **Resume transfers**.
@@ -52,7 +52,7 @@ A restore saves a safety snapshot first and records the restored state as a new 
 
 ## 6. Disconnect
 
-Select **Manage** on the connected card, then **Disconnect Google Drive**, and confirm. Kasane revokes the grant when possible, removes the keyring token, and clears the saved connection. Local files, the saved folder, the journal, and History stay on this device. A pending queue can be resumed after you reconnect the same folder.
+Open **Settings**, select **Disconnect Google Drive**, and confirm. Kasane revokes the grant when possible, removes the keyring token, and clears the saved connection. Local files, the saved folder, the journal, and History stay on this device. A pending queue can be resumed after you reconnect the same folder.
 
 ## Current scope
 

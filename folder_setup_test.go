@@ -70,7 +70,7 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Preview sync")
 	waitDone(t, a.folderDone, "successful preview")
 	view.Frame()
-	for _, text := range []string{"Google Drive: Example Drive", "Uploads: 1   Downloads: 1   Conflicts: 1   Skipped: 1", "Upload · upload.txt", "Download · download.txt", "Conflict · conflict.txt", "Excluded · private.txt"} {
+	for _, text := range []string{"Google Drive: Example Drive", "Uploads: 1   Downloads: 1   Conflicts: 1   Skipped: 1", "Upload · upload.txt", "Download · download.txt", "Conflict", "conflict.txt", "On this device", "In Google Drive", "Excluded · private.txt"} {
 		if !view.HasText(text) {
 			t.Errorf("missing %q: %q", text, view.Texts())
 		}

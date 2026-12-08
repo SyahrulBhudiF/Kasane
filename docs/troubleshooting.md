@@ -20,7 +20,7 @@ This guide covers what Kasane stores, where it sends data, how to read an error,
 
 ## Diagnostics
 
-**Manage** → **Copy diagnostics** copies the provider, status, an opaque root hash, credential source, and error category. It never includes tokens, client credentials, root names, file paths, provider IDs, upload sessions, or file contents. Paste it into a support note only after reviewing it.
+**Settings** → **Copy diagnostics** copies the provider, status, an opaque root hash, credential source, and error category. It never includes tokens, client credentials, root names, file paths, provider IDs, upload sessions, or file contents. Paste it into a support note only after reviewing it.
 
 Kasane does not write an application log. A crash may print a stack containing source paths to stderr or the crash log; it is local and never uploaded.
 
@@ -69,7 +69,7 @@ Only files in the selected folder are uploaded. The automatic loop reads listing
 
 **"The connected Drive folder is no longer accessible."** The folder was moved, unshared, or deleted, or the account lost access. Check it in Drive, then reconnect.
 
-**"The local folder is no longer available."** The folder was moved or replaced. Select **Change folder** and choose it again; a replaced directory is not treated as the old one.
+**"The local folder is no longer available."** The folder was moved or replaced. Open **Folders**, select **Change folder**, and choose it again; a replaced directory is not treated as the old one.
 
 **"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. The automatic loop resumes revalidated work; if it stays blocked, use **Review changes** or **Resume transfers** on Overview.
 

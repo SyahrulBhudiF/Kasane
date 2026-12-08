@@ -3,9 +3,10 @@ package main
 import "github.com/egoist/mygo/ui"
 
 var (
-	lightAccent        = ui.Hex("#873f35")
-	lightAccentHover   = ui.Hex("#75352d")
-	lightAccentPressed = ui.Hex("#642c25")
+	// The brand swatch is lighter; button fill needs contrast with white text.
+	lightAccent        = ui.Hex("#9c4f40")
+	lightAccentHover   = ui.Hex("#8d4437")
+	lightAccentPressed = ui.Hex("#7d3b30")
 	darkAccent         = ui.Hex("#e0a196")
 	darkAccentHover    = ui.Hex("#e8b3a9")
 	darkAccentPressed  = ui.Hex("#d18f84")
@@ -15,6 +16,12 @@ var (
 // It copies the system theme so its dark/light and platform metrics remain.
 func applyTheme(c *ui.Context) {
 	th := *c.Theme()
+	t := tokens(c)
+	th.Background, th.Surface, th.Border = t.bg, t.card, t.border
+	th.SurfaceHover, th.SurfacePressed = t.sidebar, t.accentSoft
+	th.Text, th.TextMuted = t.ink, t.muted
+	th.Success, th.Warning, th.Danger = t.successInk, t.warningInk, t.dangerInk
+	th.Radius, th.Spacing, th.FontSize = t.radius, 4, t.body
 	if th.Dark {
 		th.Accent, th.AccentHover, th.AccentPressed = darkAccent, darkAccentHover, darkAccentPressed
 		th.AccentText, th.InactiveAccent = ui.Hex("#1b1412"), darkAccent
@@ -53,23 +60,23 @@ func tokens(c *ui.Context) palette {
 			warningBg: ui.Hex("#2e2718"), warningInk: ui.Hex("#e8c37c"),
 			dangerBg: ui.Hex("#331f1c"), dangerInk: ui.Hex("#f0a89f"),
 			focus:  th.Focus,
-			radius: 12, pagePaddingX: 34, pagePaddingY: 32,
-			headerSize: 36, subtitleSize: 17, sectionSize: 19, body: 14,
-			small: 13, micro: 12, gapS: 8, gapM: 12, gapL: 24,
+			radius: 8, pagePaddingX: 32, pagePaddingY: 24,
+			headerSize: 28, subtitleSize: 14, sectionSize: 16, body: 14,
+			small: 13, micro: 12, gapS: 8, gapM: 16, gapL: 24,
 		}
 	}
 	return palette{
-		bg: ui.Hex("#fbf8f7"), sidebar: ui.Hex("#f2ecea"), card: ui.Hex("#ffffff"),
-		iconBg: ui.Hex("#ffffff88"), border: ui.Hex("#e5ddda"),
-		ink: ui.Hex("#21201e"), muted: ui.Hex("#625b57"),
-		accent: lightAccent, accentSoft: ui.Hex("#ecd7d2"),
-		successBg: ui.Hex("#e9eee6"), successInk: ui.Hex("#455844"),
-		warningBg: ui.Hex("#f7efe1"), warningInk: ui.Hex("#7a5a22"),
+		bg: ui.Hex("#f8f6f3"), sidebar: ui.Hex("#efece8"), card: ui.Hex("#ffffff"),
+		iconBg: ui.Hex("#ffffff88"), border: ui.Hex("#e2ddd7"),
+		ink: ui.Hex("#292724"), muted: ui.Hex("#655e57"),
+		accent: lightAccent, accentSoft: ui.Hex("#eedbd5"),
+		successBg: ui.Hex("#e8eee4"), successInk: ui.Hex("#476240"),
+		warningBg: ui.Hex("#f4ebdb"), warningInk: ui.Hex("#775520"),
 		dangerBg: ui.Hex("#f7e7e4"), dangerInk: ui.Hex("#8b3a30"),
 		focus:  th.Focus,
-		radius: 12, pagePaddingX: 34, pagePaddingY: 32,
-		headerSize: 36, subtitleSize: 17, sectionSize: 19, body: 14,
-		small: 13, micro: 12, gapS: 8, gapM: 12, gapL: 24,
+		radius: 8, pagePaddingX: 32, pagePaddingY: 24,
+		headerSize: 28, subtitleSize: 14, sectionSize: 16, body: 14,
+		small: 13, micro: 12, gapS: 8, gapM: 16, gapL: 24,
 	}
 }
 

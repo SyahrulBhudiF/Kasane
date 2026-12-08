@@ -2,6 +2,73 @@ package main
 
 import "github.com/egoist/mygo/ui"
 
+var mark = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
+	<path fill="#cf9f94" d="M2 33 24 21 46 33 24 45z"/>
+	<path fill="#deb0a4" stroke="#f8f6f3" stroke-width="1" d="M2 24 24 12 46 24 24 36z"/>
+	<path fill="#b96d5c" stroke="#f8f6f3" stroke-width="1" d="M2 15 24 3 46 15 24 27z"/>
+</svg>`))
+
+var landscape = ui.MustParseSVG([]byte(`<svg viewBox="0 0 256 144">
+	<circle cx="169" cy="43" r="25" fill="#dba99b"/>
+	<path fill="#d3c9b8" d="M4 122 58 87 87 104 133 50 200 103 222 88 252 122Z"/>
+	<path fill="#f5eee4" d="M100 87 133 50 174 83 148 75 143 84 133 72 121 83 116 77Z"/>
+	<path fill="#a7ab96" d="M4 122 51 104 92 110 130 122 187 107 225 112 252 122Z"/>
+</svg>`))
+
+// Outline icons share geometry across appearances. Text carries the accessible name.
+type lineIcon struct{ light, dark *ui.SVG }
+
+func outline(path string) lineIcon {
+	svg := func(stroke string) *ui.SVG {
+		return ui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><path fill="none" stroke="` + stroke + `" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="` + path + `"/></svg>`))
+	}
+	return lineIcon{svg("#292724"), svg("#f4eeea")}
+}
+
+var (
+	homeIcon     = outline("M3 10 12 3l9 7M5 9v11h14V9M10 20v-6h4v6")
+	folderIcon   = outline("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18")
+	activityIcon = outline("M2 12h5l3-7 4 14 3-7h5")
+	historyIcon  = outline("M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7M12 7v5l4 2")
+	settingsIcon = outline("M9 3h6l1 3 3 1 2 4-2 3v3l-4 3-3-1-3 1-4-3v-3l-2-3 2-4 3-1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z")
+	cloudIcon    = outline("M6 19a4 4 0 0 1-.5-8 6.5 6.5 0 0 1 12.5-1.5A4.8 4.8 0 1 1 18 19z")
+)
+
+func drawIcon(c *ui.Context, icon lineIcon) {
+	image := icon.light
+	if c.Theme().Dark {
+		image = icon.dark
+	}
+	ui.Image(c, image).Size(17, 17).Shrink(0)
+}
+
+func sidebarItem(c *ui.Context, t palette, icon lineIcon, label string, active bool) bool {
+	item := ui.ButtonBase(c).FillWidth().Radius(t.radius).Padding(8, 10).Gap(t.gapS).
+		Justify(ui.Start).AlignItems(ui.Center).Role(ui.RoleButton).Label(label).AccessSelected(active).
+		FocusRing(true).FocusRingColor(t.focus)
+	if active {
+		item.Background(t.accentSoft)
+	} else if item.Hovered() {
+		item.Background(t.card)
+	}
+	item.Children(func() {
+		drawIcon(c, icon)
+		text := ui.Text(c, label).FontSize(t.small).TextColor(t.ink)
+		if active {
+			text.Bold()
+		}
+	})
+	return item.Clicked()
+}
+
+func statusPill(c *ui.Context, t palette, tone statusTone, label string) {
+	bg, ink := t.toneColors(tone)
+	ui.Row(c).Radius(12).Padding(4, 8).AlignItems(ui.Center).Gap(6).Background(bg).Shrink(0).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(ink)
+		ui.Text(c, label).FontSize(t.micro).TextColor(ink).SingleLine()
+	})
+}
+
 func pageHeader(c *ui.Context, t palette, title, subtitle string) {
 	ui.Column(c).Gap(5).Children(func() {
 		ui.Text(c, title).FontSize(t.headerSize).Bold().TextColor(t.ink)
@@ -25,12 +92,12 @@ func errorBanner(c *ui.Context, t palette, text string) {
 
 func statusCard(c *ui.Context, t palette, tone statusTone, symbol, title, detail string, actions func()) {
 	bg, iconInk := t.toneColors(tone)
-	ui.Row(c).FillWidth().Radius(15).Padding(18).Gap(14).AlignItems(ui.Center).Background(bg).Children(func() {
+	ui.Row(c).FillWidth().Radius(t.radius).Border(1, t.border).Padding(t.gapM).Gap(t.gapM).AlignItems(ui.Start).Background(bg).Children(func() {
 		if symbol != "" {
 			iconCircle(c, t, iconInk, symbol)
 		}
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, title).FontSize(19).Bold().TextColor(t.ink).Wrap()
+		ui.Column(c).Grow(1).Gap(6).Children(func() {
+			ui.Text(c, title).FontSize(t.sectionSize).Bold().TextColor(t.ink).Wrap()
 			if detail != "" {
 				ui.Text(c, detail).FontSize(t.body).TextColor(t.muted).Wrap()
 			}
@@ -44,8 +111,10 @@ func statusCard(c *ui.Context, t palette, tone statusTone, symbol, title, detail
 func emptyState(c *ui.Context, t palette, title, description string) {
 	ui.Column(c).Gap(t.gapM).Children(func() {
 		sectionTitle(c, t, title)
-		ui.Row(c).FillWidth().Radius(13).Border(1, t.border).Padding(18).Children(func() {
-			ui.Text(c, description).FontSize(15).TextColor(t.muted).Wrap()
+		listCard(c, t, func() {
+			listRow(c, t, func() {
+				ui.Text(c, description).FontSize(15).TextColor(t.muted).Wrap()
+			})
 		})
 	})
 }
@@ -63,8 +132,15 @@ func actionRow(c *ui.Context, t palette, actions func()) {
 	ui.Row(c).Gap(t.gapS).Children(actions)
 }
 
+func versionSummary(c *ui.Context, t palette, label, detail string) {
+	ui.Column(c).Basis(0).Grow(1).Gap(4).Padding(8).Radius(t.radius).Background(t.bg).Children(func() {
+		ui.Text(c, label).FontSize(t.small).Bold().TextColor(t.ink).Wrap()
+		helperText(c, t, detail)
+	})
+}
+
 func listCard(c *ui.Context, t palette, children func()) {
-	ui.Column(c).FillWidth().Radius(13).Border(1, t.border).Children(children)
+	ui.Column(c).FillWidth().Radius(t.radius).Border(1, t.border).Background(t.card).Children(children)
 }
 
 func listRow(c *ui.Context, t palette, children func()) {
@@ -84,14 +160,7 @@ func iconCircle(c *ui.Context, t palette, ink ui.Color, symbol string) {
 // syncedFolderCard keeps the full path and its actions on separate lines so a
 // long path wraps without squeezing the buttons.
 func syncedFolderCard(c *ui.Context, t palette, path string, actions func()) {
-	ui.Row(c).FillWidth().Radius(15).Padding(18).Gap(t.gapM).Background(t.successBg).Children(func() {
-		iconCircle(c, t, t.successInk, "✓")
-		ui.Column(c).Grow(1).Gap(t.gapS).Children(func() {
-			ui.Text(c, "Synced folder").FontSize(19).Bold().TextColor(t.ink)
-			ui.Text(c, path).FontSize(t.body).TextColor(t.muted).Wrap()
-			actionRow(c, t, actions)
-		})
-	})
+	statusCard(c, t, toneSuccess, "✓", "Synced folder", path, actions)
 }
 
 func progressRow(c *ui.Context, t palette, label string) {

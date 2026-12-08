@@ -46,6 +46,22 @@ func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 	if view.HasText("Preview sync") || view.HasText("Transfer new files") || view.HasText(local) {
 		t.Fatalf("automatic flow exposed a technical path or preview control: %q", view.Texts())
 	}
+	waitUntil(t, "up-to-date status", func() bool {
+		view.Frame()
+		return view.HasText("Up to date") && containsText(view.Texts(), "Last checked ")
+	})
+	if err := view.Click("Folders"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText(filepath.Base(local)) || !view.HasText("Google Drive / Example Drive") || !view.HasText("Change folder") || view.HasText(local) {
+		t.Fatalf("folder page should show names and offer the picker without exposing the local path: %q", view.Texts())
+	}
+	if err := view.Click("Activity"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText("Synced 2 new files.") {
+		t.Fatalf("activity page did not show the completed transfers: %q", view.Texts())
+	}
 	if data, err := os.ReadFile(filepath.Join(local, "from-drive.jpg")); err != nil || string(data) != "remote photo" {
 		t.Fatalf("downloaded photo = %q, %v", data, err)
 	}

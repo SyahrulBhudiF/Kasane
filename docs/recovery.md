@@ -17,7 +17,7 @@ A blocked item means the executor could not verify the previous outcome. It is n
 
 **You see:** "Reconnect Google Drive", "needs authorization again", or a sign-in error.
 
-1. Select **Manage** or **Reconnect**.
+1. Select **Reconnect** on **Overview** or in **Settings**.
 2. Complete **Continue with Google** with the intended account.
 3. Choose the saved Kasane folder or the exact folder you want.
 4. If the wrong account is signed in, disconnect and sign in again. A stored credential is bound to its provider, OAuth client, and root; Kasane ignores a token that does not match the saved connection.
@@ -29,8 +29,8 @@ A new account does not gain access to the previous account's files. Local files,
 **You see:** "The local folder is no longer available" or "The folders changed after preview."
 
 1. Reconnect the drive if needed.
-2. Select **Change folder** and choose the folder's current location.
-3. Preview again. A replaced directory is refused rather than treated as the old folder.
+2. Open **Folders**, select **Change folder**, and choose the folder's current location.
+3. If you were reviewing changes, review again. Kasane refuses to treat a replaced directory as the old folder.
 4. A pending queue tied to the old path is not resumed against a different directory.
 
 ## Drive is full, quota is exceeded, or the disk is full
@@ -73,7 +73,7 @@ If the saved folder belongs to a different provider root, Kasane does not offer 
 
 ## Disconnect
 
-**Manage** → **Disconnect Google Drive** → **Disconnect**.
+**Settings** → **Disconnect Google Drive** → **Disconnect**.
 
 Kasane revokes the grant when possible, removes the token from the OS keyring, and clears the saved connection. If revocation fails, it still disconnects locally and tells you to revoke access in your Google Account. Local files, the saved folder, the journal, and History are not deleted. Disconnect is disabled while a transfer is active, including paused; stop the transfer first.
 

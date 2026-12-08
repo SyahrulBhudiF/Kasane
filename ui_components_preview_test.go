@@ -18,6 +18,9 @@ func componentPreview(c *ui.Context, dark bool, clicked *bool) {
 	ui.Scroll(c).Fill().Background(t.bg).Children(func() {
 		ui.Column(c).Padding(24).Gap(16).Children(func() {
 			pageHeader(c, t, "Design system", "One vocabulary for every Kasane screen.")
+			sidebarItem(c, t, homeIcon, "Overview", true)
+			statusPill(c, t, toneSuccess, "Up to date")
+			versionSummary(c, t, "On this device", "120 B")
 			statusCard(c, t, toneSuccess, "✓", "Connected", "The token is in the OS keyring.", nil)
 			statusCard(c, t, toneWarning, "!", "Needs attention", "Reconnect to continue.", func() {
 				if ui.Button(c, "Review").Clicked() {
@@ -61,7 +64,7 @@ func componentPreview(c *ui.Context, dark bool, clicked *bool) {
 func TestDesignSystemPreview(t *testing.T) {
 	clicked := false
 	view := ui.NewTester(func(c *ui.Context) { componentPreview(c, false, &clicked) }, 760, 1400)
-	for _, text := range []string{"Design system", "Connected", "Needs attention", "Offline", "Empty state", "An actionable error message.", "A list row", "A second row", "Primary", "Disabled", "Transferring 1 of 2…", "Modal header"} {
+	for _, text := range []string{"Design system", "Overview", "Up to date", "On this device", "Connected", "Needs attention", "Offline", "Empty state", "An actionable error message.", "A list row", "A second row", "Primary", "Disabled", "Transferring 1 of 2…", "Modal header"} {
 		if !view.HasText(text) {
 			t.Fatalf("preview is missing %q: %q", text, view.Texts())
 		}

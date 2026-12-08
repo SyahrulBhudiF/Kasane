@@ -7,22 +7,11 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
-var mark = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
-	<path fill="#bf7164" d="M3 33l21-12 21 12-21 12z"/>
-	<path fill="#e7afa4" d="M3 24l21-12 21 12-21 12z"/>
-	<path fill="#a75246" d="M3 16l21-12 21 12v3L24 31 3 19z"/>
-	<path fill="#d18375" d="M3 16 24 4l21 12-21 12z"/>
-</svg>`))
-
 func (a *app) view(c *ui.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	applyTheme(c)
-	if a.screen == screenHistory {
-		a.historyScreen(c)
-	} else {
-		a.overview(c)
-	}
+	a.workspace(c, tokens(c))
 	ui.Modal(c, &a.connectOpen, func() { a.connectModal(c) })
 	if a.connectBusy {
 		a.connectOpen = true
@@ -51,80 +40,25 @@ func (a *app) view(c *ui.Context) {
 	}
 }
 
-func (a *app) overview(c *ui.Context) {
-	t := tokens(c)
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(t.bg).Children(func() {
-		a.sidebar(c, t)
-		ui.Scroll(c).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(t.pagePaddingX, t.pagePaddingY).Gap(24).Children(func() {
-				pageHeader(c, t, "Overview", "A local-first workspace for your files.")
-				a.storageCard(c, t)
-				a.folderCard(c, t)
-				a.pendingCard(c, t)
-				a.activitySection(c, t)
-				helper := "Keep Kasane open to sync new files. Everything stays on this device and in your Drive."
-				if a.manualPreview {
-					helper = "Closing Kasane stops sync. Pending transfers are saved and can resume next launch."
-				}
-				helperText(c, t, helper)
-				ui.Text(c, "LOCAL FIRST").FontSize(t.micro).Bold().TextColor(t.accent)
-			})
-		})
-	})
-}
-
-func (a *app) sidebar(c *ui.Context, t palette) {
-	ui.Column(c).Width(206).Shrink(0).Background(t.sidebar).Padding(28, 20).Gap(20).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Image(c, mark).Width(40).Height(40)
-			ui.Text(c, "Kasane").FontSize(26).Bold().TextColor(t.ink)
-		})
-		a.navItem(c, t, "Overview", screenOverview)
-		a.navItem(c, t, "History", screenHistory)
-		ui.Column(c).Gap(4).Children(func() {
-			storage := ui.ButtonBase(c).FillWidth().Radius(t.radius).Padding(12, 16).Gap(10).AlignItems(ui.Center).
-				FocusRing(true).FocusRingColor(t.focus)
-			if storage.Clicked() {
-				a.openConnect()
-			}
-			storage.Children(func() {
-				ui.Row(c).Width(8).Height(8).Radius(4).Background(a.storageDot(t))
-				ui.Text(c, "Storage").FontSize(15).TextColor(t.ink)
-			})
-			ui.Text(c, a.storageStatus()).FontSize(t.micro).TextColor(t.muted)
-		})
-		ui.Spacer(c)
-		ui.Text(c, "Your files, your storage.").FontSize(t.small).TextColor(t.muted)
-	})
-}
-
-func (a *app) navItem(c *ui.Context, t palette, label string, target appScreen) {
-	active := a.screen == target
-	item := ui.ButtonBase(c).FillWidth().Radius(t.radius).Padding(12, 16).
-		FocusRing(true).FocusRingColor(t.focus)
-	if active {
-		item = item.Background(t.accentSoft)
+func (a *app) overview(c *ui.Context, t palette) {
+	if a.status == statusDisconnected && a.err == "" && a.synced.path == "" {
+		a.onboarding(c, t)
+		return
 	}
-	if item.Clicked() {
-		a.navigate(target)
+	pageHeader(c, t, "Overview", "See what’s happening with your files.")
+	if a.status != statusConnected {
+		a.storageCard(c, t)
 	}
-	item.Children(func() {
-		text := ui.Text(c, label).FontSize(15).TextColor(t.ink)
-		if active {
-			text.Bold().TextColor(t.accent)
-		}
-	})
+	if a.status == statusConnected {
+		a.folderCard(c, t)
+	}
+	a.pendingCard(c, t)
+	sectionTitle(c, t, "Recent activity")
+	a.activityList(c, t, 5)
+	helperText(c, t, "Keep Kasane open to sync files. Your files stay on this device and in Google Drive.")
 }
 
-func (a *app) navigate(target appScreen) {
-	a.screen = target
-	if target == screenHistory {
-		a.loadHistory()
-	}
-}
-
-func (a *app) activitySection(c *ui.Context, t palette) {
-	sectionTitle(c, t, "Recent Activity")
+func (a *app) activityList(c *ui.Context, t palette, limit int) {
 	if len(a.activities) == 0 {
 		listCard(c, t, func() {
 			listRow(c, t, func() {
@@ -134,16 +68,14 @@ func (a *app) activitySection(c *ui.Context, t palette) {
 		return
 	}
 	listCard(c, t, func() {
-		start := len(a.activities) - 5
-		if start < 0 {
-			start = 0
-		}
+		start := max(len(a.activities)-limit, 0)
 		for i := len(a.activities) - 1; i >= start; i-- {
 			act := a.activities[i]
 			listRow(c, t, func() {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					ui.Text(c, act.at.Format("15:04")).FontSize(t.small).TextColor(t.muted)
-					ui.Text(c, act.text).FontSize(t.body).TextColor(t.ink).Wrap()
+					drawIcon(c, activityIcon)
+					ui.Text(c, act.text).Grow(1).FontSize(t.body).TextColor(t.ink).Wrap()
+					ui.Text(c, act.at.Local().Format("15:04")).Shrink(0).FontSize(t.small).TextColor(t.muted)
 				})
 			})
 			if i > start {
@@ -153,27 +85,25 @@ func (a *app) activitySection(c *ui.Context, t palette) {
 	})
 }
 
-func (a *app) storageDot(t palette) ui.Color {
+func (a *app) storageTone() statusTone {
 	switch a.status {
 	case statusConnected:
-		return t.successInk
+		return toneSuccess
 	case statusConnecting, statusChecking, statusDisconnecting, statusReconnect:
-		return t.warningInk
+		return toneWarning
 	case statusFailed:
-		return t.dangerInk
+		return toneDanger
 	default:
-		return t.muted
+		return toneNeutral
 	}
 }
 
-// storageStatus is the text form of the dot's state. Sync state is never
-// communicated by color alone.
 func (a *app) storageStatus() string {
 	switch a.status {
 	case statusConnected:
 		return "Connected"
 	case statusChecking:
-		return "Checking keyring…"
+		return "Checking connection…"
 	case statusConnecting:
 		return "Connecting…"
 	case statusDisconnecting:
@@ -191,15 +121,12 @@ func (a *app) storageCard(c *ui.Context, t palette) {
 	switch a.status {
 	case statusConnected:
 		statusCard(c, t, toneSuccess, "✓", "Google Drive connected", a.cfg.RootName, func() {
-			if ui.Button(c, "Manage").Clicked() {
-				a.openConnect()
-			}
 			if ui.Button(c, "Disconnect Google Drive").Disabled(a.folder.busy()).Clicked() {
 				a.confirmDisconnect = true
 			}
 		})
 	case statusChecking:
-		statusCard(c, t, toneWarning, "", "Checking Google Drive…", "Looking for the saved token in your OS keyring.", func() {
+		statusCard(c, t, toneWarning, "", "Checking Google Drive…", "Checking your saved connection.", func() {
 			ui.Spinner(c).Width(18).Height(18)
 		})
 	case statusConnecting:
@@ -236,7 +163,7 @@ func (a *app) storageCard(c *ui.Context, t palette) {
 		})
 	default:
 		title := "No storage connected"
-		detail := "Connect your own Google Drive. Tokens stay in your OS keyring."
+		detail := "Connect Google Drive to sync files from this device."
 		tone := toneNeutral
 		if a.err != "" {
 			title = "Google Drive disconnected"
@@ -253,10 +180,6 @@ func (a *app) storageCard(c *ui.Context, t palette) {
 
 func (a *app) connectModal(c *ui.Context) {
 	t := tokens(c)
-	if a.status == statusConnected && !a.connectBusy {
-		a.connectedModal(c, t)
-		return
-	}
 	oauth := a.connectionOAuth()
 	configured := oauth.ClientID != "" && oauth.ClientSecret != ""
 	ui.Column(c).Width(500).Gap(12).Children(func() {
@@ -332,24 +255,6 @@ func (a *app) driveFolders(c *ui.Context, t palette, folders []storage.Root) {
 				if ui.Button(c.Key(folder.ID), label).FillWidth().Disabled(a.connectBusy).Clicked() {
 					a.beginConnect(folder.ID, "")
 				}
-			}
-		})
-	})
-}
-
-func (a *app) connectedModal(c *ui.Context, t palette) {
-	ui.Column(c).Width(460).Gap(12).Children(func() {
-		modalHeader(c, t, "Google Drive", "Connected to "+a.cfg.RootName)
-		statusCard(c, t, toneSuccess, "✓", "Token stored in the OS keyring", "", nil)
-		actionRow(c, t, func() {
-			if ui.PrimaryButton(c, "Disconnect Google Drive").Clicked() {
-				a.confirmDisconnect = true
-			}
-			if ui.Button(c, "Copy diagnostics").Clicked() {
-				c.WriteClipboard(a.diagnostics())
-			}
-			if ui.Button(c, "Close").Clicked() {
-				a.closeConnect()
 			}
 		})
 	})

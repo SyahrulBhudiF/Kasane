@@ -54,6 +54,7 @@ type app struct {
 	auto          autoSyncState
 	activities    []activity
 	screen        appScreen
+	openFolderErr string
 	hist          historyView
 	pending       pendingInfo
 
@@ -363,6 +364,9 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 			a.recordActivity("Connected Google Drive: " + root.Name)
 			a.status = statusConnected
 			a.err = ""
+			if previous.RootID == "" && a.synced.path == "" {
+				a.navigate(screenOverview)
+			}
 			a.startAutoSyncLocked()
 			a.closeConnect()
 		})

@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
@@ -10,10 +10,6 @@ import (
 )
 
 func (a *app) folderCard(c *ui.Context, t palette) {
-	if a.status != statusConnected {
-		emptyState(c, t, "Synced Folders", "No folders are being watched.")
-		return
-	}
 	if a.synced.path != "" {
 		if !a.manualPreview {
 			a.autoSyncCard(c, t)
@@ -30,7 +26,10 @@ func (a *app) folderCard(c *ui.Context, t palette) {
 		return
 	}
 	if !a.manualPreview {
-		statusCard(c, t, toneWarning, "", "Sync your folder", "Put photos or files here; Kasane uploads them automatically.", func() {
+		if a.auto.phase == autoSyncAttention && a.auto.detail != "" {
+			errorBanner(c, t, a.auto.detail)
+		}
+		statusCard(c, t, toneNeutral, "", "Choose where to put your files", "Once you choose a folder, Kasane syncs new photos and files you put there.", func() {
 			if ui.PrimaryButton(c, "Choose folder").Disabled(a.folder.busy()).Clicked() {
 				a.chooseLocalFolder()
 			}
@@ -45,52 +44,46 @@ func (a *app) folderCard(c *ui.Context, t palette) {
 }
 
 func (a *app) autoSyncCard(c *ui.Context, t palette) {
-	name := filepath.Base(a.synced.path)
-	if name == "." || name == string(filepath.Separator) || name == "" {
-		name = "your folder"
-	}
-	tone, icon := toneWarning, "↻"
-	title := "Syncing " + name
-	switch a.auto.phase {
-	case autoSyncUpToDate:
-		tone, icon, title = toneSuccess, "✓", name+" is up to date"
-	case autoSyncOffline:
-		tone, icon, title = toneWarning, "!", "Waiting to sync "+name
-	case autoSyncAttention:
-		tone, icon, title = toneDanger, "!", name+" needs attention"
-	case autoSyncIdle:
-		tone, icon, title = toneNeutral, "–", "Sync "+name
-	}
+	name := folderDisplayName(a.synced.path)
+	tone, label := a.folderStatus()
+	icon, title := "↻", label
 	detail := a.auto.detail
-	if detail == "" {
-		detail = "Files you put here sync automatically."
+	switch label {
+	case "Up to date":
+		icon, title = "✓", name+" is up to date"
+		if !a.auto.lastChecked.IsZero() {
+			detail = "Last checked " + a.auto.lastChecked.Local().Format("2 Jan, 15:04") + "."
+		}
+	case "Needs attention":
+		icon, title = "!", name+" needs attention"
+	case "Waiting to sync":
+		icon, title = "!", "Waiting to sync "+name
+	case "Idle":
+		icon, title = "–", "Sync "+name
+		detail = "Start syncing to check for new files in this folder."
 	}
 	statusCard(c, t, tone, icon, title, detail, func() {
-		if !a.auto.running {
-			if ui.PrimaryButton(c, "Start syncing").Disabled(a.folder.busy()).Clicked() {
-				go a.startAutoSync()
-			}
-		}
-		if ui.Button(c, "Review changes").Disabled(a.folder.busy()).Clicked() {
-			a.openManualReview()
-		}
-		if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
-			a.changeFolder()
-		}
+		a.openFolderButton(c)
+		a.autoReviewActions(c)
 	})
+	if a.openFolderErr != "" {
+		errorBanner(c, t, a.openFolderErr)
+	}
+}
+
+func (a *app) autoReviewActions(c *ui.Context) {
+	if !a.auto.running && a.matchesDriveFolder() && ui.Button(c, "Start syncing").Disabled(a.folder.busy()).Clicked() {
+		a.startAutoSyncLocked()
+	}
+	if ui.Button(c, "Review changes").Disabled(a.folder.busy() || !a.matchesDriveFolder()).Clicked() {
+		a.openManualReview()
+	}
 }
 
 func (a *app) openManualReview() {
 	go func() {
 		a.stopAutoSync()
 		a.publish(func() { a.reviewSavedFolder() })
-	}()
-}
-
-func (a *app) changeFolder() {
-	go func() {
-		a.stopAutoSync()
-		a.publish(func() { a.chooseLocalFolder() })
 	}()
 }
 
@@ -107,33 +100,20 @@ func (a *app) folderSetupModal(c *ui.Context) {
 	s := &a.folder
 	ui.Column(c).Width(512).Gap(12).Children(func() {
 		title := "First sync preview"
-		if s.resumingPending {
+		switch {
+		case s.resumingPending:
 			title = "Pending transfers"
+		case s.path != "" && s.path == a.synced.path:
+			title = "Review folder changes"
 		}
 		modalHeader(c, t, title, "")
 		ui.Scroll(c).FillWidth().MaxHeight(373).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				ui.Text(c, "Google Drive: "+a.cfg.RootName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 				if s.path != "" {
-					ui.Text(c, "On this device: "+s.path).FontSize(t.body).TextColor(t.muted).Wrap()
+					ui.Text(c, "On this device: "+folderDisplayName(s.path)).FontSize(t.body).TextColor(t.muted).Wrap()
 					if s.resumingPending {
 						helperText(c, t, "Kasane rechecks every saved file before continuing.")
-					} else {
-						helperText(c, t, "Optional filters: one relative glob per line. Leave Include blank for all files. Ignore wins.")
-						include, exclude := s.include, s.exclude
-						ui.Row(c).FillWidth().Gap(10).Children(func() {
-							ui.Column(c).Grow(1).Gap(4).Children(func() {
-								ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
-								ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
-							})
-							ui.Column(c).Grow(1).Gap(4).Children(func() {
-								ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
-								ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
-							})
-						})
-						if s.include != include || s.exclude != exclude {
-							s.plan, s.err = nil, ""
-						}
 					}
 				}
 				if s.err != "" {
@@ -169,13 +149,20 @@ func (a *app) folderSetupModal(c *ui.Context) {
 						}
 					}
 					progressRow(c, t, label)
+					if s.applying && !s.resolving && s.total > 0 && s.progress.RootID != "" {
+						completed := max(0, s.total-len(s.progress.Items))
+						ui.Progress(c, float64(completed)/float64(s.total)).FillWidth().Label("Transfer progress")
+					}
 				}
 				if s.plan != nil {
 					a.showFolderPreview(c, t, *s.plan)
 				}
+				if s.path != "" && !s.resumingPending && !s.applying {
+					s.filterFields(c, t)
+				}
 			})
 		})
-		note := "Preview only reads listings. Transferring creates new files; it won’t replace or delete anything."
+		note := "Preview doesn’t change files. Transfer new files won’t replace or delete anything."
 		cancelLabel := "Cancel"
 		if s.applying {
 			note = "Pause stops new work; running transfers finish to a checkpoint. Closing Kasane saves pending work for the next launch."
@@ -230,6 +217,25 @@ func (a *app) folderSetupModal(c *ui.Context) {
 	})
 }
 
+func (s *folderSetup) filterFields(c *ui.Context, t palette) {
+	sectionTitle(c, t, "Optional filters")
+	helperText(c, t, "One pattern per line. Leave Include blank for all files. Ignore wins.")
+	include, exclude := s.include, s.exclude
+	ui.Row(c).FillWidth().Gap(t.gapS).Children(func() {
+		ui.Column(c).Grow(1).Gap(4).Children(func() {
+			ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
+			ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
+		})
+		ui.Column(c).Grow(1).Gap(4).Children(func() {
+			ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
+			ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
+		})
+	})
+	if s.include != include || s.exclude != exclude {
+		s.plan, s.err = nil, ""
+	}
+}
+
 func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFilePreview) {
 	plan := preview.Plan
 	if plan.Blocked {
@@ -263,10 +269,33 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 		shown++
 	}
 	for i, conflict := range plan.Conflicts {
-		row("Conflict", conflict.Path, t.dangerInk)
-		if i < 5 && !a.folder.applying {
-			a.conflictChoices(c, t, conflict, preview.Capabilities)
+		if i >= 5 || a.folder.applying {
+			row("Conflict", conflict.Path, t.dangerInk)
+			continue
 		}
+		shown++
+		listCard(c.Key(conflict.ID), t, func() {
+			listRow(c, t, func() {
+				ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
+					statusPill(c, t, toneDanger, "Conflict")
+					ui.Text(c, conflict.Path).Grow(1).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+				})
+				ui.Row(c).FillWidth().Gap(t.gapM).Children(func() {
+					local, remote := "No local copy", "No cloud copy"
+					if f := conflict.Local; f != nil {
+						local = conflictVersion(f.Kind, f.Size, f.ModTime)
+					}
+					if f := conflict.Remote; f != nil {
+						remote = conflictVersion(f.Kind, f.Size, f.ModTime)
+					} else if len(conflict.Remotes) > 0 {
+						remote = fmt.Sprintf("%d copies with the same name", len(conflict.Remotes))
+					}
+					versionSummary(c, t, "On this device", local)
+					versionSummary(c, t, "In Google Drive", remote)
+				})
+				a.conflictChoices(c, t, conflict, preview.Capabilities)
+			})
+		})
 	}
 	if len(plan.Conflicts) > 5 {
 		helperText(c, t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
@@ -289,6 +318,17 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 	if shown > 30 {
 		helperText(c, t, fmt.Sprintf("Showing 30 of %d results.", shown))
 	}
+}
+
+func conflictVersion(kind ksync.EntryKind, size int64, modified time.Time) string {
+	detail := "Folder"
+	if kind == ksync.EntryFile {
+		detail = formatBytes(size)
+	}
+	if !modified.IsZero() {
+		detail += " · " + modified.Local().Format("2 Jan 2006, 15:04")
+	}
+	return detail
 }
 
 func (a *app) conflictChoices(c *ui.Context, t palette, conflict ksync.Conflict, caps storage.Capabilities) {
