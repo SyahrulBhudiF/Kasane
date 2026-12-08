@@ -57,8 +57,13 @@ func (a *app) autoSyncCard(t palette) {
 		if !a.auto.lastChecked.IsZero() {
 			detail = "Last checked " + a.auto.lastChecked.Local().Format("2 Jan, 15:04") + "."
 		}
-	case "Needs attention":
-		icon, title = "!", name+" needs attention"
+	case "Some files weren’t copied":
+		icon = "–"
+		if detail == "" {
+			detail = "Those files are unchanged. Your other files can still sync."
+		}
+	case "Couldn’t finish syncing", "Different copies found":
+		icon = "!"
 	case "Waiting to sync":
 		icon, title = "!", "Waiting to sync "+name
 	case "Idle":
@@ -67,32 +72,50 @@ func (a *app) autoSyncCard(t palette) {
 	}
 	statusCard(t, tone, icon, title, detail, func() {
 		a.openFolderButton()
-		a.autoReviewActions()
+		a.autoReviewActions(label)
 	})
 	if a.openFolderErr != "" {
 		errorBanner(t, a.openFolderErr)
 	}
 }
 
-func (a *app) autoReviewActions() {
-	if !a.auto.running && a.matchesDriveFolder() {
+func (a *app) autoReviewActions(status string) {
+	if !a.auto.running && a.matchesDriveFolder() && a.pending.Count == a.pending.Blocked {
 		ui.Button("Start syncing").Disabled(a.folder.busy()).OnClick(func() {
 			a.startAutoSyncLocked()
 			a.postSyncUI()
 		})
 	}
-	ui.Button("Review changes").Disabled(a.folder.busy() || !a.matchesDriveFolder()).OnClick(func() {
+	ui.Button(reviewFilesLabel(status)).Disabled(!a.canReviewChanges(nil) || !a.matchesDriveFolder()).OnClick(func() {
 		a.openManualReview()
 	})
 }
 
-func (a *app) openManualReview() {
-	a.withPrimaryStopped(a.reviewSavedFolder)
+func reviewFilesLabel(status string) string {
+	switch status {
+	case "Different copies found":
+		return "Compare copies"
+	case "Some files weren’t copied":
+		return "See which files"
+	default:
+		return "Check files"
+	}
 }
 
-func (a *app) withPrimaryStopped(action func()) {
+func (a *app) canReviewChanges(pair *folderPair) bool {
+	state := &a.auto
+	if pair != nil {
+		state = &pair.auto
+	}
+	return !a.folder.busy() && !a.folder.open && state.phase != autoSyncSyncing
+}
+
+func (a *app) openManualReview() {
+	if !a.canReviewChanges(nil) {
+		return
+	}
 	if syncStopped(a.auto.done) {
-		action()
+		a.reviewSavedFolder()
 		return
 	}
 	a.folder.picking = true
@@ -102,7 +125,7 @@ func (a *app) withPrimaryStopped(action func()) {
 		a.publish(func() {
 			a.folder.picking = false
 			if !a.shuttingDown && a.matchesDriveFolder() {
-				action()
+				a.reviewSavedFolder()
 			}
 		})
 	}()
@@ -121,12 +144,10 @@ func (a *app) folderSetupModal() {
 	t := tokens()
 	s := &a.folder
 	ui.Column().Style(style.Width(512), style.Gap(12)).Children(func() {
-		title := "First sync preview"
-		switch {
-		case s.resumingPending:
-			title = "Pending transfers"
-		case s.pair != nil || s.path != "" && s.path == a.synced.path:
-			title = "Review folder changes"
+		reviewing := s.pair != nil || s.path != "" && s.path == a.synced.path
+		title := "Check files before copying"
+		if reviewing {
+			title = "What will sync?"
 		}
 		modalHeader(t, title, "")
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(373)).Children(func() {
@@ -143,9 +164,6 @@ func (a *app) folderSetupModal() {
 					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text("On this device: "+folderDisplayName(s.path)).Style(style.FontSize(t.body), style.TextColor(t.muted))
-					if s.resumingPending {
-						helperText(t, "Kasane rechecks every saved file before continuing.")
-					}
 				}
 				if s.err != "" {
 					errorBanner(t, s.err)
@@ -153,16 +171,7 @@ func (a *app) folderSetupModal() {
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if s.cancel != nil {
 					label := "Reading folder listings…"
-					if s.resumingPending {
-						label = "Resuming saved transfers…"
-						if s.progress.RootID != "" {
-							label = fmt.Sprintf("Resumed %d of %d · %d waiting to retry · %d blocked",
-								s.total-len(s.progress.Items), s.total, s.progress.Retryable, s.progress.Blocked)
-						}
-						if s.progress.Paused {
-							label = "Paused · " + label
-						}
-					} else if s.applying {
+					if s.applying {
 						label = "Rechecking the approved plan…"
 						if s.resolving {
 							label = "Resolving the conflict…"
@@ -173,7 +182,7 @@ func (a *app) folderSetupModal() {
 									label, s.progress.Running, s.progress.Retryable, s.progress.Blocked)
 							} else {
 								label = fmt.Sprintf("Transferred %d of %d · %d waiting to retry · %d blocked",
-									s.total-len(s.progress.Items), s.total, s.progress.Retryable, s.progress.Blocked)
+									s.completedTransfers(), s.total, s.progress.Retryable, s.progress.Blocked)
 							}
 						}
 						if s.progress.Paused {
@@ -182,19 +191,26 @@ func (a *app) folderSetupModal() {
 					}
 					progressRow(t, label)
 					if s.applying && !s.resolving && s.total > 0 && s.progress.RootID != "" {
-						completed := max(0, s.total-len(s.progress.Items))
-						ui.ProgressBar(float64(completed) / float64(s.total)).Style(style.Width(style.Fill)).Label("Transfer progress")
+						ui.ProgressBar(float64(s.completedTransfers()) / float64(s.total)).Style(style.Width(style.Fill)).Label("Transfer progress")
 					}
 				}
 				if s.plan != nil {
 					a.showFolderPreview(t, *s.plan)
 				}
-				if s.path != "" && !s.resumingPending && !s.applying {
+				if s.showFilters && !s.applying {
 					s.filterFields(t)
 				}
 			})
 		})
-		note := "Preview doesn’t change files. Transfer new files won’t replace or delete anything."
+		note := "Copying new files won’t replace or delete anything."
+		if s.plan != nil {
+			switch {
+			case len(s.plan.Conflicts) > 0:
+				note = "Kasane compares both copies before changing anything."
+			case len(s.plan.Actions) == 0 && hasSavedTransferSkip(s.plan.Plan):
+				note = "Kasane won’t change these files."
+			}
+		}
 		cancelLabel := "Cancel"
 		if s.applying {
 			note = "Pause stops new work; running transfers finish to a checkpoint. Closing Kasane saves pending work for the next launch."
@@ -203,12 +219,23 @@ func (a *app) folderSetupModal() {
 		if s.resolving {
 			note = "Kasane rechecks both copies before writing. Your original is saved as a conflict copy; stopping saves the remaining queue."
 		}
-		if s.resumingPending {
-			note = "Stopping saves the remaining queue for the next launch."
-		}
 		helperText(t, note)
 		actionRow(t, func() {
 			blocked := a.status != statusConnected || s.busy()
+			if s.path != "" && !s.applying {
+				label := "File filters"
+				if s.showFilters {
+					label = "Hide file filters"
+				}
+				ui.Button(label).Disabled(blocked).OnClick(func() {
+					s.showFilters = !s.showFilters
+					// Changing filters requires a fresh preview before approval.
+					if s.showFilters {
+						s.plan = nil
+					}
+					a.postSyncUI()
+				})
+			}
 			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			switch {
 			case s.applying:
@@ -216,25 +243,23 @@ func (a *app) folderSetupModal() {
 				if s.resolving {
 					label = "Resolving…"
 				}
-				if s.resumingPending {
-					label = "Resuming…"
-				}
 				ui.PrimaryButton(label).Disabled(true)
 			case s.plan != nil && !s.plan.Blocked && len(s.plan.Actions) != 0:
 				ui.PrimaryButton("Transfer new files").Disabled(blocked).OnClick(func() {
 					a.transferFolder()
 				})
-			case s.savedCount > 0:
-				ui.PrimaryButton("Resume transfers").Disabled(blocked).OnClick(func() {
-					a.runFolder(folderRun{resume: true})
-				})
+			case s.plan != nil && !s.plan.Blocked:
+				cancelLabel = "Done"
+				if len(s.plan.Conflicts) > 0 {
+					cancelLabel = "Close"
+				}
 			default:
 				ui.PrimaryButton("Preview sync").Disabled(blocked || s.path == "").OnClick(func() {
 					a.previewFolder()
 				})
 			}
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if !s.resumingPending && s.pair == nil {
+			if !reviewing && !s.applying {
 				ui.Button("Change folder").Disabled(blocked).OnClick(func() {
 					a.chooseLocalFolder()
 				})
@@ -256,9 +281,13 @@ func (a *app) folderSetupModal() {
 	})
 }
 
+func (s *folderSetup) completedTransfers() int {
+	return max(0, s.total+s.plan.BlockedTransfers-len(s.progress.Items))
+}
+
 func (s *folderSetup) filterFields(t palette) {
-	sectionTitle(t, "Optional filters")
-	helperText(t, "One pattern per line. Leave Include blank for all files. Ignore wins.")
+	sectionTitle(t, "Choose which files to copy")
+	helperText(t, "Enter one name or pattern per line. Leave Include blank to include everything. Ignore always takes priority.")
 	if s.includeSig == nil {
 		s.includeSig = ui.NewSignal(s.include)
 		s.excludeSig = ui.NewSignal(s.exclude)
@@ -278,43 +307,44 @@ func (s *folderSetup) filterFields(t palette) {
 func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 	plan := preview.Plan
 	if plan.Blocked {
-		errorBanner(t, "Preview incomplete: "+plan.BlockReason+". Check folder access and try again.")
+		errorBanner(t, "Kasane couldn’t check both folders. Make sure you can open them, then try again.")
 		return
 	}
-	var uploads, downloads, skipped int
-	for _, action := range plan.Actions {
-		if action.Kind == ksync.ActionUpload {
-			uploads++
-		} else {
-			downloads++
-		}
-	}
-	for _, skip := range plan.Skipped {
-		if skip.Reason == ksync.SkipExcluded || skip.Reason == ksync.SkipUnsupported {
-			skipped++
-		}
-	}
-	// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-	ui.Textf("Uploads: %d   Downloads: %d   Conflicts: %d   Skipped: %d", uploads, downloads, len(plan.Conflicts), skipped).
-		Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
-	if uploads+downloads+len(plan.Conflicts)+skipped == 0 {
-		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-		ui.Text("No new files to transfer.").Style(style.FontSize(t.body), style.TextColor(t.muted))
-		return
+	if len(plan.Actions) == 0 && len(plan.Conflicts) == 0 {
+		helperText(t, "No new files to transfer.")
 	}
 	shown := 0
-	row := func(label, path string, color style.Color) {
+	row := func(text string, color style.Color) {
 		if shown < 30 {
-			// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-			ui.Text(label+" · "+path).Style(style.FontSize(t.small), style.TextColor(color))
+			ui.Text(text).Style(style.Width(style.Fill), style.Wrap(true), style.FontSize(t.small), style.TextColor(color))
 		}
 		shown++
 	}
+	for _, group := range []struct {
+		destination string
+		kind        ksync.ActionKind
+	}{{"Google Drive", ksync.ActionUpload}, {"this computer", ksync.ActionDownload}} {
+		count := 0
+		for _, action := range plan.Actions {
+			if action.Kind == group.kind {
+				count++
+			}
+		}
+		if count > 0 {
+			sectionTitle(t, fmt.Sprintf("Copy %d %s to %s", count, plural(count, "file", "files"), group.destination))
+			for _, action := range plan.Actions {
+				if action.Kind == group.kind {
+					row(action.Path, t.ink)
+				}
+			}
+		}
+	}
+	if len(plan.Conflicts) > 0 {
+		sectionTitle(t, "Different copies of the same file")
+	}
 	for i, conflict := range plan.Conflicts {
 		if i >= 5 || a.folder.applying {
-			row("Conflict", conflict.Path, t.dangerInk)
+			row(conflict.Path, t.ink)
 			continue
 		}
 		shown++
@@ -323,7 +353,7 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 			listRow(t, func() {
 				// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				ui.Row().Style(style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
-					statusPill(t, toneDanger, "Conflict")
+					statusPill(t, toneDanger, "Both changed")
 					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					ui.Text(conflict.Path).Style(style.Grow(1), style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
@@ -349,20 +379,24 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 	if len(plan.Conflicts) > 5 {
 		helperText(t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
 	}
-	for _, action := range plan.Actions {
-		label := "Download"
-		if action.Kind == ksync.ActionUpload {
-			label = "Upload"
-		}
-		row(label, action.Path, t.ink)
-	}
+	showUnchanged := false
 	for _, skip := range plan.Skipped {
+		var reason string
 		switch skip.Reason {
 		case ksync.SkipExcluded:
-			row("Excluded", skip.Path, t.muted)
+			reason = "Matches a file filter"
 		case ksync.SkipUnsupported:
-			row("Skipped", skip.Path+" — "+skip.Detail, t.muted)
+			reason = skip.Detail
+		case ksync.SkipSavedTransfer:
+			reason = "Kasane couldn’t finish the last transfer"
+		default:
+			continue
 		}
+		if !showUnchanged {
+			sectionTitle(t, "Files that stay as they are")
+			showUnchanged = true
+		}
+		row(skip.Path+" · "+reason, t.muted)
 	}
 	if shown > 30 {
 		helperText(t, fmt.Sprintf("Showing 30 of %d results.", shown))
@@ -380,6 +414,15 @@ func conflictVersion(kind ksync.EntryKind, size int64, modified time.Time) strin
 	return detail
 }
 
+func hasSavedTransferSkip(plan ksync.Plan) bool {
+	for _, skip := range plan.Skipped {
+		if skip.Reason == ksync.SkipSavedTransfer {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) conflictChoices(t palette, conflict ksync.Conflict, caps storage.Capabilities) {
 	local, remote, both, note := resolutionOptions(conflict, caps)
 	direction := a.synced.direction
@@ -393,13 +436,13 @@ func (a *app) conflictChoices(t palette, conflict ksync.Conflict, caps storage.C
 		note = "Your sync direction limits which copies Kasane can keep."
 	}
 	actionRow(t, func() {
-		ui.Button("Keep local").Key("keep-local-" + conflict.ID).Disabled(!local).OnClick(func() {
+		ui.Button("Keep my copy").Key("keep-local-" + conflict.ID).Disabled(!local).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepLocal)
 		})
-		ui.Button("Keep remote").Key("keep-remote-" + conflict.ID).Disabled(!remote).OnClick(func() {
+		ui.Button("Keep Drive copy").Key("keep-remote-" + conflict.ID).Disabled(!remote).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepRemote)
 		})
-		ui.Button("Keep both").Key("keep-both-" + conflict.ID).Disabled(!both).OnClick(func() {
+		ui.Button("Keep both copies").Key("keep-both-" + conflict.ID).Disabled(!both).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepBoth)
 		})
 	})
@@ -414,16 +457,16 @@ func resolutionOptions(conflict ksync.Conflict, caps storage.Capabilities) (loca
 		local, both = caps.ConditionalUpdate, caps.ConditionalUpdate
 		remote = true
 		if !caps.ConditionalUpdate {
-			note = "This storage can’t safely replace a remote file. Keep remote saves your local copy first; to keep local or both, resolve this file in storage."
+			note = "This storage can’t safely replace a Drive file. Keep Drive copy saves your local copy first; to keep your own copy or both, resolve this file in Drive."
 		}
 	case ksync.ConflictLocalDeletedRemoteChanged:
 		remote = true
-		note = "Kasane won’t delete a remote file during conflict review. Keep remote restores it locally; delete it in storage if that is what you want."
+		note = "Kasane won’t delete a Drive file during review. Keep Drive copy restores it here; delete it in Drive if that is what you want."
 	case ksync.ConflictLocalChangedRemoteDeleted:
 		local, both = true, true
 		note = "Keeping the remote deletion would remove your local file, so Kasane leaves that choice to you."
 	default:
-		note = "Resolve this conflict in storage, then preview again."
+		note = "Resolve this file in Drive, then check again."
 	}
 	return local, remote, both, note
 }

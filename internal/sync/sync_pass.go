@@ -13,8 +13,9 @@ import (
 // SyncResult reports the decisions and final queue state of a create-only pass.
 // A blocked plan or item is reported as data, not a successful transfer.
 type SyncResult struct {
-	Plan      Plan
-	Transfers ExecutorStatus
+	Plan              Plan
+	Transfers         ExecutorStatus
+	PreviouslyBlocked int
 }
 
 // TransferControl pauses or resumes scheduling. Running transfers finish to a
@@ -30,7 +31,9 @@ type TransferControl struct {
 // from a previous pass is left intact until it can be revalidated for replay.
 func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (SyncResult, error) {
 	return applyPass(ctx, local, provider, store, applyOptions{
-		decide: func(input Input) (Plan, error) { return newFilePlan(input, local.Direction), nil },
+		decide: func(input Input, pending []Item) (Plan, error) {
+			return newFilePlan(input, local.Direction, pending), nil
+		},
 	})
 }
 
@@ -44,9 +47,9 @@ func ApplyNewFilePreview(ctx context.Context, preview NewFilePreview, provider s
 	}
 	return applyPass(ctx, preview.local, provider, store, applyOptions{
 		expected: preview.info,
-		decide: func(input Input) (Plan, error) {
-			plan := newFilePlan(input, preview.local.Direction)
-			if input.Remote.RootID != preview.remote || !reflect.DeepEqual(plan, preview.Plan) {
+		decide: func(input Input, pending []Item) (Plan, error) {
+			plan := newFilePlan(input, preview.local.Direction, pending)
+			if input.Remote.RootID != preview.remote || len(pending) != preview.BlockedTransfers || !reflect.DeepEqual(plan, preview.Plan) {
 				return Plan{}, ErrStalePreview
 			}
 			return plan, nil
@@ -65,14 +68,21 @@ func ApplyNewFileResolution(ctx context.Context, preview NewFilePreview, conflic
 	}
 	return applyPass(ctx, preview.local, provider, store, applyOptions{
 		expected: preview.info,
-		decide: func(input Input) (Plan, error) {
+		decide: func(input Input, pending []Item) (Plan, error) {
 			if input.Remote.RootID != preview.remote {
 				return Plan{}, ErrStaleConflict
 			}
 			for _, conflict := range BuildPlan(input).Conflicts {
 				if conflict.ID == conflictID {
 					plan, err := Resolve(input, conflict, Resolution{Choice: choice})
+					reserved := pendingPaths(input, pending)
+					if reserved(conflict.Path) {
+						return Plan{}, ErrStaleConflict
+					}
 					for _, action := range plan.Actions {
+						if reserved(action.Path) || action.Local != nil && reserved(action.Local.Path) || action.Remote != nil && reserved(action.Remote.Path) {
+							return Plan{}, ErrStaleConflict
+						}
 						if !preview.local.Direction.Allows(action.Kind) {
 							return Plan{}, storage.ErrUnsupported
 						}
@@ -103,7 +113,7 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 		return result, nil
 	}
 	for _, item := range e.state.Items {
-		if !local.Direction.Allows(item.Action.Kind) {
+		if item.State != ItemBlocked && !local.Direction.Allows(item.Action.Kind) {
 			return result, fmt.Errorf("%w: saved transfers use another sync direction", ErrPendingTransfers)
 		}
 	}
@@ -121,7 +131,7 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 
 type applyOptions struct {
 	expected os.FileInfo
-	decide   func(Input) (Plan, error)
+	decide   func(Input, []Item) (Plan, error)
 	progress func(ExecutorStatus)
 	control  func(TransferControl)
 }
@@ -143,9 +153,12 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
-	if len(e.state.Items) != 0 {
-		return result, ErrPendingTransfers
+	for _, item := range e.state.Items {
+		if item.State != ItemBlocked {
+			return result, ErrPendingTransfers
+		}
 	}
+	result.PreviouslyBlocked = len(e.state.Items)
 	if e.state.Paused {
 		if err := e.Resume(); err != nil {
 			return result, err
@@ -161,7 +174,7 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 	if err != nil {
 		return result, err
 	}
-	plan, err := opts.decide(input)
+	plan, err := opts.decide(input, e.state.Items)
 	if err != nil {
 		return result, err
 	}

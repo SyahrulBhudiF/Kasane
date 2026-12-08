@@ -296,16 +296,16 @@ func (a *app) changeDirection(direction ksync.Direction, pair *folderPair) {
 }
 
 func (a *app) reviewExtraPair(pair *folderPair) {
-	if a.folder.busy() || a.folder.open || !a.pairConnected(pair) {
+	if !a.canReviewChanges(pair) || !a.pairConnected(pair) {
 		return
 	}
 	a.folder.picking = true
 	done := pair.auto.stop()
 	root := pair.root
-	profile := filepath.Dir(a.configPath)
 	go func() {
-		waitAllSync([]<-chan struct{}{done})
-		saved, _ := ksync.NewFileStore(filepath.Join(profile, "sync", string(root.ID)+".json")).Load()
+		if done != nil {
+			<-done
+		}
 		a.publish(func() {
 			a.folder.picking = false
 			if a.shuttingDown || !a.pairConnected(pair) {
@@ -313,7 +313,7 @@ func (a *app) reviewExtraPair(pair *folderPair) {
 			}
 			include, exclude := strings.Join(root.Rules.Include, "\n"), strings.Join(root.Rules.Exclude, "\n")
 			a.folder = folderSetup{pair: pair, path: root.Path, open: true, include: include, exclude: exclude,
-				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude), savedCount: len(saved.Items)}
+				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude)}
 			a.previewFolder()
 		})
 	}()

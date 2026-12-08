@@ -21,6 +21,8 @@ const (
 	autoSyncSyncing
 	autoSyncUpToDate
 	autoSyncOffline
+	autoSyncUnchangedFiles
+	autoSyncDifferentCopies
 	autoSyncAttention
 )
 
@@ -142,10 +144,20 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 	var before int
 	result, err := ksync.SyncNewFiles(ctx, local, provider, journal)
 	if errors.Is(err, ksync.ErrPendingTransfers) {
-		if saved, loadErr := journal.Load(); loadErr == nil {
-			before = len(saved.Items)
-		}
-		result, err = ksync.ResumeTransfers(ctx, local, provider, journal, nil, nil)
+		before = len(result.Transfers.Items)
+		ready := before - result.Transfers.Blocked
+		set(autoSyncSyncing, "Continuing saved transfers in the background…")
+		result, err = ksync.ResumeTransfers(ctx, local, provider, journal, func(status ksync.ExecutorStatus) {
+			finished := max(0, before-len(status.Items))
+			detail := fmt.Sprintf("%d of %d saved %s finished", finished, ready, plural(ready, "transfer", "transfers"))
+			if status.Running > 0 {
+				detail += fmt.Sprintf(" · %d running", status.Running)
+			}
+			if status.Retryable > 0 {
+				detail += fmt.Sprintf(" · %d waiting to retry", status.Retryable)
+			}
+			set(autoSyncSyncing, detail)
+		}, nil)
 	}
 	if ctx.Err() != nil {
 		return true
@@ -156,7 +168,7 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 			errors.Is(err, ksync.ErrRootUnavailable)
 	}
 	left := len(result.Transfers.Items)
-	transferred := max(0, len(result.Plan.Actions)-left)
+	transferred := max(0, len(result.Plan.Actions)-(left-result.PreviouslyBlocked))
 	resumed := max(0, before-left)
 	a.publish(func() {
 		if ctx.Err() != nil {
@@ -176,13 +188,13 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 	})
 	switch {
 	case result.Plan.Blocked:
-		set(autoSyncAttention, "Kasane couldn’t finish checking both folders. Choose Review changes for details.")
+		set(autoSyncAttention, "Make sure you can open the folder on this computer and in Google Drive, then try again.")
 	case len(result.Plan.Conflicts) > 0:
-		set(autoSyncAttention, "Some files changed in both places. Choose Review changes to decide what to keep.")
+		set(autoSyncDifferentCopies, "Some files changed on both sides. You can compare the copies when you’re ready. Other files can still sync.")
 	case result.Transfers.Blocked > 0:
-		set(autoSyncAttention, "Some files need your review before Kasane can continue.")
+		set(autoSyncUnchangedFiles, "Those files are unchanged. Your other files can still sync.")
 	case hasUnsupportedSkip(result.Plan):
-		set(autoSyncAttention, "Some changes can’t be uploaded automatically. Save them with a new name, or choose Review changes.")
+		set(autoSyncUnchangedFiles, "Kasane couldn’t copy every file. Your other files can still sync.")
 	default:
 		set(autoSyncUpToDate, "Everything in this folder is up to date.")
 	}
@@ -206,7 +218,7 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 	case errors.Is(err, ksync.ErrRootReplaced), errors.Is(err, ksync.ErrRootUnavailable):
 		set(autoSyncAttention, "The folder moved or is unavailable. Choose the folder again.")
 	default:
-		set(autoSyncAttention, "Some files couldn’t sync. Choose Review changes to see what needs attention.")
+		set(autoSyncAttention, "Kasane couldn’t finish this check. Try again, or open the folder to see your files.")
 	}
 }
 

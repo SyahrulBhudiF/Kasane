@@ -216,6 +216,7 @@ const (
 	SkipBothDeleted
 	SkipUnsupported
 	SkipLocalUnknown
+	SkipSavedTransfer
 )
 
 // Skip is one path the planner did not act on.

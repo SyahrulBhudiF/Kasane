@@ -155,18 +155,22 @@ func (a *app) folderStatus() (statusTone, string) {
 	switch {
 	case a.paused:
 		return toneWarning, "Paused"
-	case a.folder.progress.Paused || a.pending.Paused:
+	case a.folder.progress.Paused || a.pending.Paused && a.auto.phase != autoSyncSyncing:
 		return toneWarning, "Paused"
 	case a.synced.disabled:
 		return toneNeutral, "Sync off"
-	case a.folder.applying:
+	case a.folder.applying || a.auto.phase == autoSyncSyncing:
 		return toneNeutral, "Transferring"
-	case a.pending.Blocked > 0 || a.pending.Err != "" || a.auto.phase == autoSyncAttention:
-		return toneDanger, "Needs attention"
+	case a.pending.Err != "" || a.auto.phase == autoSyncAttention:
+		return toneWarning, "Couldn’t finish syncing"
 	case a.auto.phase == autoSyncOffline:
 		return toneWarning, "Waiting to sync"
-	case a.pending.Count > 0:
+	case a.pending.Count > a.pending.Blocked:
 		return toneWarning, "Transfers pending"
+	case a.auto.phase == autoSyncDifferentCopies:
+		return toneWarning, "Different copies found"
+	case a.pending.Blocked > 0 || a.auto.phase == autoSyncUnchangedFiles:
+		return toneNeutral, "Some files weren’t copied"
 	case a.synced.pairID != "" && !a.matchesDriveFolder():
 		return toneWarning, "Choose folder again"
 	case a.auto.phase == autoSyncUpToDate:
@@ -246,7 +250,7 @@ func (a *app) settingsScreen(t palette) {
 	listCard(t, func() {
 		listRow(t, func() {
 			if a.tray != nil {
-				helperText(t, "Use the Kasane tray icon to reopen the window, sync now, pause, or quit.")
+				helperText(t, "Close this window to keep syncing in the background. Use the Kasane tray icon to reopen or quit.")
 			} else {
 				helperText(t, "The tray is unavailable on this desktop. Keep Kasane running to sync files.")
 			}

@@ -194,7 +194,7 @@ func (a *app) storageStatus() string {
 	case statusReconnect:
 		return "Reconnect needed"
 	case statusFailed:
-		return "Needs attention"
+		return "Connection problem"
 	default:
 		return "Not connected"
 	}
@@ -241,7 +241,7 @@ func (a *app) storageCard(t palette) {
 		if detail == "" {
 			detail = "Kasane could not read the saved connection."
 		}
-		statusCard(t, toneDanger, "!", "Connection needs attention", detail, func() {
+		statusCard(t, toneDanger, "!", "Couldn’t open your saved connection", detail, func() {
 			ui.Button("Open connection settings").OnClick(func() {
 				a.openConnect()
 			})

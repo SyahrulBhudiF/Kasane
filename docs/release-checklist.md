@@ -60,7 +60,7 @@ the downloaded apps can sign in.
 - [ ] Put UTF-8, binary, and nested files into the folder; verify exact bytes on
       both sides and a plain-language up-to-date status.
 - [ ] Confirm an ignored file and an untouched file have zero transfers.
-- [ ] Open **Review changes** and confirm the advanced preview is read-only and
+- [ ] Open **Check files** and confirm the advanced preview is read-only and
       still reports conflicts and skipped paths.
 - [ ] Pause, stop, resume, and close; verify status text and pending counts
       match the durable journal.

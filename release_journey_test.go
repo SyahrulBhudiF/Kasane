@@ -69,12 +69,15 @@ func TestReleaseJourney(t *testing.T) {
 		view.Frame()
 	}
 	clickAndWait(a, "Choose local folder")
+	if err := view.Click("File filters"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("Ignore patterns"); err != nil {
 		t.Fatal(err)
 	}
 	view.Type("excluded")
 	clickAndWait(a, "Preview sync")
-	if !containsText(view.Texts(), "Uploads: 2   Downloads: 2   Conflicts: 0") {
+	if !view.HasText("Copy 2 files to Google Drive") || !view.HasText("Copy 2 files to this computer") {
 		t.Fatalf("first preview = %q", view.Texts())
 	}
 	clickAndWait(a, "Transfer new files")
@@ -120,7 +123,7 @@ func TestReleaseJourney(t *testing.T) {
 	view = newTestView(restarted.view, 1000, 650)
 	view.Resize(1000, 1200)
 	clickAndWait(restarted, "Review again")
-	if !containsText(view.Texts(), "Uploads: 0   Downloads: 0   Conflicts: 0") {
+	if !view.HasText("No new files to transfer.") || view.HasText("Different copies of the same file") {
 		t.Fatalf("repeat preview = %q", view.Texts())
 	}
 	view.Key(0, ui.KeyEscape)
@@ -148,10 +151,10 @@ func TestReleaseJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	clickAndWait(restarted, "Review again")
-	if !containsText(view.Texts(), "Conflicts: 1") || !view.HasText("Keep both") {
+	if !view.HasText("Different copies of the same file") || !view.HasText("Keep both copies") {
 		t.Fatalf("conflict was not offered: %q", view.Texts())
 	}
-	if err := view.Click("Keep both"); err != nil {
+	if err := view.Click("Keep both copies"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "conflict resolution", func() bool {
@@ -230,7 +233,7 @@ func TestReleaseJourney(t *testing.T) {
 	}
 	view.Frame()
 	clickAndWait(restarted, "Review again")
-	if !containsText(view.Texts(), "Uploads: 0   Downloads: 0   Conflicts: 0") {
+	if !view.HasText("No new files to transfer.") || view.HasText("Different copies of the same file") {
 		t.Fatalf("post-restore preview = %q", view.Texts())
 	}
 	t.Log("fixture journey: restored the deleted file and replayed no stale write")

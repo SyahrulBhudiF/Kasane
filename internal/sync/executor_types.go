@@ -23,7 +23,7 @@ type ExecutorOptions struct {
 	Store              Store
 	Workers            int
 	MaxQueue           int
-	MaxAttempts        int
+	MaxAttempts        int // Limits integrity retries. Explicitly retryable provider errors keep backing off.
 	RetryBase          time.Duration
 	RetryMax           time.Duration
 	ResumableThreshold int64

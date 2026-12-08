@@ -54,48 +54,37 @@ func (a *app) loadPending() {
 
 func (a *app) pendingCard(t palette) {
 	if a.pending.Err != "" {
-		statusCard(t, toneDanger, "!", "Pending transfers need attention", a.pending.Err, nil)
+		statusCard(t, toneDanger, "!", "Couldn’t read pending transfers", a.pending.Err, nil)
 		return
 	}
-	if a.pending.Count == 0 {
+	if a.pending.Count == a.pending.Blocked || a.auto.phase == autoSyncSyncing {
 		return
 	}
-	noun := "transfers were"
-	if a.pending.Count == 1 {
-		noun = "transfer was"
-	}
-	detail := fmt.Sprintf("%d %s saved before Kasane stopped. Resume rechecks every file before continuing.", a.pending.Count, noun)
+	ready := a.pending.Count - a.pending.Blocked
+	detail := fmt.Sprintf("%d saved %s can continue in the background.", ready, plural(ready, "transfer", "transfers"))
 	if a.pending.Blocked > 0 {
-		if a.pending.Blocked == 1 {
-			detail += " 1 needs review and will stay blocked."
-		} else {
-			detail += fmt.Sprintf(" %d need review and will stay blocked.", a.pending.Blocked)
-		}
-	}
-	if a.pending.Paused {
-		detail += " The queue is paused."
+		detail += fmt.Sprintf(" %d other %s will stay as they are.", a.pending.Blocked, plural(a.pending.Blocked, "file", "files"))
 	}
 	statusCard(t, toneWarning, "!", "Pending transfers", detail, func() {
-		ui.PrimaryButton("Resume transfers").Disabled(a.folder.busy() || !a.matchesDriveFolder()).OnClick(func() {
+		ui.PrimaryButton("Resume transfers").Disabled(a.paused || a.synced.disabled || a.folder.busy() || a.folder.open ||
+			!a.matchesDriveFolder()).OnClick(func() {
 			a.resumePending()
 		})
 	})
 }
 
 func (a *app) resumePending() {
-	if !a.matchesDriveFolder() || a.pending.Count == 0 || a.folder.busy() || a.folder.open {
+	if !a.matchesDriveFolder() || a.pending.Count == a.pending.Blocked || a.paused || a.synced.disabled || a.folder.busy() || a.folder.open {
 		return
 	}
-	a.withPrimaryStopped(func() {
-		a.loadPending()
-		if a.pending.Count == 0 {
-			a.startAutoSyncLocked()
-			return
+	a.startAutoSyncLocked()
+	if a.auto.running {
+		select {
+		case a.auto.wake <- struct{}{}:
+		default:
 		}
-		a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude,
-			includeSig: ui.NewSignal(a.synced.include), excludeSig: ui.NewSignal(a.synced.exclude)}
-		a.runFolder(folderRun{resume: true})
-	})
+	}
+	a.postSyncUI()
 }
 
 // beginShutdown cancels the active pass and waits, off the main thread, for

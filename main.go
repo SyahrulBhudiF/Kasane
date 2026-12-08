@@ -31,6 +31,11 @@ func main() {
 			a.logErrorText("dock icon", err.Error())
 		}
 		a.win.OnClose(func(e *mygo.CloseEvent) {
+			if a.tray != nil && !a.shuttingDown {
+				e.PreventDefault()
+				a.win.Hide()
+				return
+			}
 			if a.beginShutdown(func() { a.win.Destroy() }) {
 				e.PreventDefault()
 			}

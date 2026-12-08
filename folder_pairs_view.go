@@ -99,8 +99,12 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 		tone, status = toneNeutral, "Sync off"
 	case pair.auto.phase == autoSyncUpToDate:
 		tone, status = toneSuccess, "Up to date"
+	case pair.auto.phase == autoSyncDifferentCopies:
+		tone, status = toneWarning, "Different copies found"
+	case pair.auto.phase == autoSyncUnchangedFiles:
+		status = "Some files weren’t copied"
 	case pair.auto.phase == autoSyncAttention:
-		tone, status = toneDanger, "Needs attention"
+		tone, status = toneWarning, "Couldn’t finish syncing"
 	case pair.auto.phase == autoSyncOffline:
 		tone, status = toneWarning, "Waiting to sync"
 	case !pair.auto.running:
@@ -128,6 +132,11 @@ func (a *app) extraPairCard(t palette, pair *folderPair) {
 			ui.Button("Open folder").Style(s.AlignSelf(s.Start)).OnClick(func() {
 				a.browseFolder(pair.root.Path, pair)
 			})
+			if status == "Some files weren’t copied" || status == "Different copies found" {
+				ui.Button(reviewFilesLabel(status)).Style(s.AlignSelf(s.Start)).Disabled(!a.canReviewChanges(pair)).OnClick(func() {
+					a.reviewExtraPair(pair)
+				})
+			}
 		})
 	})
 }

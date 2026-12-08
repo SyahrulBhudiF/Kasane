@@ -35,7 +35,7 @@ func (a *app) refreshTray() {
 	if a.matchesDriveFolder() && !a.paused {
 		for _, pair := range a.extraPairs {
 			if a.pairConnected(pair) && pair.auto.phase == autoSyncAttention {
-				label = "Needs attention"
+				label = "Couldn’t finish syncing"
 				break
 			}
 		}

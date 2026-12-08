@@ -430,7 +430,8 @@ func TestExecutorKeepsLocalCopyBeforeRemoteOverwrite(t *testing.T) {
 func TestExecutorRetriesUpload(t *testing.T) {
 	localRoot := t.TempDir()
 	writeLocal(t, localRoot, "a.txt", []byte("retry"))
-	p := &flakyProvider{Provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()}), fail: 1}
+	// Recover even when the disconnect outlasts the usual attempt limit.
+	p := &flakyProvider{Provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()}), fail: 4}
 	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
 
 	input, plan := planForLocal(t, localRoot, "a.txt", fixtureRemoteState(t, p))
@@ -438,9 +439,6 @@ func TestExecutorRetriesUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitExecutor(t, e, 5*time.Second)
-	if p.writes < 2 {
-		t.Fatalf("writes = %d, want a retry", p.writes)
-	}
 	base := e.Baseline()
 	if _, ok := base["a.txt"]; !ok {
 		t.Fatal("baseline missing after retry")

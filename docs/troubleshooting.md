@@ -48,14 +48,14 @@ listener binds only to `127.0.0.1`.
 
 ## What enters cloud storage
 
-Only files in the selected folder are uploaded. The automatic loop reads listings and metadata, then streams new file contents; **Review changes** is read-only until you confirm. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
+Only files in the selected folder are uploaded. The automatic loop reads listings and metadata, then streams new file contents; **Check files** is read-only until you confirm. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
 
 ## Destructive actions
 
 - **Disconnect** revokes the token when possible and removes the saved connection. It does not delete local files, the folder selection, the pending queue, or History.
 - **Restore** replaces a current file only after a preview and an explicit confirmation. A safety snapshot is taken first; files added after the snapshot are left unchanged.
 - **Remove local app data** is manual (see [recovery](recovery.md#remove-local-app-data)). Deleting the History directory or journal is permanent.
-- Kasane does not delete a remote file during conflict review. Keep-local and Keep-both are disabled on Drive because it has no documented conditional update/delete.
+- Kasane does not delete a Drive file during review. Keep my copy and Keep both copies are disabled on Drive because it has no documented conditional update/delete.
 
 ## Supported matrix
 
@@ -83,9 +83,9 @@ Only files in the selected folder are uploaded. The automatic loop reads listing
 
 **"The local folder is no longer available."** The folder was moved or replaced. Open **Folders**, select **Change folder**, and choose it again; a replaced directory is not treated as the old one.
 
-**"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. The automatic loop resumes revalidated work; if it stays blocked, use **Review changes** or **Resume transfers** on Overview.
+**"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. The automatic loop resumes revalidated work; if it stays blocked, use **Check files** or **Resume transfers** on Overview.
 
-**"The folders changed after preview."** This only applies to the advanced **Review changes** flow. A file or folder changed between review and transfer; nothing was transferred from the stale plan. Review again.
+**"The folders changed after preview."** This only applies to the advanced **Check files** flow. A file or folder changed between review and transfer; nothing was transferred from the stale plan. Check again.
 
 **"A local file changed during the transfer."** The executor rechecked a precondition and stopped that item. The automatic loop retries safely; nothing was replaced.
 

@@ -23,13 +23,12 @@ type folderSetup struct {
 	path, include, exclude string
 	includeSig, excludeSig *ui.Signal[string]
 	plan                   *ksync.NewFilePreview
+	showFilters            bool
 	applying               bool
 	resolving              bool
-	resumingPending        bool
 	progress               ksync.ExecutorStatus
 	control                ksync.TransferControl
 	total                  int
-	savedCount             int
 	err                    string
 	cancel                 context.CancelFunc
 }
@@ -100,7 +99,8 @@ func (a *app) chooseLocalFolderAuto() {
 				return
 			}
 			if err != nil {
-				a.auto.phase, a.auto.detail = autoSyncAttention, err.Error()
+				a.logError("folder picker", err)
+				a.auto.phase, a.auto.detail = autoSyncAttention, "Kasane couldn’t open that folder. Try choosing it again."
 				return
 			}
 			if path == "" {
@@ -175,7 +175,6 @@ func folderContains(child string, ancestor os.FileInfo) bool {
 
 type folderRun struct {
 	apply      bool
-	resume     bool
 	conflictID string
 	choice     ksync.Choice
 }
@@ -194,17 +193,8 @@ func (a *app) runFolder(run folderRun) {
 		return
 	}
 	apply, resolve := run.apply, run.conflictID != ""
-	apply = apply || run.resume
 	approved := s.plan
-	count := a.pending.Count
-	if s.pair != nil {
-		count = s.savedCount
-	}
-	if run.resume {
-		if count == 0 {
-			return
-		}
-	} else if apply {
+	if apply {
 		if approved == nil {
 			return
 		}
@@ -260,8 +250,9 @@ func (a *app) runFolder(run folderRun) {
 			a.synced = syncedFolder{path: s.path, include: include, exclude: exclude, pairID: string(local.ID), direction: local.Direction}
 		}
 	}
-	if !apply || run.resume {
+	if !apply {
 		s.plan = nil
+		s.showFilters = false
 	}
 	s.err = ""
 	var ctx context.Context
@@ -273,12 +264,10 @@ func (a *app) runFolder(run folderRun) {
 	}
 	done := make(chan struct{})
 	a.folderDone = done
-	s.cancel, s.applying, s.resolving, s.resumingPending = cancel, apply, resolve, run.resume
+	s.cancel, s.applying, s.resolving = cancel, apply, resolve
 	s.progress, s.total = ksync.ExecutorStatus{}, 0
 	s.control = ksync.TransferControl{}
-	if run.resume {
-		s.total = count
-	} else if apply && !resolve {
+	if apply && !resolve {
 		s.total = len(approved.Actions)
 	}
 	a.postSyncUI()
@@ -310,8 +299,6 @@ func (a *app) runFolder(run folderRun) {
 					})
 				}
 				switch {
-				case run.resume:
-					result, err = ksync.ResumeTransfers(ctx, local, provider, journal, progress, control)
 				case resolve:
 					result, err = ksync.ApplyNewFileResolution(ctx, *approved, run.conflictID, run.choice, provider, journal, progress, control)
 				case apply:
@@ -327,10 +314,7 @@ func (a *app) runFolder(run folderRun) {
 					a.loadPending()
 				}
 			}()
-			if apply && s.pair != nil && result.Transfers.RootID != "" {
-				s.savedCount = len(result.Transfers.Items)
-			}
-			s.cancel, s.applying, s.resolving, s.resumingPending, s.control = nil, false, false, false, ksync.TransferControl{}
+			s.cancel, s.applying, s.resolving, s.control = nil, false, false, ksync.TransferControl{}
 			if !s.open {
 				a.closeFolderSetup()
 				return
@@ -341,7 +325,7 @@ func (a *app) runFolder(run folderRun) {
 				if apply && (errors.Is(err, ksync.ErrStalePreview) || errors.Is(err, ksync.ErrStaleConflict)) {
 					s.plan = nil
 				}
-				if apply && !run.resume && (result.Transfers.Blocked > 0 || result.Transfers.Queued > 0 || result.Transfers.Running > 0 || result.Transfers.Retryable > 0) {
+				if apply && (result.Transfers.Queued > 0 || result.Transfers.Running > 0 || result.Transfers.Retryable > 0) {
 					s.err = previewError(ksync.ErrPendingTransfers)
 				}
 				if errors.Is(err, storage.ErrAuthRequired) {
@@ -350,18 +334,13 @@ func (a *app) runFolder(run folderRun) {
 				return
 			}
 			if apply {
-				if result.Transfers.Blocked != 0 {
-					s.err = fmt.Sprintf("%d transfers could not finish. Kasane kept them in the local journal and won’t replay them without a safety check.", result.Transfers.Blocked)
+				if blocked := result.Transfers.Blocked - result.PreviouslyBlocked; blocked > 0 {
+					s.plan = nil
+					s.err = fmt.Sprintf("Kasane couldn’t finish %d %s. Preview again to see which files were left untouched.", blocked, plural(blocked, "transfer", "transfers"))
 					return
 				}
 				a.snapshotRoot(local, profile)
 				switch {
-				case run.resume:
-					noun := "transfers"
-					if s.total == 1 {
-						noun = "transfer"
-					}
-					a.recordActivity(fmt.Sprintf("Resumed %d saved %s.", s.total, noun))
 				case resolve:
 					a.recordActivity(fmt.Sprintf("Conflict resolved. New transfers: %d.", len(result.Plan.Actions)))
 				default:
@@ -443,7 +422,7 @@ func previewError(err error) string {
 	case errors.Is(err, ksync.ErrLocalChanged):
 		return "A local file changed during the transfer. Nothing was replaced; preview again."
 	case errors.Is(err, ksync.ErrPendingTransfers):
-		return "This pair has unfinished transfers. Close this preview and choose Resume transfers on Overview to recheck them."
+		return "Close this preview so Kasane can finish its saved transfers in the background, then try again. Make sure sync is on for this folder."
 	case errors.Is(err, ksync.ErrQueueFull):
 		return "Too many files for one transfer. Narrow the Include or Ignore rules and preview again."
 	case errors.Is(err, storage.ErrAuthRequired):

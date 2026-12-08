@@ -51,17 +51,21 @@ func TestQuitCheckpointsAndResumeCompletes(t *testing.T) {
 		t.Fatalf("checkpoint journal missing: %v", err)
 	}
 
+	resumed := &gatedOpen{Provider: p, started: make(chan struct{}), release: make(chan struct{})}
 	b := newApp(appOptions{
 		ManualPreview: true,
 		ConfigPath:    a.configPath,
 		Store:         &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}},
-		Connector:     &fakeConnector{provider: p},
+		Connector:     &fakeConnector{provider: resumed},
 	})
 	b.start()
 	waitDone(t, b.startupDone, "restart")
 	if b.pending.Count != 1 {
 		t.Fatalf("pending after restart = %+v, want one queued transfer", b.pending)
 	}
+	// Let the click start the real worker, without racing its startup pass.
+	b.manualPreview = false
+	t.Cleanup(b.stopAutoSync)
 	view = newTestView(b.view, 1000, 650)
 	if !view.HasText("Pending transfers") || !view.HasText("Resume transfers") {
 		t.Fatalf("pending card missing: %q", view.Texts())
@@ -69,8 +73,19 @@ func TestQuitCheckpointsAndResumeCompletes(t *testing.T) {
 	if err := view.Click("Resume transfers"); err != nil {
 		t.Fatal(err)
 	}
-	waitDone(t, b.folderDone, "resume")
+	waitDone(t, resumed.started, "resumed transfer start")
 	view.Frame()
+	if b.folder.open {
+		t.Fatal("resume opened a modal during a background transfer")
+	}
+	if err := view.Click("Activity"); err != nil {
+		t.Fatalf("navigation blocked during resume: %v", err)
+	}
+	close(resumed.release)
+	waitUntil(t, "background transfer completed", func() bool {
+		view.Frame()
+		return view.HasText("Finished 1 saved transfer.")
+	})
 	waitAutoSnapshot(t, b)
 	if data, err := os.ReadFile(filepath.Join(local, "remote.txt")); err != nil || string(data) != "payload" {
 		t.Fatalf("resumed download = %q, %v", data, err)

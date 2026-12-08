@@ -154,13 +154,46 @@ func TestSyncNewFilesDoesNotReplayUnknownWrite(t *testing.T) {
 	if err != nil || first.Transfers.Blocked != 1 {
 		t.Fatalf("first pass = %+v, %v; want a blocked transfer", first, err)
 	}
-	second, err := SyncNewFiles(ctx, local, p, store)
-	if !errors.Is(err, ErrPendingTransfers) || second.Transfers.Blocked != 1 {
-		t.Fatalf("second pass = %+v, %v; want retained blocked transfer", second, err)
+	if err := os.Remove(filepath.Join(local.Path, "upload.txt")); err != nil {
+		t.Fatal(err)
 	}
+	writeLocal(t, local.Path, "UPLOAD.txt", []byte("same portable path"))
+	writeLocal(t, local.Path, "different.txt", []byte("safe upload"))
+	before, err := store.Load()
+	if err != nil || len(before.Items) != 1 {
+		t.Fatalf("saved transfers = %+v, %v", before.Items, err)
+	}
+	preview, err := PreviewNewFiles(ctx, local, p, store)
+	if err != nil || len(preview.Actions) != 1 || preview.Actions[0].Path != "different.txt" {
+		t.Fatalf("preview = %+v, %v; want only the unrelated file", preview.Plan, err)
+	}
+	requireSkip(t, preview.Plan, SkipSavedTransfer, "upload.txt")
 	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
 	if err != nil || len(page.Objects) != 0 {
-		t.Fatalf("remote root = %+v, %v; an unknown write was replayed", page, err)
+		t.Fatalf("remote root = %+v, %v; preview wrote a file", page, err)
+	}
+	second, err := ApplyNewFilePreview(ctx, preview, p, store, nil, nil)
+	if err != nil || second.Transfers.Blocked != 1 || second.Transfers.Items[0].ID != before.Items[0].ID {
+		t.Fatalf("apply = %+v, %v; want the original blocked transfer retained", second, err)
+	}
+	writeLocal(t, local.Path, "another.txt", []byte("automatic upload"))
+	third, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || third.Transfers.Blocked != 1 || third.Transfers.Items[0].ID != before.Items[0].ID {
+		t.Fatalf("automatic pass = %+v, %v; want the original blocked transfer retained", third, err)
+	}
+	page, err = p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 2 {
+		t.Fatalf("remote root = %+v, %v; want only the two unrelated uploads", page, err)
+	}
+	for _, obj := range page.Objects {
+		switch obj.Name {
+		case "another.txt":
+			requireRemoteContent(t, p, obj.ID, "automatic upload")
+		case "different.txt":
+			requireRemoteContent(t, p, obj.ID, "safe upload")
+		default:
+			t.Fatalf("unexpected remote object: %s", obj.Name)
+		}
 	}
 }
 

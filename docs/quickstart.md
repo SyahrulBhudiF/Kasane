@@ -1,6 +1,6 @@
 # Quickstart
 
-Kasane syncs your selected folders while it runs. If your desktop supports a system tray, you can hide the window and keep syncing. Closing or quitting stops sync and saves pending transfers for the next launch.
+Kasane syncs your selected folders while it runs. If your desktop supports a system tray, closing the window hides it and keeps sync running. Choose **Quit Kasane** from the tray to save pending transfers and exit.
 
 ## 1. Install and open
 
@@ -34,14 +34,14 @@ Drop files onto the folder browser or choose **Add file here**. Click a file to 
 
 ## 4. If something needs attention
 
-Select **Review changes** for conflicts, filters, or recovery. This is the advanced flow; ordinary photo/file syncing never requires it.
+Select **Check files** for conflicts, filters, or recovery. When something needs a decision, the button says **Compare copies** or **See which files**. This is the advanced flow; ordinary photo/file syncing never requires it.
 
-- **Keep remote** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
-- **Keep local** and **Keep both** require a provider that can safely replace a remote file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
+- **Keep Drive copy** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
+- **Keep my copy** and **Keep both copies** require a provider that can safely replace a Drive file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
 - **Change folder** in the first pair’s **Folder settings** stops that folder and opens the native picker.
-- Kasane restarts automatic sync after you close **Review changes**, unless you paused it.
+- Kasane restarts automatic sync after you close **Check files**, unless you paused it.
 
-Closing or quitting Kasane during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview offers **Resume transfers**.
+On the next launch, Kasane resumes safe transfers in the background. If **Pending transfers** appears on Overview, **Resume transfers** starts that check without opening a dialog.
 
 ## 5. History and versions
 
@@ -63,7 +63,7 @@ Open **Settings**, select **Disconnect Google Drive**, and confirm. Kasane revok
 | Area | Current behavior |
 | --- | --- |
 | Storage providers | Google Drive only. WebDAV is not supported yet. |
-| Sync direction | New files sync both ways or one way per pair. Conflicts and recovery use **Review changes**. |
+| Sync direction | New files sync both ways or one way per pair. Conflicts and recovery use **Check files**. |
 | Background sync | Sync continues when the window is hidden to a supported tray. Closing or quitting stops it. No launch-at-login agent. |
 | Supported objects | Ordinary files and folders. Google Workspace documents, shortcuts, symlinks, and special files are skipped. |
 | Platforms | Linux is verified end to end; macOS and Windows are build-verified with runtime checks still pending. |

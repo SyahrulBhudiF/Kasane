@@ -530,17 +530,17 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		e.removeItemLocked(id)
 		e.pruneCompletedLocked()
 		e.emitLocked(update)
+	case result.effectApplied || errors.Is(result.err, storage.ErrUnknownOutcome):
+		current.State = ItemBlocked
+		current.LastError = result.err.Error()
+		e.blockDependentsLocked(id, "the conflict copy did not complete")
+		e.emitLocked(itemUpdate(*current))
 	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
 		current.State = ItemQueued
 		current.NextAttempt = e.clock()
 		current.LastError = "interrupted"
 		e.emitLocked(itemUpdate(*current))
-	case result.effectApplied:
-		current.State = ItemBlocked
-		current.LastError = result.err.Error()
-		e.blockDependentsLocked(id, "the conflict copy did not complete")
-		e.emitLocked(itemUpdate(*current))
-	case e.isRetryable(result.err) && current.Attempts < e.opts.MaxAttempts:
+	case errors.Is(result.err, storage.ErrRetryable), errors.Is(result.err, ErrIntegrity) && current.Attempts < e.opts.MaxAttempts:
 		current.State = ItemRetryable
 		current.NextAttempt = e.clock().Add(e.retryDelay(result.err, current.Attempts))
 		current.LastError = result.err.Error()
@@ -645,10 +645,6 @@ func (e *Executor) emitLocked(update Update) {
 	case e.updates <- update:
 	default:
 	}
-}
-
-func (e *Executor) isRetryable(err error) bool {
-	return errors.Is(err, storage.ErrRetryable) || errors.Is(err, ErrIntegrity)
 }
 
 func (e *Executor) retryDelay(err error, attempt int) time.Duration {

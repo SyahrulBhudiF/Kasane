@@ -56,6 +56,10 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Choose local folder")
 	waitDone(t, a.folderDone, "folder picker")
 	view.Frame()
+	if _, ok := view.Find("Ignore patterns"); ok {
+		t.Fatal("file filters appeared before opening them")
+	}
+	click("File filters")
 	click("Ignore patterns")
 	if !view.Focused("Ignore patterns") {
 		t.Fatal("Ignore patterns is not keyboard focused")
@@ -70,14 +74,14 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Preview sync")
 	waitDone(t, a.folderDone, "successful preview")
 	view.Frame()
-	for _, text := range []string{"Google Drive: Example Drive", "Uploads: 1   Downloads: 1   Conflicts: 1   Skipped: 1", "Upload · upload.txt", "Download · download.txt", "Conflict", "conflict.txt", "On this device", "In Google Drive", "Excluded · private.txt"} {
+	for _, text := range []string{"Google Drive: Example Drive", "Copy 1 file to Google Drive", "Copy 1 file to this computer", "upload.txt", "download.txt", "Different copies of the same file", "conflict.txt", "On this device", "In Google Drive", "Files that stay as they are", "private.txt · Matches a file filter"} {
 		if !view.HasText(text) {
 			t.Errorf("missing %q: %q", text, view.Texts())
 		}
 	}
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
-	if view.HasText("First sync preview") || a.folder.path != "" {
+	if view.HasText("Check files before copying") || a.folder.path != "" {
 		t.Fatal("Escape did not discard the preview draft")
 	}
 	entries, err := os.ReadDir(local)
@@ -148,7 +152,7 @@ func TestCancelStopsInFlightPreview(t *testing.T) {
 	}
 	waitDone(t, done, "cancelled preview")
 	view.Frame()
-	if view.HasText("First sync preview") || a.folder.busy() || a.folder.plan != nil {
+	if view.HasText("Check files before copying") || a.folder.busy() || a.folder.plan != nil {
 		t.Fatal("cancelled preview remained active")
 	}
 }
@@ -243,10 +247,10 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 		t.Fatalf("upload = %q, %v", data, err)
 	}
 	clickAndWait("Review again")
-	clickAndWait("Preview sync")
 	if !view.HasText("No new files to transfer.") {
 		t.Fatalf("journal was not reused: %q", view.Texts())
 	}
+	clickAndWait("Done")
 }
 
 func TestResolveConflictKeepBothPreservesRemoteVersion(t *testing.T) {
@@ -277,19 +281,19 @@ func TestResolveConflictKeepBothPreservesRemoteVersion(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	clickAndWait("Preview sync")
-	if !view.HasText("Conflicts: 1") || !view.HasText("Keep both") {
+	if !view.HasText("Different copies of the same file") || !view.HasText("Keep both copies") {
 		t.Fatalf("missing conflict choices: %q", view.Texts())
 	}
 	focused := false
 	for range 16 {
-		if view.Focused("Keep both") {
+		if view.Focused("Keep both copies") {
 			focused = true
 			break
 		}
 		view.Key(0, ui.KeyTab)
 	}
 	if !focused {
-		t.Fatalf("Keep both is not keyboard reachable: %q", view.Texts())
+		t.Fatalf("Keep both copies is not keyboard reachable: %q", view.Texts())
 	}
 	view.Key(0, ui.KeyEnter)
 	waitUntil(t, "resolution activity", func() bool {
@@ -347,17 +351,17 @@ func TestKeepRemoteWorksWithoutConditionalRemoteWrites(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	clickAndWait("Preview sync")
-	if !view.HasText("This storage can’t safely replace a remote file. Keep remote saves your local copy first; to keep local or both, resolve this file in storage.") {
+	if !view.HasText("This storage can’t safely replace a Drive file. Keep Drive copy saves your local copy first; to keep your own copy or both, resolve this file in Drive.") {
 		t.Fatalf("missing capability copy: %q", view.Texts())
 	}
 	before := a.folderDone
-	if err := view.Click("Keep local"); err != nil {
+	if err := view.Click("Keep my copy"); err != nil {
 		t.Fatal(err)
 	}
 	if a.folderDone != before || a.folder.busy() {
-		t.Fatal("disabled Keep local started work")
+		t.Fatal("disabled Keep my copy started work")
 	}
-	if err := view.Click("Keep remote"); err != nil {
+	if err := view.Click("Keep Drive copy"); err != nil {
 		t.Fatal(err)
 	}
 	waitDone(t, a.folderDone, "keep remote")

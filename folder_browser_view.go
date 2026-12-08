@@ -337,7 +337,7 @@ func (a *app) folderSettings(t palette) {
 				a.showPairHistory(pair)
 			})
 			if linked {
-				ui.Button("Review changes").Style(s.Width(s.Fill)).Disabled(a.folder.busy() || a.folder.open).OnClick(func() {
+				ui.Button("Check files").Style(s.Width(s.Fill)).Disabled(!a.canReviewChanges(pair)).OnClick(func() {
 					b.settings = false
 					if pair != nil {
 						a.reviewExtraPair(pair)

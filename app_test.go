@@ -384,7 +384,7 @@ func TestStartupKeyringFailure(t *testing.T) {
 	a.start()
 	waitDone(t, a.startupDone, "startup")
 	view := newTestView(a.view, 1000, 650)
-	if !view.HasText("Connection needs attention") || !view.HasText("OS keyring: dbus unavailable") {
+	if !view.HasText("Couldn’t open your saved connection") || !view.HasText("OS keyring: dbus unavailable") {
 		t.Fatalf("keyring failure missing; shows %q", view.Texts())
 	}
 }
@@ -637,7 +637,7 @@ func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
 	waitDone(t, a.disconnectDone, "disconnect failure")
 	view.Frame()
 	cfg, err := loadConnectionConfig(a.configPath)
-	if err != nil || cfg.RootID != "folder-1" || !view.HasText("Connection needs attention") {
+	if err != nil || cfg.RootID != "folder-1" || !view.HasText("Couldn’t open your saved connection") {
 		t.Fatalf("failed disconnect did not preserve connection: root=%q error=%v view=%v", cfg.RootID, err, view.Texts())
 	}
 	if _, ok := view.AccessNamed("Disconnect Google Drive"); !ok {

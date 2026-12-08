@@ -1,6 +1,6 @@
 # Recovery recipes
 
-Use these recipes when a transfer fails, a folder moves, authorization expires, or a file is accidentally deleted. Kasane has no hosted recovery service; every step below uses local state, your provider, or the OS credential store. The normal flow is automatic; **Review changes** is the advanced surface for conflicts, filters, and manual recovery.
+Use these recipes when a transfer fails, a folder moves, authorization expires, or a file is accidentally deleted. Kasane has no hosted recovery service; every step below uses local state, your provider, or the OS credential store. The normal flow is automatic; **Check files** is the advanced surface for conflicts, filters, and manual recovery.
 
 ## Offline or temporarily unavailable storage
 
@@ -45,10 +45,10 @@ Downloads are staged beside the destination and published with a rename or creat
 
 ## A conflict
 
-**You see:** a **Conflict** row and **Keep local**, **Keep remote**, and **Keep both** buttons.
+**You see:** a **Both changed** row and **Keep my copy**, **Keep Drive copy**, and **Keep both copies** buttons.
 
-- **Keep remote** copies your local file to `name.conflict-<hash>` before downloading the remote version. This works with Google Drive.
-- **Keep local** and **Keep both** require a provider-enforced conditional remote write. Google Drive does not offer one, so these are disabled. Resolve the file in Drive, then preview again.
+- **Keep Drive copy** copies your local file to `name.conflict-<hash>` before downloading the remote version. This works with Google Drive.
+- **Keep my copy** and **Keep both copies** require a provider-enforced conditional remote write. Google Drive does not offer one, so these are disabled. Resolve the file in Drive, then check again.
 - If the files changed after the preview, Kasane refuses the stale resolution and asks you to preview again.
 
 ## A deleted file or folder

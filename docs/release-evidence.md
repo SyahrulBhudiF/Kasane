@@ -19,7 +19,7 @@ fixture adapter and a fresh temporary profile:
 3. Restart from the same profile and verify the saved folder, rules, pair ID,
    and journal are reused with no duplicate transfer.
 4. Edit the same file locally and remotely against the last common revision.
-   Review the conflict, choose **Keep both**, and verify the local original,
+   Review the conflict, choose **Keep both copies**, and verify the local original,
    the preserved remote copy, and the remote original.
 5. Delete a downloaded file, create a named snapshot, compare it with the
    previous automatic snapshot, restore the deleted file through History, and

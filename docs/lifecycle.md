@@ -1,12 +1,12 @@
 # Desktop lifecycle
 
-Kasane syncs selected folders while the desktop app runs. Each pair watches local changes and checks Drive every 10 seconds. **Hide to tray** keeps the app running without the window; closing or choosing **Quit Kasane** stops all pairs. Kasane does not start at login.
+Kasane syncs selected folders while the desktop app runs. Each pair watches local changes and checks Drive every 10 seconds. Closing the window on a supported desktop hides it to the tray; **Quit Kasane** stops all pairs. Without a tray, closing the window exits. Kasane does not start at login.
 
-This is a deliberate privacy and resource decision: there is no process left behind after quit, and no transfer runs while the window is closed. The durable executor journal and the saved folder are the recovery path.
+No process or transfer remains after quitting. The durable executor journal and the saved folder are the recovery path.
 
 ## Close and quit
 
-`main` registers `Window.OnClose` and `Application.OnBeforeQuit` with one shutdown coordinator:
+When the app exits, `Window.OnClose` and `Application.OnBeforeQuit` use one shutdown coordinator:
 
 1. If no transfer or History operation is active, the close/quit proceeds.
 2. Otherwise the close/quit is prevented and a worker cancels and waits for the automatic executors to checkpoint. Other active operations have a 10-second wait per operation.
@@ -19,24 +19,19 @@ A History restore is atomic per file and takes a safety snapshot first; closing 
 
 ## Pause and stop
 
-**Pause sync** in Settings or the tray stops all automatic loops and leaves their queues on disk. **Resume sync** waits for those loops to checkpoint before restarting them. Opening **Review changes** pauses automatic work for that pair while the review owns its journal. The advanced review/transfer dialog has its own **Pause** and **Stop** controls:
+**Pause sync** in Settings or the tray stops all automatic loops and leaves their queues on disk. **Resume sync** waits for those loops to checkpoint before restarting them. **Check files** is available between automatic passes and pauses that pair while the review owns its journal. The advanced review/transfer dialog has its own **Pause** and **Stop** controls:
 
 - **Pause** stops scheduling new work. Running transfers finish to a checkpoint; queued work stays in the journal.
 - **Resume** continues scheduling the same queue.
 - **Stop** cancels the pass. The executor requeues interrupted work, and Overview shows a **Pending transfers** card.
 
-Closing the window while paused is the same as closing during a transfer: the pass is canceled, the paused queue is persisted, and the next launch can resume it.
+Quitting while paused persists the queue so the next launch can resume it.
 
 ## Restart and pending work
 
-On startup the app loads the saved folder and reads its journal. If items remain and the saved pair still matches the current provider root, Overview shows:
+On startup the app reads the journal for each matching pair. The automatic worker revalidates and resumes work it can safely continue. **Resume transfers** on Overview wakes the same worker. Progress stays on Overview and the rest of the app remains available.
 
-- how many transfers are saved;
-- how many are blocked or waiting to retry;
-- whether the queue was paused;
-- **Resume transfers**.
-
-Resume opens a dedicated **Pending transfers** dialog and calls the executor with the existing queue. It does not create a new plan. Every action is revalidated at its effect boundary: expected local versions, remote revisions, staged downloads, and unknown outcomes. A blocked unknown outcome is not replayed; it stays visible. If the saved folder belongs to a different provider root, the app does not offer Resume against the new root.
+The executor rechecks local versions, remote revisions, staged downloads, and unknown outcomes. When only blocked transfers remain, Kasane keeps those paths untouched and continues planning for other files. **Check files** lists the untouched paths and does not run transfers. The app never resumes a queue against a different provider root.
 
 ## Second launch and single profile
 
@@ -58,7 +53,7 @@ Resume opens a dedicated **Pending transfers** dialog and calls the executor wit
 
 The headless test `TestQuitCheckpointsAndResumeCompletes` starts a gated transfer, calls the shutdown coordinator, verifies the journal survives, creates a fresh app against the same profile, sees the pending card, resumes, and checks the downloaded bytes. The test uses the production executor and a real temporary filesystem; only the provider is a fixture.
 
-A native Linux close was also exercised with a real transfer in flight. `xdotool windowclose` triggered the close handshake; the app exited only after the journal was written with six queued transfers. Relaunching the same profile showed **Pending transfers**, and **Resume transfers** completed the queue and recorded an automatic snapshot. The captures are `pending.png`, `resuming.png`, `resumed.png`, `after-quit-pending.png`, and `after-quit-resumed.png` under `.amp/in/artifacts/lifecycle/` in the development thread.
+The shutdown handshake was also exercised in a prior native Linux run. The current background-resume and review screens were exercised with the MyGO headless tester. Tray behavior still needs a native check.
 
 ## Resource and privacy bounds
 
