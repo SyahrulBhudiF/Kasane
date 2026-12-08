@@ -200,6 +200,71 @@ func TestExecutorRejectsQueuedPathOutsideRoot(t *testing.T) {
 	}
 }
 
+type gatedOpenProvider struct {
+	storage.Provider
+	mu      stdsync.Mutex
+	calls   int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *gatedOpenProvider) Open(ctx context.Context, req storage.ReadRequest) (storage.ReadResult, error) {
+	p.mu.Lock()
+	p.calls++
+	calls := p.calls
+	if calls == 2 {
+		close(p.started)
+	}
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return storage.ReadResult{}, ctx.Err()
+	case <-p.release:
+		return p.Provider.Open(ctx, req)
+	}
+}
+
+func TestExecutorUsesTwoWorkersForIndependentDownloads(t *testing.T) {
+	ctx := context.Background()
+	localRoot := t.TempDir()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if _, err := p.Create(ctx, "root", name, storage.KindFile, []byte("remote")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gated := &gatedOpenProvider{
+		Provider: p, started: make(chan struct{}), release: make(chan struct{}),
+	}
+	input := Input{Local: LocalState{State: StateComplete}, Remote: fixtureRemoteState(t, p)}
+	plan := BuildPlan(input)
+	if len(plan.Actions) != 2 {
+		t.Fatalf("actions = %+v, want two downloads", plan.Actions)
+	}
+	e := newTestExecutor(t, localRoot, gated, NewFileStore(filepath.Join(t.TempDir(), "state.json")))
+	if err := e.Submit(plan, input); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gated.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("two downloads did not start concurrently")
+	}
+	if status := e.Status(); status.Running != 2 {
+		t.Fatalf("running = %d, want two workers", status.Running)
+	}
+	close(gated.release)
+	if status := waitExecutor(t, e, 5*time.Second); status.Blocked != 0 {
+		t.Fatalf("status = %+v, want both downloads committed", status)
+	}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		data, err := os.ReadFile(filepath.Join(localRoot, name))
+		if err != nil || string(data) != "remote" {
+			t.Fatalf("%s = %q, %v", name, data, err)
+		}
+	}
+}
+
 func TestExecutorUploadDownloadRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	localRoot := t.TempDir()
