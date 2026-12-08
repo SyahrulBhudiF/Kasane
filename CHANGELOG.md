@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5
+
+- Confirm unchanged files with Drive's MD5 checksum instead of downloading
+  the remote file during every check.
+- Report byte progress for simple uploads and scale background transfers to
+  75% of the machine's logical CPUs, capped at 8.
+- Keep the checking phase quiet: no file counts or progress bar until a
+  transfer actually starts.
+
 ## 0.2.4
 
 - Show sync progress on Overview: the current phase, file being copied, file
