@@ -130,7 +130,8 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    # Publish the packages that are ready; macOS joins when a runner is free.
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -162,3 +163,24 @@ jobs:
               --generate-notes \
               --title "Kasane $GITHUB_REF_NAME"
           fi
+
+  macos-release:
+    name: macOS release assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: kasane-macos-universal
+          path: dist-macos
+      - name: Upload macOS assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-macos
+          find dist-macos -type f -exec cp {} release-macos/ \;
+          ls -lh release-macos
+          gh release upload "$GITHUB_REF_NAME" release-macos/* --clobber --repo "$GITHUB_REPOSITORY"
