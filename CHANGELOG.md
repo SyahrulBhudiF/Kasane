@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+- Recheck saved uploads whose outcome was never confirmed. If Drive already
+  has a file with the same name and bytes, Kasane marks it synced instead of
+  leaving it blocked; a different file is never replaced.
+- Explain changed files in plain language and show that Kasane does not
+  replace an existing Drive file automatically.
+
 ## 0.2.1
 
 - Keep files with an unconfirmed transfer from blocking previews or other
