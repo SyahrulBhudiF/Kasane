@@ -37,6 +37,11 @@ type Capabilities struct {
 	// ConditionalDelete reports whether Delete can enforce its revision
 	// precondition. When false, deletes return ErrUnsupported.
 	ConditionalDelete bool
+	// UniqueNames reports that sibling names are unique on this provider. A
+	// create whose name already exists must fail instead of creating a second
+	// object with the same display name. WebDAV resource paths have this
+	// property; Drive does not.
+	UniqueNames bool
 }
 
 // Root is the connection-scoped folder a provider exposes.

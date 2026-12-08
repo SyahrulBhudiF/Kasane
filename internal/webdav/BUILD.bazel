@@ -1,0 +1,26 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "webdav",
+    srcs = [
+        "adapter.go",
+        "path.go",
+        "propfind.go",
+    ],
+    importpath = "github.com/syahrulbhudif/kasane/internal/webdav",
+    visibility = ["//:__subpackages__"],
+    deps = ["//internal/storage"],
+)
+
+go_test(
+    name = "webdav_test",
+    srcs = [
+        "adapter_test.go",
+        "server_test.go",
+    ],
+    embed = [":webdav"],
+    deps = [
+        "//internal/storage",
+        "//internal/storage/storagetest",
+    ],
+)

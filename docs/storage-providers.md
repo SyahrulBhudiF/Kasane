@@ -1,6 +1,6 @@
 # Storage provider design
 
-The sync engine owns the provider contract in [`internal/storage`](../internal/storage/storage.go) and receives one adapter per connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and the deterministic fixture must work with the same reconciliation code. A headless new-file pass now exercises that boundary with the fixture. The Drive adapter is connected to native onboarding, not to a desktop sync loop yet.
+The sync engine owns the provider contract in [`internal/storage`](../internal/storage/storage.go) and receives one adapter per connected root. Select the concrete adapter when opening a connection, not when planning each file operation. A Google Drive adapter, a WebDAV adapter and the deterministic fixture work with the same reconciliation code. The Drive adapter is connected to native onboarding. The WebDAV adapter passes the shared contract against an isolated HTTP fixture but is not wired into onboarding yet; see [WebDAV](webdav.md).
 
 - **Required operations:** enumerate a selected remote root and stream bytes to and from it. Work with opaque remote object IDs and revision tokens; do not assume names are unique or join remote IDs into local paths. Only add a write or delete path when the adapter can prove the expected revision still applies (or can take a safe non-overwriting path). Treat absent conditional-write support as a limitation, not permission to overwrite.
 - **Incremental sync:** give providers an optional change feed with opaque cursors; otherwise reconcile a completed listing. Persist the cursor only after recording the corresponding changes durably. Transfer only changed files and use resumable or ranged transfers when supported. This is not byte-delta patching.
@@ -9,7 +9,7 @@ The sync engine owns the provider contract in [`internal/storage`](../internal/s
 
 ## Implemented contract
 
-`storage.Provider` is the required interface: `Root`, `List`, `Stat`, `Open`, `Write`, and `Delete`. `ChangeFeed` and `ResumableUpload` are optional interfaces advertised by `storage.Capabilities`. Every write and delete carries a revision precondition. An adapter that cannot enforce one returns `storage.ErrUnsupported`; it must never overwrite or delete blindly. A create with `MustNotExist` may produce a duplicate name because names are not identity, but it must not replace an existing object.
+`storage.Provider` is the required interface: `Root`, `List`, `Stat`, `Open`, `Write`, and `Delete`. `ChangeFeed` and `ResumableUpload` are optional interfaces advertised by `storage.Capabilities`. Every write and delete carries a revision precondition. An adapter that cannot enforce one returns `storage.ErrUnsupported`; it must never overwrite or delete blindly. A create with `MustNotExist` may produce a duplicate name when the provider allows it because names are not identity, but it must not replace an existing object. `Capabilities.UniqueNames` tells the planner and contract suite that sibling names are unique, as on WebDAV.
 
 [`internal/storage/fixture`](../internal/storage/fixture/fixture.go) is a deterministic in-memory adapter with paging, duplicate names, revision changes, confirmed and unconfirmed removals, cursor replay and expiry, interrupted reads, resumable sessions, and fault injection. [`internal/storage/storagetest`](../internal/storage/storagetest/contract.go) is the shared behavioral contract. A new adapter wraps its test server in a `storagetest.Harness` and calls:
 
@@ -17,7 +17,7 @@ The sync engine owns the provider contract in [`internal/storage`](../internal/s
 storagetest.Run(t, harness)
 ```
 
-The suite runs the same consumer against full, minimal, and resumable-only capability sets. A provider that lacks a capability is tested to return `ErrUnsupported`, not to silently proceed. The Drive adapter passes the suite against a deterministic Drive HTTP fixture; its live-account release checklist is in [google-drive.md](google-drive.md). WebDAV must pass this suite before its first end-to-end run.
+The suite runs the same consumer against full, minimal, and resumable-only capability sets. A provider that lacks a capability is tested to return `ErrUnsupported`, not to silently proceed. The Drive adapter passes the suite against a deterministic Drive HTTP fixture; its live-account release checklist is in [google-drive.md](google-drive.md). The WebDAV adapter passes the suite against an isolated HTTP fixture; its live-server checklist and limitations are in [webdav.md](webdav.md).
 
 ## Package boundaries
 
@@ -31,7 +31,7 @@ Dependencies point inward to `internal/storage`. The contract imports only the s
 | `internal/sync` | Local and remote inventory, watcher, root config, reconciliation, and durable transfers | `internal/storage`, standard library, `fsnotify`, `doublestar`, `golang.org/x/text` | MyGO, provider SDKs, `fixture`, `storagetest` |
 | `internal/history` | Immutable snapshots, content-addressed blobs, comparison, previewed restore, retention | Standard library | MyGO, provider SDKs, `internal/storage`, `internal/sync`, `fixture`, `storagetest` |
 | `internal/drive` | Google Drive REST adapter, change feed, resumable upload, installed-app OAuth, OS keyring store | `internal/storage`, standard library, `golang.org/x/oauth2`, `github.com/zalando/go-keyring` | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest`; no Drive SDK |
-| `internal/webdav` (planned) | Concrete WebDAV adapter | `internal/storage`, standard library or its SDK | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest` |
+| `internal/webdav` | Concrete WebDAV adapter | `internal/storage`, standard library | MyGO, `internal/sync`, `internal/history`, `fixture`, `storagetest`; no WebDAV SDK |
 | `main`, UI packages | MyGO window and composition | The app packages it wires together | Provider-specific logic inside views; sync/history must not import MyGO |
 
 - `internal/storage` is the innermost package. It cannot import another Kasane package.
@@ -48,4 +48,4 @@ The local inventory and watcher contract is documented in [local-inventory.md](l
 ### Provider details to verify in the first integration
 
 - [Google Drive change feed](https://developers.google.com/workspace/drive/api/guides/manage-changes): initial cursor, paging, and new start token. A [removed entry](https://developers.google.com/workspace/drive/api/guides/about-changes#tombstones) can mean loss of access, not deletion; it must not automatically delete a local file. Use [resumable uploads](https://developers.google.com/workspace/drive/api/guides/manage-uploads#resumable) where appropriate.
-- [WebDAV collection sync (RFC 6578)](https://www.rfc-editor.org/info/rfc6578/): use `sync-collection` where advertised; handle expired tokens with a full listing. [WebDAV's ETag semantics](https://www.rfc-editor.org/info/rfc4918/) can support safe conditional writes; verify server behavior before allowing destructive operations.
+- [WebDAV collection sync (RFC 6578)](https://www.rfc-editor.org/info/rfc6578/): not implemented yet; the current adapter uses complete `PROPFIND` listings and advertises no change feed. Handle expired tokens with a full listing when it is added. [WebDAV's ETag semantics](https://www.rfc-editor.org/info/rfc4918/) support safe conditional writes only when the server returns strong ETags; verify server behavior before allowing destructive operations.

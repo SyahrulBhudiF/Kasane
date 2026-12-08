@@ -112,6 +112,14 @@ func testDuplicateNames(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("Create first: %v", err)
 	}
+	if root.Capabilities.UniqueNames {
+		if _, err := h.Create(ctx, root.ID, "notes.txt", storage.KindFile, []byte("two")); !errors.Is(err, storage.ErrUnsupported) &&
+			!errors.Is(err, storage.ErrStaleRevision) {
+			t.Fatalf("duplicate create error = %v, want ErrUnsupported or ErrStaleRevision", err)
+		}
+		assertContent(t, h, first.ID, "one")
+		return
+	}
 	second, err := h.Create(ctx, root.ID, "notes.txt", storage.KindFile, []byte("two"))
 	if err != nil {
 		t.Fatalf("Create second: %v", err)

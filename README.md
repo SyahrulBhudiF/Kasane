@@ -45,6 +45,7 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 - [Desktop lifecycle](docs/lifecycle.md): foreground close/quit semantics, checkpointing, pending resume, single-instance ownership, and platform evidence.
 - [Snapshots and restore](docs/history.md): immutable manifests, content-addressed blobs, the native timeline and bounded comparison, previewed restores, and retention.
 - [Google Drive adapter](docs/google-drive.md): installed-app OAuth, OS keyring connection flow, `drive.file` scope, change feed, resumable creates, unsupported objects, and blocked unsafe writes.
+- [WebDAV adapter](docs/webdav.md): collection-relative paths, strong-ETag conditional writes, full-listing fallback, unique-name behavior, and the live-server checklist.
 - [Local data and privacy](docs/privacy.md): stored data, credential binding, path containment, network destinations, and redacted diagnostics.
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
 - [Release evidence](docs/release-evidence.md): the fixture journey, packaged Linux run and measurements, and the remaining live-provider and OS gates.

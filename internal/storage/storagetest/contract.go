@@ -34,7 +34,8 @@ type Harness interface {
 }
 
 // Run exercises the storage contract. Subtests run sequentially and reset the
-// harness before each scenario.
+// harness before each scenario. A provider that sets UniqueNames is tested for
+// rejecting a duplicate create rather than producing a second sibling.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	t.Run("root", func(t *testing.T) { testRoot(t, h) })
