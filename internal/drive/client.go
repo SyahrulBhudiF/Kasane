@@ -214,6 +214,7 @@ func (a *Adapter) mapFile(file *fileResource) (storage.Object, error) {
 		Parent: storage.ObjectID(file.Parents[0]),
 		Name:   file.Name,
 		Kind:   kind,
+		MD5:    file.MD5Checksum,
 	}
 	if file.Version != "" {
 		obj.Revision = storage.Revision(file.Version)

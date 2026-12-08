@@ -34,6 +34,9 @@ type RemoteEntry struct {
 	Size     int64
 	ModTime  time.Time
 	Hash     string
+	// MD5 is the provider's content checksum when available. It avoids
+	// downloading an unchanged remote file just to compare metadata.
+	MD5 string
 	// MetadataOnly marks a remote object whose revision changed while its
 	// bytes still match the local copy. The planner refreshes the baseline
 	// instead of downloading the same content again.

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
 type appScreen uint8
@@ -159,8 +160,13 @@ func (a *app) folderStatus() (statusTone, string) {
 		return toneWarning, "Paused"
 	case a.synced.disabled:
 		return toneNeutral, "Sync off"
-	case a.folder.applying || a.auto.phase == autoSyncSyncing:
+	case a.folder.applying:
 		return toneNeutral, "Transferring"
+	case a.auto.phase == autoSyncSyncing:
+		if a.auto.progress.Phase == ksync.ProgressTransferring {
+			return toneNeutral, "Transferring"
+		}
+		return toneNeutral, "Checking for changes"
 	case a.pending.Err != "" || a.auto.phase == autoSyncAttention:
 		return toneWarning, "Couldn’t finish syncing"
 	case a.auto.phase == autoSyncOffline:

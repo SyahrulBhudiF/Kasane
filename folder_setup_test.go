@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/history"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
 func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
@@ -557,7 +559,9 @@ func TestPausedPassThatFinishesDoesNotBlockNextPreview(t *testing.T) {
 func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 	ctx := context.Background()
 	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
-	for _, name := range []string{"one.txt", "two.txt", "three.txt"} {
+	workers := ksync.AutoSyncWorkers()
+	for i := 0; i <= workers; i++ {
+		name := fmt.Sprintf("file-%02d.txt", i)
 		if _, err := p.Create(ctx, "root", name, storage.KindFile, []byte(name)); err != nil {
 			t.Fatal(err)
 		}
@@ -585,6 +589,9 @@ func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, gated.started, "first download")
+	waitUntil(t, "workers running", func() bool {
+		return gated.opened() == workers
+	})
 	waitUntil(t, "pause control", func() bool {
 		view.Frame()
 		return view.HasText("Pause")
@@ -598,12 +605,12 @@ func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 		return a.folder.progress.Paused
 	})
 	close(gated.release)
-	waitUntil(t, "two running downloads to finish", func() bool {
+	waitUntil(t, "running downloads to finish", func() bool {
 		entries, _ := os.ReadDir(local)
-		return len(entries) == 2
+		return len(entries) == workers
 	})
-	if got := gated.opened(); got != 2 {
-		t.Fatalf("downloads started while paused = %d, want 2", got)
+	if got := gated.opened(); got != workers {
+		t.Fatalf("downloads started while paused = %d, want %d", got, workers)
 	}
 	view.Frame()
 	if !view.HasText("Resume") {
@@ -616,10 +623,11 @@ func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 	view.Frame()
 	waitAutoSnapshot(t, a)
 	entries, err := os.ReadDir(local)
-	if err != nil || len(entries) != 3 {
-		t.Fatalf("local files = %v, %v; want three downloads", entries, err)
+	if err != nil || len(entries) != workers+1 {
+		t.Fatalf("local files = %v, %v; want %d downloads", entries, err, workers+1)
 	}
-	for _, name := range []string{"one.txt", "two.txt", "three.txt"} {
+	for i := 0; i <= workers; i++ {
+		name := fmt.Sprintf("file-%02d.txt", i)
 		if data, err := os.ReadFile(filepath.Join(local, name)); err != nil || string(data) != name {
 			t.Fatalf("%s = %q, %v", name, data, err)
 		}

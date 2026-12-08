@@ -229,16 +229,8 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 
 func progressDetail(p ksync.Progress) string {
 	switch p.Phase {
-	case ksync.ProgressChecking:
-		if p.Total > 0 {
-			return fmt.Sprintf("Checking %d %s…", p.Total, plural(p.Total, "file", "files"))
-		}
-		return "Checking your folder…"
-	case ksync.ProgressComparing:
-		if p.Current != "" {
-			return fmt.Sprintf("Confirming %d of %d files · %s", p.Done, p.Total, path.Base(p.Current))
-		}
-		return fmt.Sprintf("Confirming %d of %d files…", p.Done, p.Total)
+	case ksync.ProgressChecking, ksync.ProgressComparing:
+		return "Checking for changes…"
 	case ksync.ProgressTransferring:
 		total := p.Total
 		if total == 0 {

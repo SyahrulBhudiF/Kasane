@@ -134,6 +134,12 @@ func (e *Executor) uploadSimple(ctx context.Context, item Item) (storage.Object,
 	}
 	defer f.Close()
 	reader := newHashReader(f)
+	var content io.Reader = reader
+	if action.Local.Size > 0 {
+		content = &progressReader{r: reader, report: func(done int64) {
+			_ = e.progress(item.ID, done, action.Local.Size, false)
+		}}
+	}
 	request := storage.WriteRequest{
 		UploadRequest: storage.UploadRequest{
 			Parent:       action.Parent,
@@ -144,9 +150,10 @@ func (e *Executor) uploadSimple(ctx context.Context, item Item) (storage.Object,
 			Size:         action.Local.Size,
 			ModTime:      action.Local.ModTime,
 		},
-		Content: reader,
+		Content: content,
 	}
 	obj, err := e.opts.Provider.Write(ctx, request)
+	_ = e.progress(item.ID, reader.n, action.Local.Size, false)
 	if err != nil {
 		return storage.Object{}, "", reader.n, err
 	}
@@ -788,6 +795,25 @@ type hashReader struct {
 	r io.Reader
 	h hash.Hash
 	n int64
+}
+
+type progressReader struct {
+	r      io.Reader
+	done   int64
+	next   int64
+	report func(int64)
+}
+
+func (r *progressReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.done += int64(n)
+		if r.report != nil && r.done >= r.next {
+			r.next = r.done + 256<<10
+			r.report(r.done)
+		}
+	}
+	return n, err
 }
 
 func newHashReader(r io.Reader) *hashReader {

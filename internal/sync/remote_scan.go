@@ -51,7 +51,7 @@ func listRemote(ctx context.Context, provider storage.Provider, root storage.Obj
 				rel := dir.prefix + obj.Name
 				state.Entries = append(state.Entries, RemoteEntry{
 					Path: rel, ID: obj.ID, Parent: obj.Parent, Name: obj.Name,
-					Kind: kind, Revision: obj.Revision, Size: obj.Size, ModTime: obj.ModTime,
+					Kind: kind, Revision: obj.Revision, Size: obj.Size, ModTime: obj.ModTime, MD5: obj.MD5,
 				})
 				if kind == EntryDir && storage.ValidName(obj.Name) && validTransferPath(rel) && matcher.IncludeDir(rel) {
 					pending = append(pending, folder{id: obj.ID, prefix: rel + "/"})

@@ -51,6 +51,9 @@ func (a *app) autoSyncCard(t palette) {
 	tone, label := a.folderStatus()
 	icon, title := "↻", label
 	detail := a.auto.detail
+	if a.auto.phase == autoSyncSyncing && a.auto.progress.Phase != ksync.ProgressTransferring {
+		detail = ""
+	}
 	switch label {
 	case "Up to date":
 		icon, title = "✓", name+" is up to date"
@@ -71,7 +74,7 @@ func (a *app) autoSyncCard(t palette) {
 		detail = "Start syncing to check for new files in this folder."
 	}
 	fraction := -1.0
-	if a.auto.phase == autoSyncSyncing {
+	if a.auto.phase == autoSyncSyncing && a.auto.progress.Phase == ksync.ProgressTransferring {
 		fraction = syncFraction(a.auto.progress)
 	}
 	statusCardWithProgress(t, tone, icon, title, detail, fraction, func() {

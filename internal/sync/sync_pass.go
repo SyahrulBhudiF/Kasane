@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"time"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
@@ -24,6 +25,20 @@ type SyncResult struct {
 type TransferControl struct {
 	Pause  func() error
 	Resume func() error
+}
+
+// AutoSyncWorkers scales concurrent transfers with the machine.
+// Three quarters of the logical CPUs leaves headroom for the UI and other
+// applications, capped at eight to stay within common sync-client limits.
+func AutoSyncWorkers() int {
+	workers := runtime.NumCPU() * 3 / 4
+	if workers < 2 {
+		workers = 2
+	}
+	if workers > 8 {
+		workers = 8
+	}
+	return workers
 }
 
 // SyncNewFiles makes one full observation of a selected local/remote pair and
@@ -116,7 +131,7 @@ func ApplyNewFileResolution(ctx context.Context, preview NewFilePreview, conflic
 // executor revalidates every action at its effect boundary; a recovered
 // unknown outcome remains blocked rather than being replayed blindly.
 func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Provider, store Store, progress func(ExecutorStatus), control func(TransferControl)) (result SyncResult, _ error) {
-	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store})
+	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store, Workers: AutoSyncWorkers()})
 	if err != nil {
 		return result, err
 	}
@@ -154,12 +169,17 @@ type applyOptions struct {
 	decide     func(Input, []Item) (Plan, error)
 	revalidate bool
 	report     func(Progress)
+	workers    int
 	progress   func(ExecutorStatus)
 	control    func(TransferControl)
 }
 
 func applyPass(ctx context.Context, local RootConfig, provider storage.Provider, store Store, opts applyOptions) (result SyncResult, _ error) {
-	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store})
+	workers := opts.workers
+	if workers <= 0 {
+		workers = AutoSyncWorkers()
+	}
+	e, err := NewExecutor(ExecutorOptions{RootID: local.ID, RootPath: local.Path, Provider: provider, Store: store, Workers: workers})
 	if err != nil {
 		return result, err
 	}

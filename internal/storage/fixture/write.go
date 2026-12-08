@@ -2,6 +2,7 @@ package fixture
 
 import (
 	"context"
+	"crypto/md5"
 	"fmt"
 	"io"
 
@@ -47,6 +48,7 @@ func (a *Adapter) writeLocked(req storage.UploadRequest, content []byte) (storag
 			Revision: storage.Revision(fmt.Sprintf("rev-%d", a.nextRev)),
 			Size:     int64(len(content)),
 			ModTime:  a.modTime(req.ModTime),
+			MD5:      fmt.Sprintf("%x", md5.Sum(content)),
 		}
 		a.objects[obj.ID] = record{object: obj, content: append([]byte(nil), content...)}
 		a.order = append(a.order, obj.ID)
@@ -78,6 +80,7 @@ func (a *Adapter) writeLocked(req storage.UploadRequest, content []byte) (storag
 		obj.Revision = storage.Revision(fmt.Sprintf("rev-%d", a.nextRev))
 		obj.Size = int64(len(content))
 		obj.ModTime = a.modTime(req.ModTime)
+		obj.MD5 = fmt.Sprintf("%x", md5.Sum(content))
 		a.objects[req.ID] = record{object: obj, content: append([]byte(nil), content...)}
 		a.appendChangeLocked(storage.Change{Kind: storage.ChangeUpsert, Object: obj})
 		return obj, nil

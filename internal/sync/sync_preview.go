@@ -2,6 +2,9 @@ package sync
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"io"
 	"os"
 	"path"
 	"slices"
@@ -144,6 +147,13 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 			if !found || remoteDuplicates[entry.Path] || remoteEntry.Size != entry.Size {
 				continue
 			}
+			if remoteEntry.MD5 != "" {
+				localMD5, localSize, err := md5File(root, entry.Path)
+				if err == nil && localSize == entry.Size && localMD5 == remoteEntry.MD5 {
+					entry.MetadataOnly = true
+				}
+				continue
+			}
 			localHash, localSize, err := hashFile(root, entry.Path)
 			if err != nil || localSize != entry.Size {
 				continue
@@ -188,6 +198,13 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 		if local.Kind != EntryFile || local.Size != entry.Size {
 			continue
 		}
+		if entry.MD5 != "" {
+			hash, size, err := md5File(root, local.Path)
+			if err == nil && size == entry.Size && hash == entry.MD5 {
+				entry.MetadataOnly = true
+			}
+			continue
+		}
 		localHash := local.Hash
 		if localHash == "" {
 			hash, size, err := hashFile(root, local.Path)
@@ -210,6 +227,20 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 		}
 	}
 	return input, nil
+}
+
+func md5File(root *os.Root, rel string) (string, int64, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := md5.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 func newFilePlan(input Input, direction Direction, pending []Item) Plan {

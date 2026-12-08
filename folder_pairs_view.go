@@ -107,6 +107,12 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 		tone, status = toneWarning, "Couldn’t finish syncing"
 	case pair.auto.phase == autoSyncOffline:
 		tone, status = toneWarning, "Waiting to sync"
+	case pair.auto.phase == autoSyncSyncing:
+		if pair.auto.progress.Phase == ksync.ProgressTransferring {
+			tone, status = toneNeutral, "Transferring"
+		} else {
+			tone, status = toneNeutral, "Checking for changes"
+		}
 	case !pair.auto.running:
 		status = "Idle"
 	}
@@ -126,10 +132,11 @@ func (a *app) extraPairCard(t palette, pair *folderPair) {
 				statusPill(t, tone, status)
 			})
 			helperText(t, "Google Drive / "+pair.root.RemoteName)
-			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" {
+			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" &&
+				!(pair.auto.phase == autoSyncSyncing && pair.auto.progress.Phase != ksync.ProgressTransferring) {
 				helperText(t, pair.auto.detail)
 			}
-			if pair.auto.phase == autoSyncSyncing {
+			if pair.auto.phase == autoSyncSyncing && pair.auto.progress.Phase == ksync.ProgressTransferring {
 				ui.ProgressBar(syncFraction(pair.auto.progress)).Style(s.Width(s.Fill)).Label("Sync progress")
 			}
 			ui.Button("Open folder").Style(s.AlignSelf(s.Start)).OnClick(func() {

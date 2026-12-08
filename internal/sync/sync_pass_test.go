@@ -341,7 +341,7 @@ func TestSyncNewFilesIgnoresMetadataOnlyChange(t *testing.T) {
 	requireSkip(t, third.Plan, SkipUnchanged, "photo.jpg")
 }
 
-func TestSyncNewFilesRepairsMissingBaselineHash(t *testing.T) {
+func TestSyncNewFilesRepairsMissingBaselineMetadata(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
@@ -368,14 +368,18 @@ func TestSyncNewFilesRepairsMissingBaselineHash(t *testing.T) {
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := SyncNewFiles(ctx, local, p, store)
 	if err != nil || len(result.Plan.Actions) != 0 {
 		t.Fatalf("repair pass = %+v, %v; want no transfer", result, err)
 	}
 	requireSkip(t, result.Plan, SkipMetadataOnly, "photo.jpg")
 	state, err = store.Load()
-	if err != nil || state.Baseline["photo.jpg"].Local.Hash == "" {
-		t.Fatalf("baseline hash was not repaired: %+v, %v", state, err)
+	if err != nil || !state.Baseline["photo.jpg"].Local.ModTime.Equal(info.ModTime()) {
+		t.Fatalf("baseline metadata was not repaired: %+v, %v", state, err)
 	}
 }
 

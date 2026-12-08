@@ -21,6 +21,9 @@ type Object struct {
 	Revision Revision
 	Size     int64
 	ModTime  time.Time
+	// MD5 is the provider's content checksum when it exposes one. It is only
+	// an optimization for comparing bytes; empty means unavailable.
+	MD5 string
 }
 
 // Capabilities describes what an adapter can enforce. The zero value is a
