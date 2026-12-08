@@ -79,7 +79,15 @@ func TestAutoSyncRetriesBothDirectionsAfterOffline(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	t.Cleanup(func() { a.beginShutdown(nil) })
+	t.Cleanup(func() {
+		if a.beginShutdown(nil) {
+			waitUntil(t, "app shutdown", func() bool {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				return a.shutdownFinished
+			})
+		}
+	})
 	view := ui.NewTester(a.view, 1000, 650)
 	if err := view.Click("Choose folder"); err != nil {
 		t.Fatal(err)
