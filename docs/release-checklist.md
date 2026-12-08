@@ -49,12 +49,13 @@ the journey log, native capture, metrics, and Linux packages.
 
 - [ ] Connect the provider through the system browser or app password; verify
       the requested scope or root access matches the documentation.
-- [ ] Select a local folder outside the Kasane profile/cache and preview.
-- [ ] Confirm the preview is read-only and shows uploads, downloads, conflicts,
-      and skipped paths.
-- [ ] Transfer UTF-8, binary, and nested files; verify exact bytes on both
-      sides.
+- [ ] Select a local folder outside the Kasane profile/cache and confirm
+      automatic sync starts without a preview or transfer step.
+- [ ] Put UTF-8, binary, and nested files into the folder; verify exact bytes on
+      both sides and a plain-language up-to-date status.
 - [ ] Confirm an ignored file and an untouched file have zero transfers.
+- [ ] Open **Review changes** and confirm the advanced preview is read-only and
+      still reports conflicts and skipped paths.
 - [ ] Pause, stop, resume, and close; verify status text and pending counts
       match the durable journal.
 - [ ] Go offline, retry, and confirm the error is distinguishable from a

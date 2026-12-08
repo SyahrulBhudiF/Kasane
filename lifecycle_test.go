@@ -53,9 +53,10 @@ func TestQuitCheckpointsAndResumeCompletes(t *testing.T) {
 	}
 
 	b := newApp(appOptions{
-		ConfigPath: a.configPath,
-		Store:      &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}},
-		Connector:  &fakeConnector{provider: p},
+		ManualPreview: true,
+		ConfigPath:    a.configPath,
+		Store:         &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}},
+		Connector:     &fakeConnector{provider: p},
 	})
 	b.start()
 	waitDone(t, b.startupDone, "restart")

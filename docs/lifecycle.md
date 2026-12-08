@@ -1,8 +1,8 @@
 # Desktop lifecycle
 
-Kasane is a **foreground** desktop app. It does not ship a tray, a launch-at-login agent, or a continuous background worker. Sync work runs only when the user previews, transfers, resolves a conflict, or resumes a saved queue. Closing the window therefore stops sync, and the app says so on Overview and in the active-transfer dialog.
+Kasane is a **foreground** desktop app. It does not ship a tray or a launch-at-login agent. While the window is open and a folder is selected, one foreground loop watches local changes and checks Drive every 10 seconds, then applies create-only transfers. Closing the window stops the loop; the app says so on Overview.
 
-This is a deliberate privacy and resource decision: there is no polling loop, no network activity while idle, and no process left behind after quit. The durable executor journal and the saved folder are the recovery path.
+This is a deliberate privacy and resource decision: there is no process left behind after quit, and no transfer runs while the window is closed. The durable executor journal and the saved folder are the recovery path.
 
 ## Close and quit
 
@@ -19,10 +19,12 @@ A History restore is atomic per file and takes a safety snapshot first; closing 
 
 ## Pause and stop
 
+The normal automatic loop has no Pause button; it stops when Kasane closes or when **Review changes** is opened. The advanced review/transfer dialog has its own **Pause** and **Stop** controls:
+
 - **Pause** stops scheduling new work. Running transfers finish to a checkpoint; queued work stays in the journal.
 - **Resume** continues scheduling the same queue.
 - **Stop** cancels the pass. The executor requeues interrupted work, and Overview shows a **Pending transfers** card.
-- Pausing is per selected folder. Kasane currently has one selected folder and one pass, so there is no separate "pause all" control.
+- There is one selected folder and one loop, so there is no separate "pause all" control.
 
 Closing the window while paused is the same as closing during a transfer: the pass is canceled, the paused queue is persisted, and the next launch can resume it.
 
@@ -43,7 +45,7 @@ Resume opens a dedicated **Pending transfers** dialog and calls the executor wit
 
 ## Sleep, wake, sign-out, and OS session end
 
-- There is no background worker or timer to wake. OS sleep pauses the process; on wake the UI simply reflects the durable queue. No transfer starts without a user action.
+- OS sleep pauses the process. On wake, the foreground loop continues from the durable queue; no transfer runs while the app is closed.
 - Signing out or the OS ending the session can bypass the close handshake. Atomic file replacement, the pre-pass sync config write, the executor journal, and History's content-addressed manifests keep the last completed state consistent; an interrupted pass is recovered on the next launch.
 - Disconnecting while a pass is paused is intentionally blocked by the UI (the storage action is disabled while a pass is busy). Stop the pass first, then disconnect. Disconnect removes the provider credential, not the local folder, journal, or History.
 
@@ -61,7 +63,7 @@ A native Linux close was also exercised with a real transfer in flight. `xdotool
 
 ## Resource and privacy bounds
 
-- No background polling, network requests, or timers while idle.
+- No process, tray, or timer after quit. While open, one foreground loop watches the folder and checks Drive every 10 seconds.
 - One pass at a time; pause/stop control the durable queue.
 - No provider SDK or analytics in the UI.
 - The shutdown wait is bounded; if a provider hangs, the app still exits after the timeout rather than trapping the user. The journal remains the recovery source.

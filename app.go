@@ -25,6 +25,9 @@ type appOptions struct {
 	Connector  connector
 	OAuth      drive.OAuthConfig
 	PickFolder func(*mygo.Window) (string, error)
+	// ManualPreview keeps the review/transfer workflow used by tests and the
+	// advanced view. The shipped app starts automatic sync after folder choice.
+	ManualPreview bool
 }
 
 type activity struct {
@@ -41,16 +44,18 @@ type app struct {
 	historyMu sync.Mutex
 	win       *mygo.Window
 
-	configPath string
-	store      drive.TokenStore
-	connector  connector
-	pickFolder func(*mygo.Window) (string, error)
-	folder     folderSetup
-	synced     syncedFolder
-	activities []activity
-	screen     appScreen
-	hist       historyView
-	pending    pendingInfo
+	configPath    string
+	store         drive.TokenStore
+	connector     connector
+	pickFolder    func(*mygo.Window) (string, error)
+	manualPreview bool
+	folder        folderSetup
+	synced        syncedFolder
+	auto          autoSyncState
+	activities    []activity
+	screen        appScreen
+	hist          historyView
+	pending       pendingInfo
 
 	shuttingDown     bool
 	shutdownStarted  bool
@@ -82,13 +87,14 @@ type app struct {
 
 func newApp(opts appOptions) *app {
 	a := &app{
-		configPath:  opts.ConfigPath,
-		store:       opts.Store,
-		connector:   opts.Connector,
-		pickFolder:  opts.PickFolder,
-		oauth:       opts.OAuth,
-		folderName:  "Kasane",
-		startupDone: make(chan struct{}),
+		configPath:    opts.ConfigPath,
+		store:         opts.Store,
+		connector:     opts.Connector,
+		pickFolder:    opts.PickFolder,
+		manualPreview: opts.ManualPreview,
+		oauth:         opts.OAuth,
+		folderName:    "Kasane",
+		startupDone:   make(chan struct{}),
 	}
 	if a.store == nil {
 		a.store = drive.NewKeyringStore("", "")
@@ -219,6 +225,9 @@ func (a *app) checkStoredToken() {
 			a.token = token
 		}
 		a.status, a.err = status, message
+		if status == statusConnected {
+			a.startAutoSyncLocked()
+		}
 		close(a.startupDone)
 	})
 }
@@ -348,9 +357,13 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 			}
 			a.cfg = cfg
 			a.token = session.token
+			if previous.RootID != "" && previous.RootID != cfg.RootID {
+				a.synced = syncedFolder{}
+			}
 			a.recordActivity("Connected Google Drive: " + root.Name)
 			a.status = statusConnected
 			a.err = ""
+			a.startAutoSyncLocked()
 			a.closeConnect()
 		})
 	}()
@@ -370,12 +383,14 @@ func (a *app) beginDisconnect() {
 	a.disconnectBusy = true
 	a.status = statusDisconnecting
 	a.err = ""
+	autoDone := a.cancelAutoSyncLocked()
 	done := make(chan struct{})
 	a.disconnectDone = done
 	cfg := connectionConfig{Provider: providerGoogleDrive}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	go func() {
 		defer cancel()
+		waitAutoSync(autoDone)
 		cleanupErr := a.connector.Disconnect(ctx, a.store)
 		var saveErr error
 		if cleanupErr == nil || errors.Is(cleanupErr, drive.ErrRevoke) {

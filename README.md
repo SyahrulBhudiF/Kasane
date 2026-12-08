@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. You can choose a local folder, preview which new files would move in either direction, approve a one-time transfer, pause or resume it, resolve conflicts where the provider can do so without losing bytes, and browse snapshots with comparison and restore. It is a foreground app: closing Kasane stops sync, and pending work resumes after the next launch. Automatic background sync is not wired yet.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Choose a local folder and keep Kasane open: new photos and files you put there upload automatically, and new files from Drive download automatically. There is no preview or transfer step in the normal flow. **Review changes** is available for conflicts, filters, and advanced recovery. Closing Kasane stops sync, and pending work resumes after the next launch; there is no tray or launch-at-login agent.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ bazel test //...
 
 Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
-After connecting, choose **Choose local folder**, add optional Include or Ignore patterns, and select **Preview sync**. Preview reads metadata, not file contents. **Transfer new files** rechecks both folders before making any changes, and can be paused and resumed. Conflicting, excluded, and unsupported paths stay untouched until you choose a resolution. After a successful pass, Overview keeps the synced folder with **Review again** and the last five activity entries. The folder selection and rules are saved locally, so the folder and its history remain available after a restart or disconnect. For uploads from a subfolder, its matching remote parent must already exist.
+After connecting, choose **Choose folder**. Kasane saves it and starts automatic create-only sync: new files in that folder upload, and new Drive files download. Overview shows the folder name, a plain-language status, and the last five activity entries; there is no path or preview step in the normal flow. **Review changes** opens the advanced preview for conflicts, Include/Ignore filters, pause/stop, and recovery. The folder selection and rules are saved locally, so the folder and its history remain available after a restart or disconnect. For uploads from a subfolder, its matching remote parent must already exist.
 
 Closing or quitting during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview rechecks and resumes the saved queue; a second launch focuses the existing window instead of starting another worker.
 
@@ -31,7 +31,7 @@ When changing dependencies, update `go.mod` and `go.sum` with `go mod tidy`, the
 
 [`.agents/setup`](.agents/setup) installs pinned Bazelisk, the host Go toolchain for MyGO packaging, and native Linux prerequisites. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore. The [roadmap](https://github.com/SyahrulBhudiF/Kasane/issues/11) tracks the unimplemented product flows and their release gates.
 
-- [Quickstart](docs/quickstart.md): install, connect, choose roots, preview, transfer, History, and disconnect.
+- [Quickstart](docs/quickstart.md): install, connect, choose a folder, automatic sync, History, and disconnect.
 - [Recovery recipes](docs/recovery.md): offline retry, wrong account, missing root, quota, conflicts, restores, pending work, and removing data.
 - [Troubleshooting and privacy](docs/troubleshooting.md): state locations, diagnostics, network destinations, destructive actions, and the supported matrix.
 - [MyGO maintenance](.agents/skills/mygo-maintenance/SKILL.md): how to write native views and handle state, input, and threading.

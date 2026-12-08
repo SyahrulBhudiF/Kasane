@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
@@ -14,6 +15,10 @@ func (a *app) folderCard(c *ui.Context, t palette) {
 		return
 	}
 	if a.synced.path != "" {
+		if !a.manualPreview {
+			a.autoSyncCard(c, t)
+			return
+		}
 		syncedFolderCard(c, t, a.synced.path, func() {
 			if ui.Button(c, "Review again").Disabled(a.folder.busy()).Clicked() {
 				a.reviewSavedFolder()
@@ -24,11 +29,69 @@ func (a *app) folderCard(c *ui.Context, t palette) {
 		})
 		return
 	}
+	if !a.manualPreview {
+		statusCard(c, t, toneWarning, "", "Sync your folder", "Put photos or files here; Kasane uploads them automatically.", func() {
+			if ui.PrimaryButton(c, "Choose folder").Disabled(a.folder.busy()).Clicked() {
+				a.chooseLocalFolder()
+			}
+		})
+		return
+	}
 	statusCard(c, t, toneWarning, "", "Sync a folder", "Choose a local folder and review the new files before transferring them.", func() {
 		if ui.PrimaryButton(c, "Choose local folder").Disabled(a.folder.busy()).Clicked() {
 			a.chooseLocalFolder()
 		}
 	})
+}
+
+func (a *app) autoSyncCard(c *ui.Context, t palette) {
+	name := filepath.Base(a.synced.path)
+	if name == "." || name == string(filepath.Separator) || name == "" {
+		name = "your folder"
+	}
+	tone, icon := toneWarning, "↻"
+	title := "Syncing " + name
+	switch a.auto.phase {
+	case autoSyncUpToDate:
+		tone, icon, title = toneSuccess, "✓", name+" is up to date"
+	case autoSyncOffline:
+		tone, icon, title = toneWarning, "!", "Waiting to sync "+name
+	case autoSyncAttention:
+		tone, icon, title = toneDanger, "!", name+" needs attention"
+	case autoSyncIdle:
+		tone, icon, title = toneNeutral, "–", "Sync "+name
+	}
+	detail := a.auto.detail
+	if detail == "" {
+		detail = "Files you put here sync automatically."
+	}
+	statusCard(c, t, tone, icon, title, detail, func() {
+		if !a.auto.running {
+			if ui.PrimaryButton(c, "Start syncing").Disabled(a.folder.busy()).Clicked() {
+				go a.startAutoSync()
+			}
+		}
+		if ui.Button(c, "Review changes").Disabled(a.folder.busy()).Clicked() {
+			a.openManualReview()
+		}
+		if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
+			a.changeFolder()
+		}
+	})
+}
+
+func (a *app) openManualReview() {
+	go func() {
+		a.stopAutoSync()
+		a.publish(func() { a.reviewSavedFolder() })
+	}()
+}
+
+func (a *app) changeFolder() {
+	go func() {
+		a.stopAutoSync()
+		a.publish(func() { a.chooseLocalFolder() })
+	}()
 }
 
 func (a *app) reviewSavedFolder() {

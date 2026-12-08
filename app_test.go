@@ -144,7 +144,7 @@ func testApp(t *testing.T, store drive.TokenStore, conn connector, cfg *connecti
 			t.Fatal(err)
 		}
 	}
-	return newApp(appOptions{ConfigPath: path, Store: store, Connector: conn,
+	return newApp(appOptions{ConfigPath: path, Store: store, Connector: conn, ManualPreview: true,
 		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"}})
 }
 
@@ -400,7 +400,8 @@ func TestStartupMigratesLegacyClientSecret(t *testing.T) {
 	}
 	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
 	a := newApp(appOptions{
-		ConfigPath: path, Store: store, Connector: &fakeConnector{},
+		ManualPreview: true,
+		ConfigPath:    path, Store: store, Connector: &fakeConnector{},
 		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
 	})
 	a.start()
@@ -481,7 +482,8 @@ func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
 	}
 	store := &fakeTokenStore{token: drive.Token{AccessToken: "access"}}
 	a := newApp(appOptions{
-		ConfigPath: configPath, Store: store, Connector: &fakeConnector{},
+		ManualPreview: true,
+		ConfigPath:    configPath, Store: store, Connector: &fakeConnector{},
 		OAuth: drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
 	})
 	a.start()

@@ -213,7 +213,8 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 		t.Fatalf("automatic snapshot = %+v, want one checkpoint", metas)
 	}
 	_ = store.Close()
-	restarted := newApp(appOptions{ConfigPath: a.configPath, Store: &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, Connector: &fakeConnector{provider: p}})
+	restarted := newApp(appOptions{
+		ManualPreview: true, ConfigPath: a.configPath, Store: &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, Connector: &fakeConnector{provider: p}})
 	if restarted.synced.path != local || restarted.synced.pairID != a.synced.pairID || restarted.synced.include != "*.txt" {
 		t.Fatalf("restarted folder = %+v, want %s/%s with *.txt", restarted.synced, local, a.synced.pairID)
 	}

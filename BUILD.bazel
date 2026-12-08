@@ -8,6 +8,7 @@ go_library(
     name = "kasane_lib",
     srcs = [
         "app.go",
+        "auto_sync.go",
         "connection.go",
         "connection_config.go",
         "crash.go",
@@ -45,6 +46,7 @@ go_test(
     name = "kasane_test",
     srcs = [
         "app_test.go",
+        "auto_sync_test.go",
         "connection_config_test.go",
         "crash_test.go",
         "folder_setup_test.go",

@@ -21,12 +21,12 @@ The default scope is `https://www.googleapis.com/auth/drive.file` (`DriveFileSco
 
 ### Configure a development or release build
 
-Enable the Google Drive API in Google Cloud, configure the OAuth consent screen, then create a **Desktop app** OAuth client. Add the account as a test user if the consent screen is in Testing. For development, set `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET` in the launch environment; an unconfigured build keeps the rest of Kasane available but disables Google sign-in.
+Enable the Google Drive API in Google Cloud, configure the OAuth consent screen, then create a **Desktop app** OAuth client. Add the account as a test user if the consent screen is in Testing. For development, set `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET` in the launch environment; an unconfigured build keeps the rest of Kasane available but disables Google sign-in.\
 
 To build a standalone executable with those values embedded:
 
 ```sh
-go build -ldflags "-X main.googleClientID=$KASANE_GOOGLE_CLIENT_ID -X main.googleClientSecret=$KASANE_GOOGLE_CLIENT_SECRET" .
+go build -ldflags "-X main.googleClientID=$KASANE_GOOGLE_CLIENT_ID -X main.googleClientSecret=$KASANE_GOOGLE_CLIENT_SECRET" .\
 ```
 
 Use the same Google OAuth app for builds that should discover the same folders. Do not commit credentials or ship a build using an unrelated client's credentials.
@@ -130,6 +130,15 @@ The shared suite uses `storagetest.Run` and the production packages do not impor
 
 These require a disposable Google account and a registered desktop OAuth client; the adapter tests use a fake server and cannot prove Google's live consent behavior.
 
+Run the opt-in live round trip with:
+
+```sh
+KASANE_GOOGLE_CLIENT_ID=... KASANE_GOOGLE_CLIENT_SECRET=... \
+  go test -tags live -run TestLiveDriveRoundTrip -v ./internal/drive
+```
+
+Set `KASANE_LIVE_DRIVE_ROOT` to an existing disposable folder ID, or let the test create and trash a managed folder. The test covers binary create/read, duplicate names, a 9 MiB resumable upload, the change feed, and the blocked conditional update/delete.
+
 - [ ] Authorize through the system browser; verify the consent screen shows only `drive.file`.
 - [ ] Cancel the browser flow and confirm no token is saved.
 - [ ] Reconnect; verify repeated consent and refresh-token behavior.
@@ -150,4 +159,4 @@ These require a disposable Google account and a registered desktop OAuth client;
 - Updates and deletes are intentionally blocked because Drive has no documented conditional contract.
 - Shared Drive support requires an explicit `DriveID`; shortcut resolution and Workspace export/import are not implemented.
 - Moved-out detection after restart can wait for a full listing because the known-object index is in memory.
-- The desktop can preview, run, pause, and resume a one-time create-only transfer. It can resolve a conflict with **Keep remote**, which writes a local conflict copy before downloading the remote bytes. **Keep local** and **Keep both** are disabled because Drive has no documented conditional update/delete; resolve those files in Drive. History is local-only and never contacts Drive. Continuous watching is not wired. An unfinished transfer remains in the local journal; Overview offers a reviewed **Resume transfers** after restart, and an unknown outcome stays blocked.
+- The desktop runs a foreground automatic loop while it is open: a local watcher reacts to new files, and a 10-second poll observes new Drive files. Transfers are create-only. **Review changes** exposes the advanced preview, filters, pause/stop, and conflict resolution. It can resolve a conflict with **Keep remote**, which writes a local conflict copy before downloading the remote bytes. **Keep local** and **Keep both** are disabled because Drive has no documented conditional update/delete; resolve those files in Drive. History is local-only and never contacts Drive. An unfinished transfer remains in the local journal; Overview offers a reviewed **Resume transfers** after restart, and an unknown outcome stays blocked.

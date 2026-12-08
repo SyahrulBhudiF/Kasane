@@ -104,7 +104,7 @@ func (a *app) beginShutdown(action func()) bool {
 		return false
 	}
 	historyActive := a.hist.busy || a.hist.restoreBusy || a.hist.diffBusy
-	if a.folder.cancel == nil && !historyActive {
+	if a.folder.cancel == nil && !historyActive && !a.auto.running {
 		a.shutdownFinished = true
 		a.mu.Unlock()
 		return false
@@ -118,10 +118,19 @@ func (a *app) beginShutdown(action func()) bool {
 	if a.folder.cancel != nil {
 		a.folder.cancel()
 	}
+	autoDone := a.cancelAutoSyncLocked()
 	done := a.folderDone
 	histDone := a.hist.done
+	snapDone := a.snapshotDone
 	a.mu.Unlock()
 	go func() {
+		waitAutoSync(autoDone)
+		if snapDone != nil {
+			select {
+			case <-snapDone:
+			case <-time.After(10 * time.Second):
+			}
+		}
 		if done != nil {
 			select {
 			case <-done:

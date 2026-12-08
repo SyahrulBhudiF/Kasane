@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide follows the labels in the shipped native app. Kasane is a foreground desktop app: it syncs only when you ask it to, closing it stops sync, and saved pending work can resume on the next launch.
+This guide follows the labels in the shipped native app. Kasane is a foreground desktop app: while it is open, the selected folder syncs automatically. Closing it stops sync, and saved pending work can resume on the next launch.
 
 ## 1. Install and open
 
@@ -19,31 +19,27 @@ The token is stored in your OS keyring (Keychain, Credential Manager, or Secret 
 
 ## 3. Choose a local folder
 
-1. Select **Choose local folder**.
+1. Select **Choose folder**.
 2. In the native folder picker, choose a folder. Do not choose an entire drive or a folder that contains Kasane's settings or cache.
-3. Review the local path and optional filters:
-   - **Include**: one relative glob per line. Leave it blank to include everything.
-   - **Ignore**: one relative glob per line. An ignore rule wins over an include rule.
-4. Select **Preview sync**.
 
-Preview reads folder listings, not file contents. It does not upload, download, replace, or delete anything.
+Kasane saves the folder and starts syncing automatically. Put photos or other files into it; they upload in the background while Kasane is open. New files from Google Drive download into the same folder. There is no preview or transfer button in the normal flow.
 
-## 4. Review the first sync
+Overview shows the folder name, a plain status such as **is up to date** or **Waiting to sync**, and the last activity entries. The status is text and icon, not color alone.
 
-The dialog shows counts for **Uploads**, **Downloads**, **Conflicts**, and **Skipped**, followed by paths. It rechecks the approved plan when you transfer; if either folder changed, it stops and asks you to preview again.
+![Automatic sync status](assets/kasane-auto-sync.png)
 
-- Select **Transfer new files** to run the reviewed plan.
-- Use **Pause** to stop scheduling new work. Running transfers finish to a checkpoint.
-- Use **Stop** to cancel. The remaining queue is saved.
+## 4. If something needs attention
+
+Select **Review changes** for conflicts, filters, or recovery. This is the advanced flow; ordinary photo/file syncing never requires it.
+
 - **Keep remote** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
 - **Keep local** and **Keep both** require a provider that can safely replace a remote file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
-- Select **Change folder** to start over with another local folder, or **Cancel** to discard the draft.
+- **Change folder** stops the current folder and opens the native picker.
+- Use **Start syncing** if automatic sync was stopped by opening Review changes.
 
 Closing or quitting Kasane during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview offers **Resume transfers**.
 
-## 5. After the first transfer
-
-Overview shows the **Synced folder**, **Review again**, **Change folder**, and the last five activity entries. The folder and rules are saved locally, so the selection survives a restart or disconnect.
+## 5. History and versions
 
 Select **History** in the sidebar to:
 
@@ -63,8 +59,8 @@ Select **Manage** on the connected card, then **Disconnect Google Drive**, and c
 | Area | Current behavior |
 | --- | --- |
 | Storage providers | Google Drive only. WebDAV is not supported yet. |
-| Sync direction | One reviewed pass of new files at a time; conflict resolution for supported cases. |
-| Background sync | Not shipped. Kasane is foreground-only; there is no tray, launch-at-login agent, or idle polling. |
+| Sync direction | Automatic create-only sync while Kasane is open; conflicts and advanced recovery use **Review changes**. |
+| Background sync | Foreground automatic loop while the window is open. No tray or launch-at-login agent; closing stops sync. |
 | Supported objects | Ordinary files and folders. Google Workspace documents, shortcuts, symlinks, and special files are skipped. |
 | Platforms | Linux is verified end to end; macOS and Windows are build-verified with runtime checks still pending. |
 | Drive roots | A Kasane-managed folder or an exact saved folder. Arbitrary existing Drive folders and Shared Drives are not fully supported. |

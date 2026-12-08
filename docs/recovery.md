@@ -1,6 +1,6 @@
 # Recovery recipes
 
-Use these recipes when a transfer fails, a folder moves, authorization expires, or a file is accidentally deleted. Kasane has no hosted recovery service; every step below uses local state, your provider, or the OS credential store.
+Use these recipes when a transfer fails, a folder moves, authorization expires, or a file is accidentally deleted. Kasane has no hosted recovery service; every step below uses local state, your provider, or the OS credential store. The normal flow is automatic; **Review changes** is the advanced surface for conflicts, filters, and manual recovery.
 
 ## Offline or temporarily unavailable storage
 

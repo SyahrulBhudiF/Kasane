@@ -85,10 +85,11 @@ blocks the download instead of being removed.
 | --- | --- | --- |
 | `accounts.google.com` | Google authorization page | User starts sign-in |
 | `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
-| `www.googleapis.com` | Drive metadata, listing, downloads, uploads | Sync operations |
+| `www.googleapis.com` | Drive metadata, listing, downloads, uploads | While Kasane is open and connected (foreground watcher and 10-second poll) and during transfers |
 
 No other destination is contacted. There is no analytics, crash reporting,
-update check, or Kasane relay. The system browser is opened for authorization;
+update check, or Kasane relay. The foreground loop stops when the window
+closes; no network request runs while Kasane is closed. The system browser is opened for authorization;
 the loopback listener binds only to `127.0.0.1` on a random port.
 
 ## Logs and crash paths

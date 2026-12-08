@@ -34,7 +34,7 @@ func (s folderSetup) busy() bool { return s.picking || s.cancel != nil }
 
 func pickLocalFolder(parent *mygo.Window) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent: parent, Title: "Choose a local folder", Directory: true, ButtonLabel: "Select Folder",
+		Parent: parent, Title: "Choose a folder for your files", Directory: true, ButtonLabel: "Use this folder",
 	})
 	if err != nil || len(paths) == 0 {
 		return "", err
@@ -44,6 +44,10 @@ func pickLocalFolder(parent *mygo.Window) (string, error) {
 
 func (a *app) chooseLocalFolder() {
 	if a.status != statusConnected || a.folder.busy() {
+		return
+	}
+	if !a.manualPreview {
+		a.chooseLocalFolderAuto()
 		return
 	}
 	a.folder.picking = true
@@ -70,6 +74,44 @@ func (a *app) chooseLocalFolder() {
 	}()
 }
 
+// chooseLocalFolderAuto is the shipped non-technical path: pick a folder,
+// remember it, and start the automatic loop. There is no preview or transfer
+// step to understand.
+func (a *app) chooseLocalFolderAuto() {
+	oldDone := a.cancelAutoSyncLocked()
+	a.folder.picking = true
+	done := make(chan struct{})
+	a.folderDone = done
+	profile := filepath.Dir(a.configPath)
+	go func() {
+		waitAutoSync(oldDone)
+		path, err := a.pickFolder(a.win)
+		if err == nil && path != "" {
+			path, err = selectedFolder(path, profile)
+		}
+		a.publish(func() {
+			defer close(done)
+			a.folder.picking = false
+			if err != nil {
+				a.auto.phase, a.auto.detail = autoSyncAttention, err.Error()
+				return
+			}
+			if path == "" {
+				a.startAutoSyncLocked()
+				return
+			}
+			pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, path)
+			if err := a.saveSyncedFolder(path, "", "", pairID); err != nil {
+				a.auto.phase, a.auto.detail = autoSyncAttention, "Kasane couldn’t save this folder. Try another folder."
+				return
+			}
+			a.synced = syncedFolder{path: path, pairID: pairID}
+			a.recordActivity("This folder now syncs automatically.")
+			a.startAutoSyncLocked()
+		})
+	}()
+}
+
 func selectedFolder(path, profile string) (string, error) {
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -90,7 +132,7 @@ func selectedFolder(path, profile string) (string, error) {
 	for _, private := range privateDirs {
 		privateInfo, _ := os.Stat(private)
 		if folderContains(private, info) || folderContains(path, privateInfo) {
-			return "", errors.New("Choose a folder that does not overlap Kasane’s settings or cache.")
+			return "", errors.New("Choose a different folder. Kasane keeps its settings in a separate place.")
 		}
 	}
 	return path, nil

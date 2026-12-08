@@ -108,7 +108,8 @@ func TestReleaseJourney(t *testing.T) {
 
 	// Restart from the same profile. The saved folder and journal must be
 	// reused, and a repeat preview must not create duplicate objects.
-	restarted := newApp(appOptions{ConfigPath: a.configPath, Store: store, Connector: &fakeConnector{provider: p}})
+	restarted := newApp(appOptions{
+		ManualPreview: true, ConfigPath: a.configPath, Store: store, Connector: &fakeConnector{provider: p}})
 	restarted.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	restarted.start()
 	waitDone(t, restarted.startupDone, "restarted connection")

@@ -62,7 +62,11 @@ func (a *app) overview(c *ui.Context) {
 				a.folderCard(c, t)
 				a.pendingCard(c, t)
 				a.activitySection(c, t)
-				helperText(c, t, "Closing Kasane stops sync. Pending transfers are saved and can resume next launch.")
+				helper := "Keep Kasane open to sync new files. Everything stays on this device and in your Drive."
+				if a.manualPreview {
+					helper = "Closing Kasane stops sync. Pending transfers are saved and can resume next launch."
+				}
+				helperText(c, t, helper)
 				ui.Text(c, "LOCAL FIRST").FontSize(t.micro).Bold().TextColor(t.accent)
 			})
 		})

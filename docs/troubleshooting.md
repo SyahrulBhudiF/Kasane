@@ -30,13 +30,13 @@ Kasane does not write an application log. A crash may print a stack containing s
 | --- | --- | --- |
 | `accounts.google.com` | Google sign-in | You select **Continue with Google** |
 | `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
-| `www.googleapis.com` | Drive metadata, listings, downloads, uploads | Preview, transfer, resume |
+| `www.googleapis.com` | Drive metadata, listings, downloads, uploads | While Kasane is open and connected, including the 10-second foreground poll, and during transfers |
 
 There is no analytics, telemetry, crash upload, update check, or Kasane relay. The system browser is used for authorization; the loopback listener binds only to `127.0.0.1`.
 
 ## What enters cloud storage
 
-Only files selected for upload are sent to the provider. Preview reads listings and metadata, not file contents. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
+Only files in the selected folder are uploaded. The automatic loop reads listings and metadata, then streams new file contents; **Review changes** is read-only until you confirm. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
 
 ## Destructive actions
 
@@ -69,15 +69,17 @@ Only files selected for upload are sent to the provider. Preview reads listings 
 
 **"The connected Drive folder is no longer accessible."** The folder was moved, unshared, or deleted, or the account lost access. Check it in Drive, then reconnect.
 
-**"The local folder is no longer available."** The path was moved or replaced. Select **Change folder** and preview again; a replaced directory is not treated as the old one.
+**"The local folder is no longer available."** The folder was moved or replaced. Select **Change folder** and choose it again; a replaced directory is not treated as the old one.
 
-**"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. Close the preview and use **Resume transfers** on Overview.
+**"This pair has unfinished transfers."** A previous pass stopped before the queue was cleared. The automatic loop resumes revalidated work; if it stays blocked, use **Review changes** or **Resume transfers** on Overview.
 
-**"The folders changed after preview."** A file or folder changed between review and transfer. Preview again; nothing was transferred from the stale plan.
+**"The folders changed after preview."** This only applies to the advanced **Review changes** flow. A file or folder changed between review and transfer; nothing was transferred from the stale plan. Review again.
 
-**"A local file changed during the transfer."** The executor rechecked a precondition and stopped that item. Preview again; nothing was replaced.
+**"A local file changed during the transfer."** The executor rechecked a precondition and stopped that item. The automatic loop retries safely; nothing was replaced.
 
 **History content is unavailable or damaged.** A snapshot blob is missing or corrupt. The store refuses that snapshot rather than restoring partial content. Delete the damaged History directory only if you accept losing that recovery data.
+
+**"Waiting to sync."** Kasane is offline or Drive is temporarily unavailable. It retries while the app stays open. Check the connection; if it says **Reconnect Google Drive**, sign in again.
 
 **Drive shows duplicate names or a Workspace file is missing.** Duplicate remote names are conflicts, not a silent merge. Workspace documents, shortcuts, symlinks, and special files are skipped; export or replace them with ordinary files if they must sync.
 
