@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Keep files with an unconfirmed transfer from blocking previews or other
+  files; safe saved work now resumes in the background with progress on
+  Overview.
+- Keep retrying temporary provider errors with backoff instead of blocking
+  after a fixed number of attempts. Unknown outcomes still stay blocked.
+- Hide the window to the system tray on close when a tray is available.
+- Simplify sync status and the review dialog: plain-language states, files
+  grouped by destination, filters behind a button, and clearer conflict
+  choices.
+
 ## 0.2.0
 
 - Move the native UI to MyGO 1.0 beta with signal-backed state. The view runs
