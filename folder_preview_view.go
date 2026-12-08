@@ -81,9 +81,24 @@ func (a *app) autoReviewActions(c *ui.Context) {
 }
 
 func (a *app) openManualReview() {
+	a.withPrimaryStopped(a.reviewSavedFolder)
+}
+
+func (a *app) withPrimaryStopped(action func()) {
+	if syncStopped(a.auto.done) {
+		action()
+		return
+	}
+	a.folder.picking = true
+	done := a.cancelAutoSyncLocked()
 	go func() {
-		a.stopAutoSync()
-		a.publish(func() { a.reviewSavedFolder() })
+		<-done
+		a.publish(func() {
+			a.folder.picking = false
+			if !a.shuttingDown && a.matchesDriveFolder() {
+				action()
+			}
+		})
 	}()
 }
 
@@ -103,13 +118,17 @@ func (a *app) folderSetupModal(c *ui.Context) {
 		switch {
 		case s.resumingPending:
 			title = "Pending transfers"
-		case s.path != "" && s.path == a.synced.path:
+		case s.pair != nil || s.path != "" && s.path == a.synced.path:
 			title = "Review folder changes"
 		}
 		modalHeader(c, t, title, "")
 		ui.Scroll(c).FillWidth().MaxHeight(373).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, "Google Drive: "+a.cfg.RootName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+				remoteName := a.cfg.RootName
+				if s.pair != nil {
+					remoteName = s.pair.root.RemoteName
+				}
+				ui.Text(c, "Google Drive: "+remoteName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
 				if s.path != "" {
 					ui.Text(c, "On this device: "+folderDisplayName(s.path)).FontSize(t.body).TextColor(t.muted).Wrap()
 					if s.resumingPending {
@@ -191,12 +210,16 @@ func (a *app) folderSetupModal(c *ui.Context) {
 				if ui.PrimaryButton(c, "Transfer new files").Disabled(blocked).Clicked() {
 					a.transferFolder()
 				}
+			case s.savedCount > 0:
+				if ui.PrimaryButton(c, "Resume transfers").Disabled(blocked).Clicked() {
+					a.runFolder(folderRun{resume: true})
+				}
 			default:
 				if ui.PrimaryButton(c, "Preview sync").Disabled(blocked || s.path == "").Clicked() {
 					a.previewFolder()
 				}
 			}
-			if !s.resumingPending {
+			if !s.resumingPending && s.pair == nil {
 				if ui.Button(c, "Change folder").Disabled(blocked).Clicked() {
 					a.chooseLocalFolder()
 				}
@@ -333,6 +356,16 @@ func conflictVersion(kind ksync.EntryKind, size int64, modified time.Time) strin
 
 func (a *app) conflictChoices(c *ui.Context, t palette, conflict ksync.Conflict, caps storage.Capabilities) {
 	local, remote, both, note := resolutionOptions(conflict, caps)
+	direction := a.synced.direction
+	if a.folder.pair != nil {
+		direction = a.folder.pair.root.Direction
+	}
+	if direction != ksync.TwoWay {
+		local = local && direction == ksync.UploadOnly
+		remote = remote && direction == ksync.DownloadOnly
+		both = both && direction == ksync.UploadOnly && conflict.Kind == ksync.ConflictLocalChangedRemoteDeleted
+		note = "Your sync direction limits which copies Kasane can keep."
+	}
 	actionRow(c, t, func() {
 		if ui.Button(c.Key("keep-local-"+conflict.ID), "Keep local").Disabled(!local).Clicked() {
 			a.resolveConflict(conflict.ID, ksync.KeepLocal)

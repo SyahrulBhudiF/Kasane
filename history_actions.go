@@ -40,6 +40,10 @@ func historyOptions(rootPath, include, exclude, profile, pairID string) (history
 }
 
 func (a *app) localHistoryOptions(path, include, exclude string) (history.Options, error) {
+	if a.historyPair != nil {
+		root := a.historyPair.root
+		return historyOptions(root.Path, strings.Join(root.Rules.Include, "\n"), strings.Join(root.Rules.Exclude, "\n"), filepath.Dir(a.configPath), string(root.ID))
+	}
 	pairID := a.synced.pairID
 	if pairID == "" {
 		pairID = syncPairID(a.cfg.Provider, a.cfg.RootID, path)
@@ -48,18 +52,12 @@ func (a *app) localHistoryOptions(path, include, exclude string) (history.Option
 }
 
 func (a *app) saveSyncedFolder(path, include, exclude, pairID string) error {
-	cfg := ksync.Config{
-		Version: ksync.ConfigVersion,
-		Roots: []ksync.RootConfig{{
-			ID:    ksync.RootID(pairID),
-			Path:  path,
-			Rules: ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)},
-		}},
+	root := ksync.RootConfig{ID: ksync.RootID(pairID), Path: path,
+		Rules: ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}}
+	if a.synced.pairID == pairID {
+		root.Direction = a.synced.direction
 	}
-	if err := ksync.SaveConfig(filepath.Join(filepath.Dir(a.configPath), "sync", "config.json"), cfg); err != nil {
-		return err
-	}
-	return nil
+	return a.saveRoots(a.syncConfig(root))
 }
 
 // withHistory serializes every local history operation. The store itself
@@ -395,18 +393,21 @@ func (a *app) cancelRestore() {
 	a.hist.restoreErr = ""
 }
 
-// snapshotAuto records the state after a successful transfer. It never fails
-// the transfer; a history problem becomes a visible activity entry.
-func (a *app) snapshotAuto(path, include, exclude string) {
-	opts, err := a.localHistoryOptions(path, include, exclude)
+// snapshotRoot records a successful transfer against the exact pair.
+func (a *app) snapshotRoot(root ksync.RootConfig, profile string) {
+	opts, err := historyOptions(root.Path, strings.Join(root.Rules.Include, "\n"), strings.Join(root.Rules.Exclude, "\n"), profile, string(root.ID))
 	if err != nil {
 		a.recordActivity("History unavailable: " + historyError(err))
 		return
 	}
 	done := make(chan struct{})
+	previous := a.snapshotDone
 	a.snapshotDone = done
 	go func() {
 		defer close(done)
+		if previous != nil {
+			<-previous
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		var snap history.Snapshot

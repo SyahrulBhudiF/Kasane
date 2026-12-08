@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Choose a local folder and keep Kasane open: new photos and files you put there upload automatically, and new files from Drive download automatically. There is no preview or transfer step in the normal flow. **Review changes** is available for conflicts, filters, and advanced recovery. Closing Kasane stops sync, and pending work resumes after the next launch; there is no tray or launch-at-login agent.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. Kasane syncs new files while it runs, including when you hide its window to a supported system tray. **Review changes** is available for conflicts, filters, and advanced recovery.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ bazel test //...
 
 Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
-After connecting, choose **Choose folder**. Kasane saves it and starts automatic create-only sync: new files in that folder upload, and new Drive files download. Overview shows the folder name, a plain-language status, and the last five activity entries; there is no path or preview step in the normal flow. **Review changes** opens the advanced preview for conflicts, Include/Ignore filters, pause/stop, and recovery. The folder selection and rules are saved locally, so the folder and its history remain available after a restart or disconnect. For uploads from a subfolder, its matching remote parent must already exist.
+After connecting, choose **Choose folder**. Use **Add another folder** to match another local folder with an existing Kasane-managed Drive folder or create a new one. In **Folders**, choose **Both ways**, **Computer to Google Drive**, or **Google Drive to computer** for each pair. Sync creates new files automatically; it does not overwrite or delete files in the background. For uploads from a subfolder, its matching remote parent must already exist. Drive only exposes items accessible under the `drive.file` permission.
 
 Closing or quitting during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview rechecks and resumes the saved queue; a second launch focuses the existing window instead of starting another worker.
 

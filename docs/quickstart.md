@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide follows the labels in the shipped native app. Kasane is a foreground desktop app: while it is open, the selected folder syncs automatically. Closing it stops sync, and saved pending work can resume on the next launch.
+Kasane syncs your selected folders while it runs. If your desktop supports a system tray, you can hide the window and keep syncing. Closing or quitting stops sync and saves pending transfers for the next launch.
 
 ## 1. Install and open
 
@@ -24,7 +24,9 @@ The token is stored in your OS keyring (Keychain, Credential Manager, or Secret 
 
 Kasane saves the folder and starts syncing automatically. Put photos or other files into it; they upload in the background while Kasane is open. New files from Google Drive download into the same folder. There is no preview or transfer button in the normal flow.
 
-**Overview** shows the folder name, a plain status such as **Up to date** or **Waiting to sync**, and recent activity. Use **Folders** to open the folder on this device or in Drive, and **Activity** to see more events from this session. The bottom bar shows whether Drive is connected.
+For more folders, choose **Add another folder**. Pick a folder on your computer, then choose an existing Kasane folder in Drive or enter a new folder name and select **Create folder and sync**. Each pair has its own status and history.
+
+Use **Folders** to open either copy or change **Sync direction**. **Both ways** copies new files in either direction. The other options copy only from the computer to Drive or from Drive to the computer. Use **Settings → Hide to tray** to keep syncing without an open window, and use the tray menu or Settings to pause or sync now.
 
 ![Automatic sync status](assets/kasane-auto-sync.png)
 
@@ -35,7 +37,7 @@ Select **Review changes** for conflicts, filters, or recovery. This is the advan
 - **Keep remote** preserves your local copy under a `name.conflict-<hash>` name before downloading the remote version.
 - **Keep local** and **Keep both** require a provider that can safely replace a remote file. Google Drive does not, so those buttons are disabled; resolve those files in Drive.
 - **Change folder** in **Folders** stops the current folder and opens the native picker.
-- Use **Start syncing** if automatic sync was stopped by opening Review changes.
+- Kasane restarts automatic sync after you close **Review changes**, unless you paused it.
 
 Closing or quitting Kasane during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview offers **Resume transfers**.
 
@@ -59,8 +61,8 @@ Open **Settings**, select **Disconnect Google Drive**, and confirm. Kasane revok
 | Area | Current behavior |
 | --- | --- |
 | Storage providers | Google Drive only. WebDAV is not supported yet. |
-| Sync direction | Automatic create-only sync while Kasane is open; conflicts and advanced recovery use **Review changes**. |
-| Background sync | Foreground automatic loop while the window is open. No tray or launch-at-login agent; closing stops sync. |
+| Sync direction | New files sync both ways or one way per pair. Conflicts and recovery use **Review changes**. |
+| Background sync | Sync continues when the window is hidden to a supported tray. Closing or quitting stops it. No launch-at-login agent. |
 | Supported objects | Ordinary files and folders. Google Workspace documents, shortcuts, symlinks, and special files are skipped. |
 | Platforms | Linux is verified end to end; macOS and Windows are build-verified with runtime checks still pending. |
 | Drive roots | A Kasane-managed folder or an exact saved folder. Arbitrary existing Drive folders and Shared Drives are not fully supported. |

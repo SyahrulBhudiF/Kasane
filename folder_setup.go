@@ -17,6 +17,7 @@ import (
 // folderSetup is a draft. Preview is read only; approval uses the durable
 // journal for this pair of roots.
 type folderSetup struct {
+	pair                   *folderPair
 	open, picking          bool
 	path, include, exclude string
 	plan                   *ksync.NewFilePreview
@@ -26,6 +27,7 @@ type folderSetup struct {
 	progress               ksync.ExecutorStatus
 	control                ksync.TransferControl
 	total                  int
+	savedCount             int
 	err                    string
 	cancel                 context.CancelFunc
 }
@@ -84,7 +86,7 @@ func (a *app) chooseLocalFolderAuto() {
 	a.folderDone = done
 	profile := filepath.Dir(a.configPath)
 	go func() {
-		waitAutoSync(oldDone)
+		waitAllSync([]<-chan struct{}{oldDone})
 		path, err := a.pickFolder(a.win)
 		if err == nil && path != "" {
 			path, err = selectedFolder(path, profile)
@@ -104,11 +106,17 @@ func (a *app) chooseLocalFolderAuto() {
 				return
 			}
 			pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, path)
-			if err := a.saveSyncedFolder(path, "", "", pairID); err != nil {
+			include, exclude := "", ""
+			if a.synced.pairID == pairID {
+				include, exclude = a.synced.include, a.synced.exclude
+			}
+			if err := a.saveSyncedFolder(path, include, exclude, pairID); err != nil {
 				a.auto.phase, a.auto.detail = autoSyncAttention, "Kasane couldn’t save this folder. Try another folder."
 				return
 			}
-			a.synced = syncedFolder{path: path, pairID: pairID}
+			if a.synced.pairID != pairID {
+				a.synced = syncedFolder{path: path, pairID: pairID}
+			}
 			a.openFolderErr = ""
 			a.recordActivity("This folder now syncs automatically.")
 			a.startAutoSyncLocked()
@@ -180,14 +188,18 @@ func (a *app) resolveConflict(id string, choice ksync.Choice) {
 
 func (a *app) runFolder(run folderRun) {
 	s := &a.folder
-	if a.status != statusConnected || s.path == "" || s.busy() {
+	if a.status != statusConnected || a.shuttingDown || s.path == "" || s.busy() {
 		return
 	}
 	apply, resolve := run.apply, run.conflictID != ""
 	apply = apply || run.resume
 	approved := s.plan
+	count := a.pending.Count
+	if s.pair != nil {
+		count = s.savedCount
+	}
 	if run.resume {
-		if a.pending.Count == 0 {
+		if count == 0 {
 			return
 		}
 	} else if apply {
@@ -204,11 +216,18 @@ func (a *app) runFolder(run folderRun) {
 	}
 	cfg, oauth := a.cfg, a.connectionOAuth()
 	profile := filepath.Dir(a.configPath)
-	pairID := syncPairID(cfg.Provider, cfg.RootID, s.path)
-	journal := ksync.NewFileStore(filepath.Join(profile, "sync", pairID+".json"))
-	local := ksync.RootConfig{ID: ksync.RootID(pairID), Path: s.path, Rules: ksync.Rules{
-		Include: ruleLines(s.include), Exclude: ruleLines(s.exclude),
-	}}
+	local := a.primaryRoot()
+	if s.pair != nil {
+		local = s.pair.root
+		cfg.targetRoot = local.RemoteID
+		if local.ConnectionID != a.connectionID() {
+			return
+		}
+	} else if local.ID != ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)) {
+		local = ksync.RootConfig{ID: ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)), Path: s.path}
+	}
+	local.Rules = ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}
+	journal := ksync.NewFileStore(filepath.Join(profile, "sync", string(local.ID)+".json"))
 	if err := local.Rules.Validate(); err != nil {
 		s.plan, s.err = nil, "Check the folder rules: "+err.Error()
 		return
@@ -216,10 +235,23 @@ func (a *app) runFolder(run folderRun) {
 	if apply {
 		// Persist the pairing before any transfer so a crash or quit can
 		// associate the durable journal with this local folder on restart.
-		a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude, pairID: pairID}
-		if err := a.saveSyncedFolder(s.path, s.include, s.exclude, pairID); err != nil {
+		config := a.syncConfig(local)
+		if s.pair != nil {
+			config = a.syncConfig(a.primaryRoot())
+			for i := range config.Roots {
+				if config.Roots[i].ID == local.ID {
+					config.Roots[i] = local
+				}
+			}
+		}
+		if err := a.saveRoots(config); err != nil {
 			s.err = "Could not save folder settings, so nothing was transferred: " + err.Error()
 			return
+		}
+		if s.pair != nil {
+			s.pair.root = local
+		} else {
+			a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude, pairID: string(local.ID), direction: local.Direction}
 		}
 	}
 	if !apply || run.resume {
@@ -239,7 +271,7 @@ func (a *app) runFolder(run folderRun) {
 	s.progress, s.total = ksync.ExecutorStatus{}, 0
 	s.control = ksync.TransferControl{}
 	if run.resume {
-		s.total = a.pending.Count
+		s.total = count
 	} else if apply && !resolve {
 		s.total = len(approved.Actions)
 	}
@@ -288,6 +320,9 @@ func (a *app) runFolder(run folderRun) {
 					a.loadPending()
 				}
 			}()
+			if apply && s.pair != nil && result.Transfers.RootID != "" {
+				s.savedCount = len(result.Transfers.Items)
+			}
 			s.cancel, s.applying, s.resolving, s.resumingPending, s.control = nil, false, false, false, ksync.TransferControl{}
 			if !s.open {
 				a.closeFolderSetup()
@@ -311,7 +346,7 @@ func (a *app) runFolder(run folderRun) {
 					s.err = fmt.Sprintf("%d transfers could not finish. Kasane kept them in the local journal and won’t replay them without a safety check.", result.Transfers.Blocked)
 					return
 				}
-				a.snapshotAuto(s.path, s.include, s.exclude)
+				a.snapshotRoot(local, profile)
 				switch {
 				case run.resume:
 					noun := "transfers"
@@ -367,6 +402,13 @@ func (a *app) closeFolderSetup() {
 		return
 	}
 	*s = folderSetup{}
+	if !a.manualPreview && !a.shuttingDown {
+		done := a.folderDone
+		go func() {
+			waitAllSync([]<-chan struct{}{done})
+			a.publish(a.startAllSyncLocked)
+		}()
+	}
 }
 
 func ruleLines(value string) []string {

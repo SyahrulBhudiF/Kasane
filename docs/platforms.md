@@ -22,6 +22,7 @@ gates. The packaged Linux run and the remaining gates are recorded in
 
 - Requires GTK 3 and an OpenGL driver. `.agents/setup` installs the runtime
   packages for orbs.
+- The optional tray requires `libayatana-appindicator3` (`libayatana-appindicator3-1` on Debian) and a desktop that shows tray icons. Settings still provides sync controls without a tray. If you hide the window and cannot see the icon, launch Kasane again to reopen the existing window.
 - The keyring needs a running Secret Service (GNOME Keyring, KWallet, or an
   equivalent). Headless sessions may not provide one; Kasane shows the keyring
   error and does not write a plaintext token.

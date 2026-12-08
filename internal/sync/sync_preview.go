@@ -45,7 +45,7 @@ func PreviewNewFiles(ctx context.Context, local RootConfig, provider storage.Pro
 		return NewFilePreview{}, err
 	}
 	local.Fingerprint = rootFingerprint(info)
-	return NewFilePreview{Plan: newFilePlan(input), Capabilities: input.Capabilities, local: local, info: info, remote: input.Remote.RootID}, nil
+	return NewFilePreview{Plan: newFilePlan(input, local.Direction), Capabilities: input.Capabilities, local: local, info: info, remote: input.Remote.RootID}, nil
 }
 
 func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provider storage.Provider, baseline Baseline) (Input, error) {
@@ -99,11 +99,13 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 	return input, nil
 }
 
-func newFilePlan(input Input) Plan {
+func newFilePlan(input Input, direction Direction) Plan {
 	plan := BuildPlan(input)
 	creates := plan.Actions[:0]
 	for _, action := range plan.Actions {
 		switch {
+		case !direction.Allows(action.Kind):
+			// Leave the baseline intact so switching direction can pick this up.
 		case !action.Create || (action.Kind != ActionUpload && action.Kind != ActionDownload):
 			plan.skip(action.Path, SkipUnsupported, "this sync pass only creates new files")
 		case action.Kind == ActionUpload && action.Parent == "":

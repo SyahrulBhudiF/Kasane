@@ -56,7 +56,11 @@ func (a *app) historyScreen(c *ui.Context, t palette) {
 		a.historyEmpty(c, t)
 		return
 	}
-	helperText(c, t, folderDisplayName(a.synced.path))
+	path := a.synced.path
+	if a.historyPair != nil {
+		path = a.historyPair.root.Path
+	}
+	helperText(c, t, folderDisplayName(path))
 	a.historyToolbar(c, t)
 	if a.hist.busy {
 		progressRow(c, t, "Reading snapshots…")

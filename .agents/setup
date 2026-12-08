@@ -14,7 +14,7 @@ case "$arch" in
 esac
 
 missing=()
-for package in libgtk-3-0 libgl1 libgl1-mesa-dri xvfb xauth xdotool imagemagick grim; do
+for package in libgtk-3-0 libgl1 libgl1-mesa-dri libayatana-appindicator3-1 xvfb xauth xdotool imagemagick grim; do
 	if [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) != 'install ok installed' ]]; then
 		missing+=("$package")
 	fi

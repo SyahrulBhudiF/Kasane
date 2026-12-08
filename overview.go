@@ -23,6 +23,10 @@ func (a *app) view(c *ui.Context) {
 	if wasOpen && !a.folder.open {
 		a.closeFolderSetup()
 	}
+	ui.Modal(c.Key("add-pair"), &a.addPair.open, func() { a.addPairModal(c, tokens(c)) })
+	if a.addPair.busy && a.addPair.path != "" {
+		a.addPair.open = true
+	}
 	if a.confirmDisconnect && !a.disconnectBusy {
 		switch ui.AlertDialogWith(c, &a.confirmDisconnect, "Disconnect Google Drive?",
 			"Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.",
@@ -51,11 +55,20 @@ func (a *app) overview(c *ui.Context, t palette) {
 	}
 	if a.status == statusConnected {
 		a.folderCard(c, t)
+		if a.matchesDriveFolder() {
+			a.addFolderButton(c)
+		}
+	}
+	if len(a.extraPairs) > 0 {
+		sectionTitle(c, t, "More synced folders")
+		for _, pair := range a.extraPairs {
+			a.extraPairCard(c.Key(pair.root.ID), t, pair, false)
+		}
 	}
 	a.pendingCard(c, t)
 	sectionTitle(c, t, "Recent activity")
 	a.activityList(c, t, 5)
-	helperText(c, t, "Keep Kasane open to sync files. Your files stay on this device and in Google Drive.")
+	helperText(c, t, "Keep Kasane running to sync files. Your files stay on this device and in Google Drive.")
 }
 
 func (a *app) activityList(c *ui.Context, t palette, limit int) {
@@ -236,6 +249,10 @@ func (a *app) connectModal(c *ui.Context) {
 }
 
 func (a *app) driveFolders(c *ui.Context, t palette, folders []storage.Root) {
+	driveFolderChoices(c, t, folders, a.connectBusy, func(folder storage.Root) { a.beginConnect(folder.ID, "") })
+}
+
+func driveFolderChoices(c *ui.Context, t palette, folders []storage.Root, disabled bool, choose func(storage.Root)) {
 	if len(folders) == 0 {
 		helperText(c, t, "No Kasane folders found in this Google account.")
 		return
@@ -252,8 +269,8 @@ func (a *app) driveFolders(c *ui.Context, t palette, folders []storage.Root) {
 				if names[folder.Name] > 1 {
 					label += " (ID: " + string(folder.ID) + ")"
 				}
-				if ui.Button(c.Key(folder.ID), label).FillWidth().Disabled(a.connectBusy).Clicked() {
-					a.beginConnect(folder.ID, "")
+				if ui.Button(c.Key(folder.ID), label).FillWidth().Disabled(disabled).Clicked() {
+					choose(folder)
 				}
 			}
 		})

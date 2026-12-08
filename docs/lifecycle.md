@@ -1,6 +1,6 @@
 # Desktop lifecycle
 
-Kasane is a **foreground** desktop app. It does not ship a tray or a launch-at-login agent. While the window is open and a folder is selected, one foreground loop watches local changes and checks Drive every 10 seconds, then applies create-only transfers. Closing the window stops the loop; the app says so on Overview.
+Kasane syncs selected folders while the desktop app runs. Each pair watches local changes and checks Drive every 10 seconds. **Hide to tray** keeps the app running without the window; closing or choosing **Quit Kasane** stops all pairs. Kasane does not start at login.
 
 This is a deliberate privacy and resource decision: there is no process left behind after quit, and no transfer runs while the window is closed. The durable executor journal and the saved folder are the recovery path.
 
@@ -9,7 +9,7 @@ This is a deliberate privacy and resource decision: there is no process left beh
 `main` registers `Window.OnClose` and `Application.OnBeforeQuit` with one shutdown coordinator:
 
 1. If no transfer or History operation is active, the close/quit proceeds.
-2. Otherwise the close/quit is prevented, the active pass is canceled, and a worker waits off the main thread for the executor and any active History operation to finish. The wait is bounded to 10 seconds per operation.
+2. Otherwise the close/quit is prevented and a worker cancels and waits for the automatic executors to checkpoint. Other active operations have a 10-second wait per operation.
 3. The executor's `Close` persists queued, retried, staged, and interrupted items. Running work is canceled and requeued; an unknown remote outcome stays blocked.
 4. The window is destroyed (close) or `App.Quit` runs (quit) only after the checkpoint.
 
@@ -19,12 +19,11 @@ A History restore is atomic per file and takes a safety snapshot first; closing 
 
 ## Pause and stop
 
-The normal automatic loop has no Pause button; it stops when Kasane closes or when **Review changes** is opened. The advanced review/transfer dialog has its own **Pause** and **Stop** controls:
+**Pause sync** in Settings or the tray stops all automatic loops and leaves their queues on disk. **Resume sync** waits for those loops to checkpoint before restarting them. Opening **Review changes** pauses automatic work for that pair while the review owns its journal. The advanced review/transfer dialog has its own **Pause** and **Stop** controls:
 
 - **Pause** stops scheduling new work. Running transfers finish to a checkpoint; queued work stays in the journal.
 - **Resume** continues scheduling the same queue.
 - **Stop** cancels the pass. The executor requeues interrupted work, and Overview shows a **Pending transfers** card.
-- There is one selected folder and one loop, so there is no separate "pause all" control.
 
 Closing the window while paused is the same as closing during a transfer: the pass is canceled, the paused queue is persisted, and the next launch can resume it.
 
@@ -63,7 +62,7 @@ A native Linux close was also exercised with a real transfer in flight. `xdotool
 
 ## Resource and privacy bounds
 
-- No process, tray, or timer after quit. While open, one foreground loop watches the folder and checks Drive every 10 seconds.
-- One pass at a time; pause/stop control the durable queue.
+- No process, tray, or timer after quit. While running, each selected pair watches its local folder and checks Drive every 10 seconds.
+- Each pair runs one pass at a time against its own durable queue.
 - No provider SDK or analytics in the UI.
-- The shutdown wait is bounded; if a provider hangs, the app still exits after the timeout rather than trapping the user. The journal remains the recovery source.
+- The journal remains the recovery source after an interrupted shutdown.

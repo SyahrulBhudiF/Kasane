@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
 	"time"
@@ -29,7 +30,7 @@ type TransferControl struct {
 // from a previous pass is left intact until it can be revalidated for replay.
 func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (SyncResult, error) {
 	return applyPass(ctx, local, provider, store, applyOptions{
-		decide: func(input Input) (Plan, error) { return newFilePlan(input), nil },
+		decide: func(input Input) (Plan, error) { return newFilePlan(input, local.Direction), nil },
 	})
 }
 
@@ -44,7 +45,7 @@ func ApplyNewFilePreview(ctx context.Context, preview NewFilePreview, provider s
 	return applyPass(ctx, preview.local, provider, store, applyOptions{
 		expected: preview.info,
 		decide: func(input Input) (Plan, error) {
-			plan := newFilePlan(input)
+			plan := newFilePlan(input, preview.local.Direction)
 			if input.Remote.RootID != preview.remote || !reflect.DeepEqual(plan, preview.Plan) {
 				return Plan{}, ErrStalePreview
 			}
@@ -70,7 +71,13 @@ func ApplyNewFileResolution(ctx context.Context, preview NewFilePreview, conflic
 			}
 			for _, conflict := range BuildPlan(input).Conflicts {
 				if conflict.ID == conflictID {
-					return Resolve(input, conflict, Resolution{Choice: choice})
+					plan, err := Resolve(input, conflict, Resolution{Choice: choice})
+					for _, action := range plan.Actions {
+						if !preview.local.Direction.Allows(action.Kind) {
+							return Plan{}, storage.ErrUnsupported
+						}
+					}
+					return plan, err
 				}
 			}
 			return Plan{}, ErrStaleConflict
@@ -94,6 +101,11 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 	}()
 	if len(e.state.Items) == 0 {
 		return result, nil
+	}
+	for _, item := range e.state.Items {
+		if !local.Direction.Allows(item.Action.Kind) {
+			return result, fmt.Errorf("%w: saved transfers use another sync direction", ErrPendingTransfers)
+		}
 	}
 	if e.state.Paused {
 		if err := e.Resume(); err != nil {

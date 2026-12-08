@@ -83,14 +83,18 @@ func (a *app) pendingCard(c *ui.Context, t palette) {
 }
 
 func (a *app) resumePending() {
-	if a.status != statusConnected || a.synced.path == "" || a.pending.Count == 0 || a.folder.busy() {
+	if !a.matchesDriveFolder() || a.pending.Count == 0 || a.folder.busy() || a.folder.open {
 		return
 	}
-	a.folder = folderSetup{
-		open: true, path: a.synced.path,
-		include: a.synced.include, exclude: a.synced.exclude,
-	}
-	a.runFolder(folderRun{resume: true})
+	a.withPrimaryStopped(func() {
+		a.loadPending()
+		if a.pending.Count == 0 {
+			a.startAutoSyncLocked()
+			return
+		}
+		a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude}
+		a.runFolder(folderRun{resume: true})
+	})
 }
 
 // beginShutdown cancels the active pass and waits, off the main thread, for
@@ -104,7 +108,12 @@ func (a *app) beginShutdown(action func()) bool {
 		return false
 	}
 	historyActive := a.hist.busy || a.hist.restoreBusy || a.hist.diffBusy
-	if a.folder.cancel == nil && !historyActive && !a.auto.running {
+	autoActive := false
+	for _, state := range a.autoStates() {
+		autoActive = autoActive || !syncStopped(state.done)
+	}
+	if a.folder.cancel == nil && !historyActive && !autoActive && syncStopped(a.snapshotDone) {
+		a.shuttingDown = true
 		a.shutdownFinished = true
 		a.mu.Unlock()
 		return false
@@ -118,13 +127,13 @@ func (a *app) beginShutdown(action func()) bool {
 	if a.folder.cancel != nil {
 		a.folder.cancel()
 	}
-	autoDone := a.cancelAutoSyncLocked()
+	autoDone := a.cancelAllSyncLocked()
 	done := a.folderDone
 	histDone := a.hist.done
 	snapDone := a.snapshotDone
 	a.mu.Unlock()
 	go func() {
-		waitAutoSync(autoDone)
+		waitAllSync(autoDone)
 		if snapDone != nil {
 			select {
 			case <-snapDone:

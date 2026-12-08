@@ -130,6 +130,8 @@ func (a *app) folderStatus() (statusTone, string) {
 		return a.storageTone(), a.storageStatus()
 	}
 	switch {
+	case a.paused:
+		return toneWarning, "Paused"
 	case a.folder.progress.Paused || a.pending.Paused:
 		return toneWarning, "Paused"
 	case a.folder.applying:
@@ -152,12 +154,18 @@ func (a *app) folderStatus() (statusTone, string) {
 }
 
 func (a *app) foldersScreen(c *ui.Context, t palette) {
-	pageHeader(c, t, "Folders", "Open your folder or change where you put files to sync.")
+	pageHeader(c, t, "Folders", "Choose where to put files and how each folder syncs.")
+	if a.matchesDriveFolder() {
+		a.addFolderButton(c)
+	}
 	if a.synced.path == "" {
 		if a.status == statusConnected {
 			a.folderCard(c, t)
 		} else {
 			emptyState(c, t, "Synced folders", "Connect Google Drive on Overview to choose your first folder.")
+		}
+		for _, pair := range a.extraPairs {
+			a.extraPairCard(c.Key(pair.root.ID), t, pair, true)
 		}
 		return
 	}
@@ -180,20 +188,10 @@ func (a *app) foldersScreen(c *ui.Context, t palette) {
 					c.OpenURL("https://drive.google.com/drive/folders/" + url.PathEscape(a.cfg.RootID))
 				}
 				if ui.Button(c, "History for this folder").Clicked() {
-					a.navigate(screenHistory)
+					a.showPairHistory(nil)
 				}
 			})
-		})
-	})
-	if a.status == statusConnected {
-		sectionTitle(c, t, "Synchronization")
-		listCard(c, t, func() {
-			listRow(c, t, func() {
-				if linked {
-					helperText(c, t, "Kasane syncs new files while the window is open. Review changes before replacing a file.")
-				} else {
-					helperText(c, t, "Choose which local folder to use with this Drive folder.")
-				}
+			if a.status == statusConnected {
 				actionRow(c, t, func() {
 					if a.manualPreview {
 						if ui.Button(c, "Review again").Disabled(a.folder.busy() || !linked).Clicked() {
@@ -206,11 +204,23 @@ func (a *app) foldersScreen(c *ui.Context, t palette) {
 						a.chooseLocalFolder()
 					}
 				})
-			})
+			}
+			if linked && !a.manualPreview {
+				direction := a.synced.direction
+				if directionPicker(c, t, &direction, a.folder.busy() || a.folder.open) {
+					a.changeDirection(direction, nil)
+				}
+			}
 		})
-	}
+	})
 	if a.openFolderErr != "" {
 		errorBanner(c, t, a.openFolderErr)
+	}
+	for _, pair := range a.extraPairs {
+		a.extraPairCard(c.Key(pair.root.ID), t, pair, true)
+	}
+	if a.directionErr != "" {
+		errorBanner(c, t, a.directionErr)
 	}
 }
 
@@ -228,9 +238,6 @@ func (a *app) openFolderButton(c *ui.Context) {
 func (a *app) openLocalFolder(path string) {
 	err := mygo.Shell.OpenPath(path)
 	a.publish(func() {
-		if a.synced.path != path {
-			return
-		}
 		a.openFolderErr = ""
 		if err != nil {
 			a.openFolderErr = "Couldn’t open this folder. Check that it still exists and try again."
@@ -249,6 +256,27 @@ func (a *app) settingsScreen(c *ui.Context, t palette) {
 	pageHeader(c, t, "Settings", "Manage your Google Drive connection and app information.")
 	sectionTitle(c, t, "Account")
 	a.storageCard(c, t)
+	sectionTitle(c, t, "Synchronization")
+	listCard(c, t, func() {
+		listRow(c, t, func() {
+			if a.tray != nil {
+				helperText(c, t, "Use the Kasane tray icon to reopen the window, sync now, pause, or quit.")
+			} else {
+				helperText(c, t, "The tray is unavailable on this desktop. Keep Kasane running to sync files.")
+			}
+			actionRow(c, t, func() {
+				if ui.Button(c, "Sync now").Disabled(a.paused || !a.matchesDriveFolder()).Clicked() {
+					a.syncNow()
+				}
+				if ui.Button(c, a.pauseLabel()).Disabled(!a.matchesDriveFolder() || a.folder.busy()).Clicked() {
+					go a.publish(a.toggleSyncPaused)
+				}
+				if a.tray != nil && ui.Button(c, "Hide to tray").Clicked() {
+					a.win.Hide()
+				}
+			})
+		})
+	})
 	sectionTitle(c, t, "Diagnostics")
 	listCard(c, t, func() {
 		listRow(c, t, func() {

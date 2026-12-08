@@ -23,10 +23,27 @@ type Config struct {
 // RootConfig is one selected root. Fingerprint is optional and lets the
 // watcher refuse a different directory that replaced the original path.
 type RootConfig struct {
-	ID          RootID `json:"id"`
-	Path        string `json:"path"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Rules       Rules  `json:"rules"`
+	ID           RootID    `json:"id"`
+	Path         string    `json:"path"`
+	Fingerprint  string    `json:"fingerprint,omitempty"`
+	Rules        Rules     `json:"rules"`
+	Direction    Direction `json:"direction,omitempty"`
+	RemoteID     string    `json:"remoteId,omitempty"`
+	RemoteName   string    `json:"remoteName,omitempty"`
+	ConnectionID string    `json:"connectionId,omitempty"`
+}
+
+type Direction string
+
+const (
+	TwoWay       Direction = ""
+	UploadOnly   Direction = "upload"
+	DownloadOnly Direction = "download"
+)
+
+func (d Direction) Allows(kind ActionKind) bool {
+	return d == TwoWay || d == UploadOnly && kind == ActionUpload ||
+		d == DownloadOnly && (kind == ActionDownload || kind == ActionCopyLocal)
 }
 
 // LoadConfig reads path. A missing file returns an empty current-version
@@ -97,6 +114,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: unsupported version %d", ErrInvalidConfig, c.Version)
 	}
 	seenID := make(map[RootID]struct{}, len(c.Roots))
+	seenRemote := make(map[[2]string]struct{})
 	for i, root := range c.Roots {
 		if root.ID == "" {
 			return fmt.Errorf("%w: root %d has no ID", ErrInvalidConfig, i)
@@ -105,6 +123,13 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%w: duplicate root ID %q", ErrInvalidConfig, root.ID)
 		}
 		seenID[root.ID] = struct{}{}
+		if root.RemoteID != "" {
+			key := [2]string{root.ConnectionID, root.RemoteID}
+			if _, ok := seenRemote[key]; ok {
+				return fmt.Errorf("%w: duplicate remote folder for root %d", ErrInvalidConfig, i)
+			}
+			seenRemote[key] = struct{}{}
+		}
 		if root.Path == "" || !filepath.IsAbs(root.Path) {
 			return fmt.Errorf("%w: root %q needs an absolute path", ErrInvalidConfig, root.ID)
 		}
@@ -114,6 +139,11 @@ func (c Config) Validate() error {
 		}
 		if err := root.Rules.Validate(); err != nil {
 			return fmt.Errorf("%w: root %q: %v", ErrInvalidConfig, root.ID, err)
+		}
+		switch root.Direction {
+		case TwoWay, UploadOnly, DownloadOnly:
+		default:
+			return fmt.Errorf("%w: root %q has unknown sync direction", ErrInvalidConfig, root.ID)
 		}
 	}
 	for i := range c.Roots {

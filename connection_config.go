@@ -22,6 +22,9 @@ type connectionConfig struct {
 	RootID       string `json:"rootId,omitempty"`
 	RootName     string `json:"rootName,omitempty"`
 	DriveID      string `json:"driveId,omitempty"`
+	// targetRoot is a runtime-only override from a saved folder pairing. The
+	// keyring token stays bound to RootID, the original connection anchor.
+	targetRoot string
 }
 
 func defaultConfigPath() (string, error) {

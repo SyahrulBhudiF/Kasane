@@ -32,6 +32,11 @@ type connector interface {
 	Disconnect(ctx context.Context, store drive.TokenStore) error
 }
 
+type driveFolderConnector interface {
+	ListFolders(context.Context, drive.OAuthConfig, drive.TokenStore, connectionConfig) ([]storage.Root, error)
+	CreateFolder(context.Context, drive.OAuthConfig, drive.TokenStore, connectionConfig, string) (storage.Root, error)
+}
+
 type driveConnector struct {
 	openBrowser func(string) error
 }
@@ -81,7 +86,14 @@ func (c driveConnector) OpenFolder(ctx context.Context, oauth drive.OAuthConfig,
 }
 
 func (c driveConnector) OpenProvider(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig) (storage.Provider, error) {
+	return c.openAdapter(ctx, oauth, store, cfg)
+}
+
+func (c driveConnector) openAdapter(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig) (*drive.Adapter, error) {
 	id := storage.ObjectID(cfg.RootID)
+	if cfg.targetRoot != "" {
+		id = storage.ObjectID(cfg.targetRoot)
+	}
 	client, err := drive.NewTokenClient(ctx, oauth, store, drive.TokenBinding{
 		Provider: cfg.Provider, ClientID: cfg.ClientID, RootID: cfg.RootID,
 	})
@@ -89,6 +101,22 @@ func (c driveConnector) OpenProvider(ctx context.Context, oauth drive.OAuthConfi
 		return nil, err
 	}
 	return drive.New(drive.Options{RootID: id, DriveID: cfg.DriveID, HTTPClient: client})
+}
+
+func (c driveConnector) ListFolders(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig) ([]storage.Root, error) {
+	adapter, err := c.openAdapter(ctx, oauth, store, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return adapter.ManagedFolders(ctx)
+}
+
+func (c driveConnector) CreateFolder(ctx context.Context, oauth drive.OAuthConfig, store drive.TokenStore, cfg connectionConfig, name string) (storage.Root, error) {
+	adapter, err := c.openAdapter(ctx, oauth, store, cfg)
+	if err != nil {
+		return storage.Root{}, err
+	}
+	return adapter.CreateManagedFolder(ctx, name)
 }
 
 func (c driveConnector) Disconnect(ctx context.Context, store drive.TokenStore) error {

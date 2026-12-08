@@ -37,6 +37,7 @@ type activity struct {
 
 type syncedFolder struct {
 	path, include, exclude, pairID string
+	direction                      ksync.Direction
 }
 
 type app struct {
@@ -55,6 +56,13 @@ type app struct {
 	activities    []activity
 	screen        appScreen
 	openFolderErr string
+	directionErr  string
+	extraPairs    []*folderPair
+	addPair       pairDraft
+	historyPair   *folderPair
+	paused        bool
+	tray          *mygo.Tray
+	trayState     trayStatus
 	hist          historyView
 	pending       pendingInfo
 
@@ -154,15 +162,22 @@ func newApp(opts appOptions) *app {
 func (a *app) loadSyncedFolder() {
 	path := filepath.Join(filepath.Dir(a.configPath), "sync", "config.json")
 	cfg, err := ksync.LoadConfig(path)
-	if err != nil || len(cfg.Roots) != 1 {
+	if err != nil || len(cfg.Roots) == 0 {
 		return
 	}
 	root := cfg.Roots[0]
 	a.synced = syncedFolder{
-		path:    root.Path,
-		include: strings.Join(root.Rules.Include, "\n"),
-		exclude: strings.Join(root.Rules.Exclude, "\n"),
-		pairID:  string(root.ID),
+		path:      root.Path,
+		include:   strings.Join(root.Rules.Include, "\n"),
+		exclude:   strings.Join(root.Rules.Exclude, "\n"),
+		pairID:    string(root.ID),
+		direction: root.Direction,
+	}
+	for _, root := range cfg.Roots[1:] {
+		if root.RemoteID == "" || root.ConnectionID == "" || string(root.ID) != syncPairID(providerGoogleDrive, root.RemoteID, root.Path) {
+			continue
+		}
+		a.extraPairs = append(a.extraPairs, &folderPair{root: root})
 	}
 }
 
@@ -227,7 +242,7 @@ func (a *app) checkStoredToken() {
 		}
 		a.status, a.err = status, message
 		if status == statusConnected {
-			a.startAutoSyncLocked()
+			a.startAllSyncLocked()
 		}
 		close(a.startupDone)
 	})
@@ -245,6 +260,7 @@ func (a *app) publish(fn func()) {
 		a.mu.Lock()
 		fn()
 		a.mu.Unlock()
+		a.refreshTrayIfAvailable()
 	}
 	if a.win == nil {
 		run()
@@ -367,7 +383,7 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 			if previous.RootID == "" && a.synced.path == "" {
 				a.navigate(screenOverview)
 			}
-			a.startAutoSyncLocked()
+			a.startAllSyncLocked()
 			a.closeConnect()
 		})
 	}()
@@ -380,21 +396,21 @@ func (a *app) cancelConnect() {
 }
 
 func (a *app) beginDisconnect() {
-	if a.connectBusy || a.disconnectBusy || a.folder.busy() {
+	if a.connectBusy || a.disconnectBusy || a.folder.busy() || a.addPair.busy {
 		return
 	}
 	a.confirmDisconnect = false
 	a.disconnectBusy = true
 	a.status = statusDisconnecting
 	a.err = ""
-	autoDone := a.cancelAutoSyncLocked()
+	autoDone := a.cancelAllSyncLocked()
 	done := make(chan struct{})
 	a.disconnectDone = done
 	cfg := connectionConfig{Provider: providerGoogleDrive}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	go func() {
 		defer cancel()
-		waitAutoSync(autoDone)
+		waitAllSync(autoDone)
 		cleanupErr := a.connector.Disconnect(ctx, a.store)
 		var saveErr error
 		if cleanupErr == nil || errors.Is(cleanupErr, drive.ErrRevoke) {

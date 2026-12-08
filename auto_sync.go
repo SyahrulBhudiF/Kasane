@@ -31,71 +31,77 @@ type autoSyncState struct {
 	lastChecked time.Time
 	cancel      context.CancelFunc
 	done        chan struct{}
+	wake        chan struct{}
 }
 
 // startAutoSyncLocked starts the foreground automatic loop. It is called with
 // a.mu held from the UI and startup paths. The loop owns its provider, watcher,
 // and journal; closing the app cancels it and waits for the current checkpoint.
 func (a *app) startAutoSyncLocked() {
-	if a.manualPreview || a.status != statusConnected || a.synced.path == "" || a.auto.running {
+	if !a.matchesDriveFolder() || a.folder.busy() || a.folder.open {
 		return
 	}
-	if a.synced.pairID != "" && a.synced.pairID != syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path) {
-		// A saved local folder belongs to another provider root. Never sync it
-		// against the newly connected root.
+	a.startPairSync(&a.auto, a.primaryRoot(), a.cfg)
+}
+
+func (a *app) startPairSync(state *autoSyncState, local ksync.RootConfig, cfg connectionConfig) {
+	if a.manualPreview || a.paused || a.shuttingDown || a.status != statusConnected || !syncStopped(state.done) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	a.auto = autoSyncState{
-		running: true, phase: autoSyncStarting, detail: "Checking your folder…", cancel: cancel, done: done,
+	wake := make(chan struct{}, 1)
+	*state = autoSyncState{
+		running: true, phase: autoSyncStarting, detail: "Checking your folder…", cancel: cancel, done: done, wake: wake,
 	}
-	path := a.synced.path
-	include, exclude := a.synced.include, a.synced.exclude
-	pairID := a.synced.pairID
-	cfg, oauth, store := a.cfg, a.connectionOAuth(), a.store
-	profile := filepath.Dir(a.configPath)
-	go a.runAutoSync(ctx, done, path, include, exclude, pairID, cfg, oauth, store, profile)
+	go a.runAutoSync(ctx, state, done, wake, local, cfg, a.connectionOAuth(), a.store, filepath.Dir(a.configPath))
 }
 
-func (a *app) runAutoSync(ctx context.Context, done chan struct{}, path, include, exclude, pairID string, cfg connectionConfig, oauth drive.OAuthConfig, store drive.TokenStore, profile string) {
-	defer close(done)
+func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan struct{}, wake <-chan struct{}, local ksync.RootConfig, cfg connectionConfig, oauth drive.OAuthConfig, store drive.TokenStore, profile string) {
 	defer a.publish(func() {
-		if a.auto.done != done {
+		if state.done != done {
 			return
 		}
-		a.auto.running = false
-		a.auto.cancel = nil
-		if a.auto.phase != autoSyncAttention {
-			a.auto.phase = autoSyncIdle
+		state.running = false
+		state.cancel = nil
+		if state.phase != autoSyncAttention {
+			state.phase = autoSyncIdle
 		}
 	})
+	defer close(done)
 
-	local := ksync.RootConfig{
-		ID: ksync.RootID(pairID), Path: path,
-		Rules: ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)},
+	set := func(phase autoSyncPhase, detail string) {
+		a.publish(func() {
+			if state.done != done || ctx.Err() != nil {
+				return
+			}
+			state.phase, state.detail = phase, detail
+			if phase == autoSyncUpToDate {
+				state.lastChecked = time.Now()
+			}
+		})
 	}
 	provider, err := a.connector.OpenProvider(ctx, oauth, store, cfg)
 	if err != nil {
-		a.autoFailure(ctx, err)
+		a.autoFailure(ctx, err, set)
 		return
 	}
 	watcher, err := ksync.NewWatcher(ksync.Options{
-		RootID: local.ID, Path: path, Rules: local.Rules,
+		RootID: local.ID, Path: local.Path, Rules: local.Rules, Fingerprint: local.Fingerprint,
 		StateDir: filepath.Join(profile, "sync"),
 	})
 	if err != nil {
-		a.autoFailure(ctx, err)
+		a.autoFailure(ctx, err, set)
 		return
 	}
 	if err := watcher.Start(ctx); err != nil {
 		_ = watcher.Close()
-		a.autoFailure(ctx, err)
+		a.autoFailure(ctx, err, set)
 		return
 	}
 	defer watcher.Close()
-	journal := ksync.NewFileStore(filepath.Join(profile, "sync", pairID+".json"))
-	a.setAutoSync(autoSyncWatching, "Watching for new files…")
+	journal := ksync.NewFileStore(filepath.Join(profile, "sync", string(local.ID)+".json"))
+	set(autoSyncWatching, "Watching for new files…")
 
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -110,88 +116,77 @@ func (a *app) runAutoSync(ctx context.Context, done chan struct{}, path, include
 			if len(batch.Upserts) == 0 && len(batch.Removals) == 0 && !batch.Full {
 				continue
 			}
-			if a.autoPass(ctx, provider, local, journal, path, include, exclude) {
-				return
-			}
 		case err := <-watcher.Errors():
 			if ctx.Err() != nil {
 				return
 			}
 			_ = err
-			a.setAutoSync(autoSyncOffline, "Can’t watch the folder right now. Kasane will retry.")
+			set(autoSyncOffline, "Can’t watch the folder right now. Kasane will retry.")
+			continue
 		case <-ticker.C:
-			if a.autoPass(ctx, provider, local, journal, path, include, exclude) {
-				return
-			}
+		case <-wake:
+		}
+		if a.autoPass(ctx, provider, local, journal, profile, set) {
+			return
 		}
 	}
 }
 
 // autoPass performs one create-only reconciliation. Pending work from a
 // previous pass is resumed and revalidated; an unknown outcome remains blocked.
-func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, path, include, exclude string) bool {
-	a.setAutoSync(autoSyncSyncing, "Syncing new files…")
-	a.mu.Lock()
-	before := a.pending.Count
-	a.mu.Unlock()
+func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile string, set func(autoSyncPhase, string)) bool {
+	set(autoSyncSyncing, "Syncing new files…")
+	var before int
 	result, err := ksync.SyncNewFiles(ctx, local, provider, journal)
 	if errors.Is(err, ksync.ErrPendingTransfers) {
+		if saved, loadErr := journal.Load(); loadErr == nil {
+			before = len(saved.Items)
+		}
 		result, err = ksync.ResumeTransfers(ctx, local, provider, journal, nil, nil)
 	}
 	if ctx.Err() != nil {
 		return true
 	}
 	if err != nil {
-		a.autoFailure(ctx, err)
+		a.autoFailure(ctx, err, set)
 		return errors.Is(err, storage.ErrAuthRequired) || errors.Is(err, ksync.ErrRootReplaced) ||
 			errors.Is(err, ksync.ErrRootUnavailable)
 	}
-	uploads, downloads := 0, 0
-	for _, action := range result.Plan.Actions {
-		if action.Kind == ksync.ActionUpload {
-			uploads++
-		} else {
-			downloads++
+	left := len(result.Transfers.Items)
+	transferred := max(0, len(result.Plan.Actions)-left)
+	resumed := max(0, before-left)
+	a.publish(func() {
+		if ctx.Err() != nil {
+			return
 		}
-	}
-	transferred := max(0, uploads+downloads-len(result.Transfers.Items))
-	a.publish(func() {
-		a.loadPending()
-	})
-	a.mu.Lock()
-	after := a.pending.Count
-	blocked := a.pending.Blocked
-	a.mu.Unlock()
-	resumed := 0
-	if transferred == 0 && before > after {
-		resumed = before - after
-	}
-	a.publish(func() {
+		if a.synced.pairID == string(local.ID) {
+			a.loadPending()
+		}
 		if transferred > 0 {
 			a.recordActivity(fmt.Sprintf("Synced %d new %s.", transferred, plural(transferred, "file", "files")))
 		} else if resumed > 0 {
 			a.recordActivity(fmt.Sprintf("Finished %d saved %s.", resumed, plural(resumed, "transfer", "transfers")))
 		}
+		if transferred > 0 || resumed > 0 {
+			a.snapshotRoot(local, profile)
+		}
 	})
-	if transferred > 0 || resumed > 0 {
-		a.publish(func() { a.snapshotAuto(path, include, exclude) })
-	}
 	switch {
 	case result.Plan.Blocked:
-		a.setAutoSync(autoSyncAttention, "Kasane couldn’t finish checking both folders. Choose Review changes for details.")
+		set(autoSyncAttention, "Kasane couldn’t finish checking both folders. Choose Review changes for details.")
 	case len(result.Plan.Conflicts) > 0:
-		a.setAutoSync(autoSyncAttention, "Some files changed in both places. Choose Review changes to decide what to keep.")
-	case result.Transfers.Blocked > 0 || blocked > 0:
-		a.setAutoSync(autoSyncAttention, "Some files need your review before Kasane can continue.")
+		set(autoSyncAttention, "Some files changed in both places. Choose Review changes to decide what to keep.")
+	case result.Transfers.Blocked > 0:
+		set(autoSyncAttention, "Some files need your review before Kasane can continue.")
 	case hasUnsupportedSkip(result.Plan):
-		a.setAutoSync(autoSyncAttention, "Some changes can’t be uploaded automatically. Save them with a new name, or choose Review changes.")
+		set(autoSyncAttention, "Some changes can’t be uploaded automatically. Save them with a new name, or choose Review changes.")
 	default:
-		a.setAutoSync(autoSyncUpToDate, "Everything in this folder is up to date.")
+		set(autoSyncUpToDate, "Everything in this folder is up to date.")
 	}
 	return false
 }
 
-func (a *app) autoFailure(ctx context.Context, err error) {
+func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase, string)) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -201,41 +196,41 @@ func (a *app) autoFailure(ctx context.Context, err error) {
 			a.status = statusReconnect
 			a.err = "Google Drive needs you to sign in again."
 		})
-		a.setAutoSync(autoSyncAttention, "Sign in to Google Drive again to keep syncing.")
+		set(autoSyncAttention, "Sign in to Google Drive again to keep syncing.")
 	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):
-		a.setAutoSync(autoSyncOffline, "No internet right now. Kasane will retry automatically.")
+		set(autoSyncOffline, "No internet right now. Kasane will retry automatically.")
 	case errors.Is(err, ksync.ErrRootReplaced), errors.Is(err, ksync.ErrRootUnavailable):
-		a.setAutoSync(autoSyncAttention, "The folder moved or is unavailable. Choose the folder again.")
+		set(autoSyncAttention, "The folder moved or is unavailable. Choose the folder again.")
 	default:
-		a.setAutoSync(autoSyncAttention, "Some files couldn’t sync. Choose Review changes to see what needs attention.")
+		set(autoSyncAttention, "Some files couldn’t sync. Choose Review changes to see what needs attention.")
 	}
-}
-
-func (a *app) setAutoSync(phase autoSyncPhase, detail string) {
-	a.publish(func() {
-		if !a.auto.running {
-			return
-		}
-		a.auto.phase, a.auto.detail = phase, detail
-		if phase == autoSyncUpToDate {
-			a.auto.lastChecked = time.Now()
-		}
-	})
 }
 
 // cancelAutoSyncLocked stops the loop and returns a channel that closes when
 // its current checkpoint is finished. The caller must hold a.mu.
 func (a *app) cancelAutoSyncLocked() <-chan struct{} {
-	done := a.auto.done
-	cancel := a.auto.cancel
-	a.auto.cancel = nil
-	a.auto.running = false
-	a.auto.phase = autoSyncIdle
-	a.auto.detail = ""
+	return a.auto.stop()
+}
+
+func (state *autoSyncState) stop() <-chan struct{} {
+	done, cancel := state.done, state.cancel
+	state.cancel = nil
+	state.running = false
+	state.phase = autoSyncIdle
+	state.detail = ""
 	if cancel != nil {
 		cancel()
 	}
 	return done
+}
+
+func syncStopped(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return done == nil
+	}
 }
 
 func (a *app) stopAutoSync() {

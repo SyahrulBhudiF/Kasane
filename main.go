@@ -38,15 +38,9 @@ func main() {
 			}
 		})
 		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
-			mygo.RunOnMain(func() {
-				if a.win == nil {
-					return
-				}
-				a.win.Show()
-				a.win.Restore()
-				a.win.Focus()
-			})
+			mygo.RunOnMain(a.revealWindow)
 		})
+		a.installTray()
 		a.start()
 	})
 	if err := mygo.App.Run(); err != nil {
