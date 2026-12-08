@@ -104,6 +104,38 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 	requireRemoteContent(t, p, upID, string(wantUp))
 }
 
+func TestSyncNewFilesReportsProgress(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	var phases []ProgressPhase
+	var transfer Progress
+	result, err := SyncNewFilesWithProgress(ctx, local, p, store, func(progress Progress) {
+		phases = append(phases, progress.Phase)
+		if progress.Phase == ProgressTransferring {
+			transfer = progress
+		}
+	})
+	if err != nil || len(result.Plan.Actions) != 1 {
+		t.Fatalf("sync = %+v, %v", result, err)
+	}
+	want := map[ProgressPhase]bool{ProgressChecking: false, ProgressComparing: false, ProgressTransferring: false}
+	for _, phase := range phases {
+		want[phase] = true
+	}
+	for phase, seen := range want {
+		if !seen {
+			t.Fatalf("phase %v missing from %v", phase, phases)
+		}
+	}
+	if transfer.Total != 1 {
+		t.Fatalf("transfer progress = %+v; want one file", transfer)
+	}
+}
+
 type laterPageFailure struct{ storage.Provider }
 
 func (p laterPageFailure) List(ctx context.Context, req storage.ListRequest) (storage.ListPage, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -122,9 +123,17 @@ func (a *app) overview(t palette) {
 	}
 	if len(a.extraPairs) > 0 {
 		sectionTitle(t, "More synced folders")
+		var healthy []*folderPair
 		for _, pair := range a.extraPairs {
+			if pair.auto.phase == autoSyncUpToDate {
+				healthy = append(healthy, pair)
+				continue
+			}
 			// TODO(mygo 1.0): extraPairCard no longer takes a context: give the key to the element it makes with .Key
 			a.extraPairCard(t, pair)
+		}
+		if len(healthy) > 0 {
+			a.healthyFoldersCard(t, healthy)
 		}
 	}
 	a.updateBanner(t)
@@ -132,6 +141,26 @@ func (a *app) overview(t palette) {
 	sectionTitle(t, "Recent activity")
 	a.activityList(t, 5)
 	helperText(t, "Keep Kasane running to sync files. Your files stay on this device and in Google Drive.")
+}
+
+func (a *app) healthyFoldersCard(t palette, pairs []*folderPair) {
+	label := fmt.Sprintf("%d other folders are up to date", len(pairs))
+	if len(pairs) == 1 {
+		label = "1 other folder is up to date"
+	}
+	listCard(t, func() {
+		listRow(t, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+				drawIcon(folderIcon, t.dark)
+				ui.Text(label).Style(s.Grow(1), s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink))
+				statusPill(t, toneSuccess, "Up to date")
+			})
+			helperText(t, "Open Folders to see each one.")
+			ui.Button("View folders").Style(s.AlignSelf(s.Start)).OnClick(func() {
+				a.navigate(screenFolders)
+			})
+		})
+	})
 }
 
 func (a *app) activityList(t palette, limit int) {

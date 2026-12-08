@@ -129,6 +129,9 @@ func (a *app) extraPairCard(t palette, pair *folderPair) {
 			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" {
 				helperText(t, pair.auto.detail)
 			}
+			if pair.auto.phase == autoSyncSyncing {
+				ui.ProgressBar(syncFraction(pair.auto.progress)).Style(s.Width(s.Fill)).Label("Sync progress")
+			}
 			ui.Button("Open folder").Style(s.AlignSelf(s.Start)).OnClick(func() {
 				a.browseFolder(pair.root.Path, pair)
 			})

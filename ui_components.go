@@ -114,6 +114,10 @@ func errorBanner(t palette, text string) {
 }
 
 func statusCard(t palette, tone statusTone, symbol, title, detail string, actions func()) {
+	statusCardWithProgress(t, tone, symbol, title, detail, -1, actions)
+}
+
+func statusCardWithProgress(t palette, tone statusTone, symbol, title, detail string, progress float64, actions func()) {
 	bg, iconInk := t.toneColors(tone)
 	ui.Row().Style(s.Width(s.Fill), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border),
 		s.Padding(t.gapM), s.Gap(t.gapM), s.Align(s.Start), s.Background(bg)).Children(func() {
@@ -124,6 +128,9 @@ func statusCard(t palette, tone statusTone, symbol, title, detail string, action
 			ui.Text(title).Style(s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
 			if detail != "" {
 				ui.Text(detail).Style(s.FontSize(t.body), s.TextColor(t.muted))
+			}
+			if progress >= 0 {
+				ui.ProgressBar(progress).Style(s.Width(s.Fill)).Label("Sync progress")
 			}
 			if actions != nil {
 				ui.Row().Style(s.Gap(t.gapS), s.Align(s.Center)).Children(actions)

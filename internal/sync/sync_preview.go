@@ -50,7 +50,7 @@ func PreviewNewFiles(ctx context.Context, local RootConfig, provider storage.Pro
 	if err != nil {
 		return NewFilePreview{}, err
 	}
-	input, err := observeNewFiles(ctx, root, local, provider, state.Baseline)
+	input, err := observeNewFiles(ctx, root, local, provider, state.Baseline, nil)
 	if err != nil {
 		return NewFilePreview{}, err
 	}
@@ -59,7 +59,7 @@ func PreviewNewFiles(ctx context.Context, local RootConfig, provider storage.Pro
 		BlockedTransfers: len(state.Items), local: local, info: info, remote: input.Remote.RootID}, nil
 }
 
-func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provider storage.Provider, baseline Baseline) (Input, error) {
+func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provider storage.Provider, baseline Baseline, report func(Progress)) (Input, error) {
 	if err := (Config{Version: ConfigVersion, Roots: []RootConfig{local}}).Validate(); err != nil {
 		return Input{}, err
 	}
@@ -80,6 +80,9 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 	}
 	if observed.partial {
 		return Input{Local: LocalState{State: StatePartial, Problems: observed.problems}}, nil
+	}
+	if report != nil {
+		report(Progress{Phase: ProgressChecking, Done: len(observed.entries), Total: len(observed.entries)})
 	}
 	remoteRoot, err := provider.Root(ctx)
 	if err != nil {
@@ -114,7 +117,13 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 		}
 		remoteByPath[entry.Path] = entry
 	}
+	totalChecks := len(input.Local.Entries) + len(input.Remote.Entries)
+	doneChecks := 0
 	for i := range input.Local.Entries {
+		doneChecks++
+		if report != nil {
+			report(Progress{Phase: ProgressComparing, Done: doneChecks, Total: totalChecks, Current: input.Local.Entries[i].Path})
+		}
 		entry := &input.Local.Entries[i]
 		base, ok := baseline[entry.Path]
 		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {
@@ -159,6 +168,10 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 		localIndex[input.Local.Entries[i].Path] = i
 	}
 	for i := range input.Remote.Entries {
+		doneChecks++
+		if report != nil {
+			report(Progress{Phase: ProgressComparing, Done: doneChecks, Total: totalChecks, Current: input.Remote.Entries[i].Path})
+		}
 		entry := &input.Remote.Entries[i]
 		base, ok := baseline[entry.Path]
 		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {

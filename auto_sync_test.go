@@ -11,7 +11,31 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
+
+func TestOverviewShowsTransferProgress(t *testing.T) {
+	local := t.TempDir()
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}},
+		&fakeConnector{provider: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})},
+		&connectionConfig{Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive"})
+	a.manualPreview = false
+	a.status = statusConnected
+	a.synced = syncedFolder{path: local, pairID: syncPairID(providerGoogleDrive, "root", local)}
+	a.auto.phase = autoSyncSyncing
+	a.auto.running = true
+	a.auto.progress = ksync.Progress{
+		Phase: ksync.ProgressTransferring, Done: 1, Total: 3,
+		Current: "photos/a.jpg", BytesDone: 5, BytesTotal: 10,
+	}
+	a.auto.detail = progressDetail(a.auto.progress)
+	view := newTestView(a.view, 1000, 650)
+	for _, text := range []string{"Transferring", "Copying a.jpg", "1 of 3 files"} {
+		if !view.HasText(text) {
+			t.Fatalf("missing %q in %q", text, view.Texts())
+		}
+	}
+}
 
 func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 	ctx := context.Background()

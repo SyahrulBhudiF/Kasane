@@ -127,6 +127,7 @@ type ExecutorStatus struct {
 	RootID    RootID
 	Paused    bool
 	Fatal     string
+	Total     int
 	Running   int
 	Queued    int
 	Retryable int

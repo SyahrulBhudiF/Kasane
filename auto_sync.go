@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"time"
 
@@ -30,6 +31,7 @@ type autoSyncState struct {
 	running     bool
 	phase       autoSyncPhase
 	detail      string
+	progress    ksync.Progress
 	lastChecked time.Time
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -81,9 +83,21 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 				return
 			}
 			state.phase, state.detail = phase, detail
+			if phase != autoSyncSyncing {
+				state.progress = ksync.Progress{}
+			}
 			if phase == autoSyncUpToDate {
 				state.lastChecked = time.Now()
 			}
+		})
+	}
+	progress := func(p ksync.Progress) {
+		a.publish(func() {
+			if state.done != done || ctx.Err() != nil {
+				return
+			}
+			state.progress = p
+			state.detail = progressDetail(p)
 		})
 	}
 	provider, err := a.connector.OpenProvider(ctx, oauth, store, cfg)
@@ -131,7 +145,7 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 		case <-ticker.C:
 		case <-wake:
 		}
-		if a.autoPass(ctx, provider, local, journal, profile, set) {
+		if a.autoPass(ctx, provider, local, journal, profile, set, progress) {
 			return
 		}
 	}
@@ -139,24 +153,15 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 
 // autoPass performs one create-only reconciliation. Pending work from a
 // previous pass is resumed and revalidated; an unknown outcome remains blocked.
-func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile string, set func(autoSyncPhase, string)) bool {
-	set(autoSyncSyncing, "Syncing new files…")
+func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile string, set func(autoSyncPhase, string), progress func(ksync.Progress)) bool {
+	progress(ksync.Progress{Phase: ksync.ProgressChecking})
+	set(autoSyncSyncing, "Checking your folder…")
 	var before int
-	result, err := ksync.SyncNewFiles(ctx, local, provider, journal)
+	result, err := ksync.SyncNewFilesWithProgress(ctx, local, provider, journal, progress)
 	if errors.Is(err, ksync.ErrPendingTransfers) {
 		before = len(result.Transfers.Items)
-		ready := before - result.Transfers.Blocked
-		set(autoSyncSyncing, "Continuing saved transfers in the background…")
 		result, err = ksync.ResumeTransfers(ctx, local, provider, journal, func(status ksync.ExecutorStatus) {
-			finished := max(0, before-len(status.Items))
-			detail := fmt.Sprintf("%d of %d saved %s finished", finished, ready, plural(ready, "transfer", "transfers"))
-			if status.Running > 0 {
-				detail += fmt.Sprintf(" · %d running", status.Running)
-			}
-			if status.Retryable > 0 {
-				detail += fmt.Sprintf(" · %d waiting to retry", status.Retryable)
-			}
-			set(autoSyncSyncing, detail)
+			progress(ksync.ProgressFromStatus(status))
 		}, nil)
 	}
 	if ctx.Err() != nil {
@@ -220,6 +225,59 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 	default:
 		set(autoSyncAttention, "Kasane couldn’t finish this check. Try again, or open the folder to see your files.")
 	}
+}
+
+func progressDetail(p ksync.Progress) string {
+	switch p.Phase {
+	case ksync.ProgressChecking:
+		if p.Total > 0 {
+			return fmt.Sprintf("Checking %d %s…", p.Total, plural(p.Total, "file", "files"))
+		}
+		return "Checking your folder…"
+	case ksync.ProgressComparing:
+		if p.Current != "" {
+			return fmt.Sprintf("Confirming %d of %d files · %s", p.Done, p.Total, path.Base(p.Current))
+		}
+		return fmt.Sprintf("Confirming %d of %d files…", p.Done, p.Total)
+	case ksync.ProgressTransferring:
+		total := p.Total
+		if total == 0 {
+			total = p.Done
+		}
+		detail := fmt.Sprintf("%d of %d files", p.Done, total)
+		if p.Current != "" {
+			detail = "Copying " + path.Base(p.Current) + " · " + detail
+			if p.BytesTotal > 0 {
+				detail += fmt.Sprintf(" · %s of %s", formatBytes(p.BytesDone), formatBytes(p.BytesTotal))
+			}
+		}
+		if p.Retryable > 0 {
+			detail += fmt.Sprintf(" · %d waiting to retry", p.Retryable)
+		}
+		if p.Blocked > 0 {
+			detail += fmt.Sprintf(" · %d need attention", p.Blocked)
+		}
+		return detail
+	default:
+		return "Checking your folder…"
+	}
+}
+
+func syncFraction(p ksync.Progress) float64 {
+	if p.Total <= 0 {
+		return 0
+	}
+	fraction := float64(p.Done) / float64(p.Total)
+	if p.Phase == ksync.ProgressTransferring && p.BytesTotal > 0 {
+		fraction += (float64(p.BytesDone) / float64(p.BytesTotal)) / float64(p.Total)
+	}
+	if fraction < 0 {
+		return 0
+	}
+	if fraction > 1 {
+		return 1
+	}
+	return fraction
 }
 
 // cancelAutoSyncLocked stops the loop and returns a channel that closes when

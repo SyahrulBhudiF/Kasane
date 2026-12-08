@@ -31,11 +31,24 @@ type TransferControl struct {
 // a store outside the synced tree to this specific root pairing. Pending work
 // from a previous pass is left intact until it can be revalidated for replay.
 func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (SyncResult, error) {
+	return SyncNewFilesWithProgress(ctx, local, provider, store, nil)
+}
+
+// SyncNewFilesWithProgress is SyncNewFiles with progress events for the scan,
+// content comparison, and transfer phases. The callback runs on the pass
+// goroutine and may be called frequently.
+func SyncNewFilesWithProgress(ctx context.Context, local RootConfig, provider storage.Provider, store Store, report func(Progress)) (SyncResult, error) {
 	return applyPass(ctx, local, provider, store, applyOptions{
 		decide: func(input Input, pending []Item) (Plan, error) {
 			return newFilePlan(input, local.Direction, pending), nil
 		},
 		revalidate: true,
+		report:     report,
+		progress: func(status ExecutorStatus) {
+			if report != nil {
+				report(ProgressFromStatus(status))
+			}
+		},
 	})
 }
 
@@ -140,6 +153,7 @@ type applyOptions struct {
 	expected   os.FileInfo
 	decide     func(Input, []Item) (Plan, error)
 	revalidate bool
+	report     func(Progress)
 	progress   func(ExecutorStatus)
 	control    func(TransferControl)
 }
@@ -185,7 +199,7 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 			return result, ErrRootReplaced
 		}
 	}
-	input, err := observeNewFiles(ctx, e.root, local, provider, e.Baseline())
+	input, err := observeNewFiles(ctx, e.root, local, provider, e.Baseline(), opts.report)
 	if err != nil {
 		return result, err
 	}

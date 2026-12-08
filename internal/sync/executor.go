@@ -37,6 +37,7 @@ type Executor struct {
 	started      bool
 	closed       bool
 	fatal        error
+	total        int
 	cancel       context.CancelFunc
 	clock        func() time.Time
 }
@@ -115,6 +116,7 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 		wake:         make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		state:        state,
+		total:        len(state.Items),
 		running:      make(map[string]context.CancelFunc),
 		runningPaths: make(map[string]struct{}),
 		clock:        opts.Clock,
@@ -290,6 +292,7 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 		}
 	}
 	e.state.Items = next
+	e.total = len(next)
 	if len(e.state.Completed) != 0 {
 		e.pruneCompletedLocked()
 	}
@@ -381,7 +384,11 @@ func (e *Executor) ClearBlocked() error {
 func (e *Executor) Status() ExecutorStatus {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	status := ExecutorStatus{RootID: e.state.RootID, Paused: e.state.Paused}
+	total := e.total
+	if total < len(e.state.Items) {
+		total = len(e.state.Items)
+	}
+	status := ExecutorStatus{RootID: e.state.RootID, Paused: e.state.Paused, Total: total}
 	if e.fatal != nil {
 		status.Fatal = e.fatal.Error()
 	}

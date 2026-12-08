@@ -70,7 +70,11 @@ func (a *app) autoSyncCard(t palette) {
 		icon, title = "–", "Sync "+name
 		detail = "Start syncing to check for new files in this folder."
 	}
-	statusCard(t, tone, icon, title, detail, func() {
+	fraction := -1.0
+	if a.auto.phase == autoSyncSyncing {
+		fraction = syncFraction(a.auto.progress)
+	}
+	statusCardWithProgress(t, tone, icon, title, detail, fraction, func() {
 		a.openFolderButton()
 		a.autoReviewActions(label)
 	})
