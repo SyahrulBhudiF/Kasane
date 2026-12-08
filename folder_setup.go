@@ -92,6 +92,9 @@ func (a *app) chooseLocalFolderAuto() {
 		a.publish(func() {
 			defer close(done)
 			a.folder.picking = false
+			if a.shuttingDown {
+				return
+			}
 			if err != nil {
 				a.auto.phase, a.auto.detail = autoSyncAttention, err.Error()
 				return
