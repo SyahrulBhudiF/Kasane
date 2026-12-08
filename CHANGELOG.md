@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+- Show sync progress on Overview: the current phase, file being copied, file
+  count, bytes, and a progress bar.
+- Collapse up-to-date folders into one summary row; folders that are syncing
+  or need attention stay visible.
+
 ## 0.2.3
 
 - Stop reporting unchanged files as edited when only their timestamp, file
