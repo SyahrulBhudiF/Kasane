@@ -37,11 +37,11 @@ type filePreview struct {
 	renamingBusy  bool
 	root, rel     string
 	name, path    string
-	newName       string
+	nameSig       *ui.Signal[string]
 	kind          previewKind
 	content       string
-	draft         string
-	image         ui.ImageSource
+	draftSig      *ui.Signal[string]
+	image         *ui.Bitmap
 	imageW        float32
 	imageH        float32
 	size          int64
@@ -57,7 +57,8 @@ func (a *app) openFilePreview(name string) {
 	}
 	path := filepath.Join(b.root, b.rel, name)
 	p := &a.preview
-	*p = filePreview{open: true, loading: true, root: b.root, rel: b.rel, name: name, path: path}
+	*p = filePreview{open: true, loading: true, root: b.root, rel: b.rel, name: name, path: path,
+		nameSig: ui.NewSignal(""), draftSig: ui.NewSignal("")}
 	p.request++
 	request := p.request
 	go func() {
@@ -75,7 +76,7 @@ func (a *app) openFilePreview(name string) {
 		}
 		kind := previewOther
 		var content, draft string
-		var image ui.ImageSource
+		var image *ui.Bitmap
 		var width, height float32
 		switch {
 		case info.Size() <= maxPreviewText && textFile(path):
@@ -99,7 +100,8 @@ func (a *app) openFilePreview(name string) {
 			if p.request != request {
 				return
 			}
-			p.loading, p.kind, p.content, p.draft = false, kind, content, draft
+			p.loading, p.kind, p.content = false, kind, content
+			p.draftSig.Set(draft)
 			p.image, p.imageW, p.imageH = image, width, height
 			p.size, p.modTime = info.Size(), info.ModTime()
 		})
@@ -117,7 +119,8 @@ func (a *app) beginRenamePreview() {
 	if !p.open || p.renamingBusy || p.saving || p.deleting {
 		return
 	}
-	p.renaming, p.renamingBusy, p.newName, p.err = true, false, p.name, ""
+	p.renaming, p.renamingBusy, p.err = true, false, ""
+	p.nameSig.Set(p.name)
 }
 
 func (a *app) renameFilePreview() {
@@ -125,7 +128,7 @@ func (a *app) renameFilePreview() {
 	if !p.open || !p.renaming || p.renamingBusy || p.saving || p.deleting {
 		return
 	}
-	name := strings.TrimSpace(p.newName)
+	name := strings.TrimSpace(p.nameSig.Get())
 	if name == p.name {
 		p.renaming = false
 		return
@@ -156,7 +159,8 @@ func (a *app) renameLocalPreview(p *filePreview, name, destination string) {
 }
 
 func (a *app) applyRenamedPreview(p *filePreview, old, name, destination string, remote bool) {
-	p.name, p.path, p.newName, p.renaming, p.renamingBusy = name, destination, name, false, false
+	p.name, p.path, p.renaming, p.renamingBusy = name, destination, false, false
+	p.nameSig.Set(name)
 	p.err = ""
 	if remote {
 		p.notice = "Renamed here and in Google Drive."
@@ -171,7 +175,8 @@ func (a *app) applyRenamedPreview(p *filePreview, old, name, destination string,
 
 func (a *app) saveFilePreview() {
 	p := &a.preview
-	if !p.open || p.loading || p.saving || p.kind != previewText || p.draft == p.content {
+	draft := p.draftSig.Get()
+	if !p.open || p.loading || p.saving || p.kind != previewText || draft == p.content {
 		return
 	}
 	info, err := os.Stat(p.path)
@@ -184,7 +189,7 @@ func (a *app) saveFilePreview() {
 		return
 	}
 	p.saving, p.err, p.notice = true, "", ""
-	draft, path, mode := p.draft, p.path, info.Mode().Perm()
+	path, mode := p.path, info.Mode().Perm()
 	go func() {
 		err := writeTextAtomic(path, []byte(draft), mode)
 		a.publish(func() {

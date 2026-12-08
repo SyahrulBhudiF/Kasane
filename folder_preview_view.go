@@ -4,46 +4,49 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
-func (a *app) folderCard(c *ui.Context, t palette) {
+func (a *app) folderCard(t palette) {
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if a.synced.path != "" {
 		if !a.manualPreview {
-			a.autoSyncCard(c, t)
+			a.autoSyncCard(t)
 			return
 		}
-		syncedFolderCard(c, t, a.synced.path, func() {
-			if ui.Button(c, "Review again").Disabled(a.folder.busy()).Clicked() {
+		syncedFolderCard(t, a.synced.path, func() {
+			ui.Button("Review again").Disabled(a.folder.busy()).OnClick(func() {
 				a.reviewSavedFolder()
-			}
-			if ui.Button(c, "Change folder").Disabled(a.folder.busy()).Clicked() {
+			})
+			ui.Button("Change folder").Disabled(a.folder.busy()).OnClick(func() {
 				a.chooseLocalFolder()
-			}
+			})
 		})
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if !a.manualPreview {
 		if a.auto.phase == autoSyncAttention && a.auto.detail != "" {
-			errorBanner(c, t, a.auto.detail)
+			errorBanner(t, a.auto.detail)
 		}
-		statusCard(c, t, toneNeutral, "", "Choose where to put your files", "Once you choose a folder, Kasane syncs new photos and files you put there.", func() {
-			if ui.PrimaryButton(c, "Choose folder").Disabled(a.folder.busy()).Clicked() {
+		statusCard(t, toneNeutral, "", "Choose where to put your files", "Once you choose a folder, Kasane syncs new photos and files you put there.", func() {
+			ui.PrimaryButton("Choose folder").Disabled(a.folder.busy()).OnClick(func() {
 				a.chooseLocalFolder()
-			}
+			})
 		})
 		return
 	}
-	statusCard(c, t, toneWarning, "", "Sync a folder", "Choose a local folder and review the new files before transferring them.", func() {
-		if ui.PrimaryButton(c, "Choose local folder").Disabled(a.folder.busy()).Clicked() {
+	statusCard(t, toneWarning, "", "Sync a folder", "Choose a local folder and review the new files before transferring them.", func() {
+		ui.PrimaryButton("Choose local folder").Disabled(a.folder.busy()).OnClick(func() {
 			a.chooseLocalFolder()
-		}
+		})
 	})
 }
 
-func (a *app) autoSyncCard(c *ui.Context, t palette) {
+func (a *app) autoSyncCard(t palette) {
 	name := folderDisplayName(a.synced.path)
 	tone, label := a.folderStatus()
 	icon, title := "↻", label
@@ -62,22 +65,25 @@ func (a *app) autoSyncCard(c *ui.Context, t palette) {
 		icon, title = "–", "Sync "+name
 		detail = "Start syncing to check for new files in this folder."
 	}
-	statusCard(c, t, tone, icon, title, detail, func() {
-		a.openFolderButton(c)
-		a.autoReviewActions(c)
+	statusCard(t, tone, icon, title, detail, func() {
+		a.openFolderButton()
+		a.autoReviewActions()
 	})
 	if a.openFolderErr != "" {
-		errorBanner(c, t, a.openFolderErr)
+		errorBanner(t, a.openFolderErr)
 	}
 }
 
-func (a *app) autoReviewActions(c *ui.Context) {
-	if !a.auto.running && a.matchesDriveFolder() && ui.Button(c, "Start syncing").Disabled(a.folder.busy()).Clicked() {
-		a.startAutoSyncLocked()
+func (a *app) autoReviewActions() {
+	if !a.auto.running && a.matchesDriveFolder() {
+		ui.Button("Start syncing").Disabled(a.folder.busy()).OnClick(func() {
+			a.startAutoSyncLocked()
+			a.postSyncUI()
+		})
 	}
-	if ui.Button(c, "Review changes").Disabled(a.folder.busy() || !a.matchesDriveFolder()).Clicked() {
+	ui.Button("Review changes").Disabled(a.folder.busy() || !a.matchesDriveFolder()).OnClick(func() {
 		a.openManualReview()
-	}
+	})
 }
 
 func (a *app) openManualReview() {
@@ -106,14 +112,15 @@ func (a *app) reviewSavedFolder() {
 	if a.status != statusConnected || a.folder.busy() {
 		return
 	}
-	a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude}
+	a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude,
+		includeSig: ui.NewSignal(a.synced.include), excludeSig: ui.NewSignal(a.synced.exclude)}
 	a.previewFolder()
 }
 
-func (a *app) folderSetupModal(c *ui.Context) {
-	t := tokens(c)
+func (a *app) folderSetupModal() {
+	t := tokens()
 	s := &a.folder
-	ui.Column(c).Width(512).Gap(12).Children(func() {
+	ui.Column().Style(style.Width(512), style.Gap(12)).Children(func() {
 		title := "First sync preview"
 		switch {
 		case s.resumingPending:
@@ -121,23 +128,29 @@ func (a *app) folderSetupModal(c *ui.Context) {
 		case s.pair != nil || s.path != "" && s.path == a.synced.path:
 			title = "Review folder changes"
 		}
-		modalHeader(c, t, title, "")
-		ui.Scroll(c).FillWidth().MaxHeight(373).Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
+		modalHeader(t, title, "")
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(373)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 				remoteName := a.cfg.RootName
 				if s.pair != nil {
 					remoteName = s.pair.root.RemoteName
 				}
-				ui.Text(c, "Google Drive: "+remoteName).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+				// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("Google Drive: "+remoteName).Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if s.path != "" {
-					ui.Text(c, "On this device: "+folderDisplayName(s.path)).FontSize(t.body).TextColor(t.muted).Wrap()
+					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("On this device: "+folderDisplayName(s.path)).Style(style.FontSize(t.body), style.TextColor(t.muted))
 					if s.resumingPending {
-						helperText(c, t, "Kasane rechecks every saved file before continuing.")
+						helperText(t, "Kasane rechecks every saved file before continuing.")
 					}
 				}
 				if s.err != "" {
-					errorBanner(c, t, s.err)
+					errorBanner(t, s.err)
 				}
+				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if s.cancel != nil {
 					label := "Reading folder listings…"
 					if s.resumingPending {
@@ -167,17 +180,17 @@ func (a *app) folderSetupModal(c *ui.Context) {
 							label = "Paused · " + label
 						}
 					}
-					progressRow(c, t, label)
+					progressRow(t, label)
 					if s.applying && !s.resolving && s.total > 0 && s.progress.RootID != "" {
 						completed := max(0, s.total-len(s.progress.Items))
-						ui.Progress(c, float64(completed)/float64(s.total)).FillWidth().Label("Transfer progress")
+						ui.ProgressBar(float64(completed) / float64(s.total)).Style(style.Width(style.Fill)).Label("Transfer progress")
 					}
 				}
 				if s.plan != nil {
-					a.showFolderPreview(c, t, *s.plan)
+					a.showFolderPreview(t, *s.plan)
 				}
 				if s.path != "" && !s.resumingPending && !s.applying {
-					s.filterFields(c, t)
+					s.filterFields(t)
 				}
 			})
 		})
@@ -193,9 +206,10 @@ func (a *app) folderSetupModal(c *ui.Context) {
 		if s.resumingPending {
 			note = "Stopping saves the remaining queue for the next launch."
 		}
-		helperText(c, t, note)
-		actionRow(c, t, func() {
+		helperText(t, note)
+		actionRow(t, func() {
 			blocked := a.status != statusConnected || s.busy()
+			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			switch {
 			case s.applying:
 				label := "Transfer new files"
@@ -205,64 +219,66 @@ func (a *app) folderSetupModal(c *ui.Context) {
 				if s.resumingPending {
 					label = "Resuming…"
 				}
-				ui.PrimaryButton(c, label).Disabled(true)
+				ui.PrimaryButton(label).Disabled(true)
 			case s.plan != nil && !s.plan.Blocked && len(s.plan.Actions) != 0:
-				if ui.PrimaryButton(c, "Transfer new files").Disabled(blocked).Clicked() {
+				ui.PrimaryButton("Transfer new files").Disabled(blocked).OnClick(func() {
 					a.transferFolder()
-				}
+				})
 			case s.savedCount > 0:
-				if ui.PrimaryButton(c, "Resume transfers").Disabled(blocked).Clicked() {
+				ui.PrimaryButton("Resume transfers").Disabled(blocked).OnClick(func() {
 					a.runFolder(folderRun{resume: true})
-				}
+				})
 			default:
-				if ui.PrimaryButton(c, "Preview sync").Disabled(blocked || s.path == "").Clicked() {
+				ui.PrimaryButton("Preview sync").Disabled(blocked || s.path == "").OnClick(func() {
 					a.previewFolder()
-				}
+				})
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if !s.resumingPending && s.pair == nil {
-				if ui.Button(c, "Change folder").Disabled(blocked).Clicked() {
+				ui.Button("Change folder").Disabled(blocked).OnClick(func() {
 					a.chooseLocalFolder()
-				}
+				})
 			}
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if s.applying && s.control.Pause != nil {
 				label := "Pause"
 				if s.progress.Paused {
 					label = "Resume"
 				}
-				if ui.Button(c, label).Clicked() {
+				ui.Button(label).OnClick(func() {
 					a.toggleFolderPause()
-				}
+				})
 			}
-			if ui.Button(c, cancelLabel).Disabled(s.picking).Clicked() {
+			ui.Button(cancelLabel).Disabled(s.picking).OnClick(func() {
 				a.closeFolderSetup()
-			}
+			})
 		})
 	})
 }
 
-func (s *folderSetup) filterFields(c *ui.Context, t palette) {
-	sectionTitle(c, t, "Optional filters")
-	helperText(c, t, "One pattern per line. Leave Include blank for all files. Ignore wins.")
-	include, exclude := s.include, s.exclude
-	ui.Row(c).FillWidth().Gap(t.gapS).Children(func() {
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, "Include").FontSize(t.small).Bold().TextColor(t.ink)
-			ui.TextArea(c, &s.include).Label("Include patterns").Height(96).FillWidth().Disabled(s.busy())
-		})
-		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, "Ignore").FontSize(t.small).Bold().TextColor(t.ink)
-			ui.TextArea(c, &s.exclude).Label("Ignore patterns").Height(96).FillWidth().Disabled(s.busy())
-		})
-	})
-	if s.include != include || s.exclude != exclude {
-		s.plan, s.err = nil, ""
+func (s *folderSetup) filterFields(t palette) {
+	sectionTitle(t, "Optional filters")
+	helperText(t, "One pattern per line. Leave Include blank for all files. Ignore wins.")
+	if s.includeSig == nil {
+		s.includeSig = ui.NewSignal(s.include)
+		s.excludeSig = ui.NewSignal(s.exclude)
 	}
+	ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+			ui.Text("Include").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
+			ui.TextArea(s.includeSig).Label("Include patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
+		})
+		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+			ui.Text("Ignore").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
+			ui.TextArea(s.excludeSig).Label("Ignore patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
+		})
+	})
 }
 
-func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFilePreview) {
+func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 	plan := preview.Plan
 	if plan.Blocked {
-		errorBanner(c, t, "Preview incomplete: "+plan.BlockReason+". Check folder access and try again.")
+		errorBanner(t, "Preview incomplete: "+plan.BlockReason+". Check folder access and try again.")
 		return
 	}
 	var uploads, downloads, skipped int
@@ -278,16 +294,21 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 			skipped++
 		}
 	}
-	ui.Text(c, fmt.Sprintf("Uploads: %d   Downloads: %d   Conflicts: %d   Skipped: %d", uploads, downloads, len(plan.Conflicts), skipped)).
-		FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+	// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Textf("Uploads: %d   Downloads: %d   Conflicts: %d   Skipped: %d", uploads, downloads, len(plan.Conflicts), skipped).
+		Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
 	if uploads+downloads+len(plan.Conflicts)+skipped == 0 {
-		ui.Text(c, "No new files to transfer.").FontSize(t.body).TextColor(t.muted)
+		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("No new files to transfer.").Style(style.FontSize(t.body), style.TextColor(t.muted))
 		return
 	}
 	shown := 0
-	row := func(label, path string, color ui.Color) {
+	row := func(label, path string, color style.Color) {
 		if shown < 30 {
-			ui.Text(c, label+" · "+path).FontSize(t.small).TextColor(color).Wrap()
+			// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Text(label+" · "+path).Style(style.FontSize(t.small), style.TextColor(color))
 		}
 		shown++
 	}
@@ -297,13 +318,18 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 			continue
 		}
 		shown++
-		listCard(c.Key(conflict.ID), t, func() {
-			listRow(c, t, func() {
-				ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-					statusPill(c, t, toneDanger, "Conflict")
-					ui.Text(c, conflict.Path).Grow(1).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+		// TODO(mygo 1.0): listCard no longer takes a context: give the key to the element it makes with .Key
+		listCard(t, func() {
+			listRow(t, func() {
+				// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
+					statusPill(t, toneDanger, "Conflict")
+					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(conflict.Path).Style(style.Grow(1), style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
 				})
-				ui.Row(c).FillWidth().Gap(t.gapM).Children(func() {
+				// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapM)).Children(func() {
 					local, remote := "No local copy", "No cloud copy"
 					if f := conflict.Local; f != nil {
 						local = conflictVersion(f.Kind, f.Size, f.ModTime)
@@ -313,15 +339,15 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 					} else if len(conflict.Remotes) > 0 {
 						remote = fmt.Sprintf("%d copies with the same name", len(conflict.Remotes))
 					}
-					versionSummary(c, t, "On this device", local)
-					versionSummary(c, t, "In Google Drive", remote)
+					versionSummary(t, "On this device", local)
+					versionSummary(t, "In Google Drive", remote)
 				})
-				a.conflictChoices(c, t, conflict, preview.Capabilities)
+				a.conflictChoices(t, conflict, preview.Capabilities)
 			})
 		})
 	}
 	if len(plan.Conflicts) > 5 {
-		helperText(c, t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
+		helperText(t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
 	}
 	for _, action := range plan.Actions {
 		label := "Download"
@@ -339,7 +365,7 @@ func (a *app) showFolderPreview(c *ui.Context, t palette, preview ksync.NewFileP
 		}
 	}
 	if shown > 30 {
-		helperText(c, t, fmt.Sprintf("Showing 30 of %d results.", shown))
+		helperText(t, fmt.Sprintf("Showing 30 of %d results.", shown))
 	}
 }
 
@@ -354,7 +380,7 @@ func conflictVersion(kind ksync.EntryKind, size int64, modified time.Time) strin
 	return detail
 }
 
-func (a *app) conflictChoices(c *ui.Context, t palette, conflict ksync.Conflict, caps storage.Capabilities) {
+func (a *app) conflictChoices(t palette, conflict ksync.Conflict, caps storage.Capabilities) {
 	local, remote, both, note := resolutionOptions(conflict, caps)
 	direction := a.synced.direction
 	if a.folder.pair != nil {
@@ -366,19 +392,19 @@ func (a *app) conflictChoices(c *ui.Context, t palette, conflict ksync.Conflict,
 		both = both && direction == ksync.UploadOnly && conflict.Kind == ksync.ConflictLocalChangedRemoteDeleted
 		note = "Your sync direction limits which copies Kasane can keep."
 	}
-	actionRow(c, t, func() {
-		if ui.Button(c.Key("keep-local-"+conflict.ID), "Keep local").Disabled(!local).Clicked() {
+	actionRow(t, func() {
+		ui.Button("Keep local").Key("keep-local-" + conflict.ID).Disabled(!local).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepLocal)
-		}
-		if ui.Button(c.Key("keep-remote-"+conflict.ID), "Keep remote").Disabled(!remote).Clicked() {
+		})
+		ui.Button("Keep remote").Key("keep-remote-" + conflict.ID).Disabled(!remote).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepRemote)
-		}
-		if ui.Button(c.Key("keep-both-"+conflict.ID), "Keep both").Disabled(!both).Clicked() {
+		})
+		ui.Button("Keep both").Key("keep-both-" + conflict.ID).Disabled(!both).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepBoth)
-		}
+		})
 	})
 	if note != "" {
-		helperText(c, t, note)
+		helperText(t, note)
 	}
 }
 

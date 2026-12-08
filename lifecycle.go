@@ -52,9 +52,9 @@ func (a *app) loadPending() {
 	}
 }
 
-func (a *app) pendingCard(c *ui.Context, t palette) {
+func (a *app) pendingCard(t palette) {
 	if a.pending.Err != "" {
-		statusCard(c, t, toneDanger, "!", "Pending transfers need attention", a.pending.Err, nil)
+		statusCard(t, toneDanger, "!", "Pending transfers need attention", a.pending.Err, nil)
 		return
 	}
 	if a.pending.Count == 0 {
@@ -75,10 +75,10 @@ func (a *app) pendingCard(c *ui.Context, t palette) {
 	if a.pending.Paused {
 		detail += " The queue is paused."
 	}
-	statusCard(c, t, toneWarning, "!", "Pending transfers", detail, func() {
-		if ui.PrimaryButton(c, "Resume transfers").Disabled(a.folder.busy() || !a.matchesDriveFolder()).Clicked() {
+	statusCard(t, toneWarning, "!", "Pending transfers", detail, func() {
+		ui.PrimaryButton("Resume transfers").Disabled(a.folder.busy() || !a.matchesDriveFolder()).OnClick(func() {
 			a.resumePending()
-		}
+		})
 	})
 }
 
@@ -92,7 +92,8 @@ func (a *app) resumePending() {
 			a.startAutoSyncLocked()
 			return
 		}
-		a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude}
+		a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude,
+			includeSig: ui.NewSignal(a.synced.include), excludeSig: ui.NewSignal(a.synced.exclude)}
 		a.runFolder(folderRun{resume: true})
 	})
 }

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
@@ -31,7 +30,7 @@ func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Choose folder"); err != nil {
 		t.Fatal(err)
 	}

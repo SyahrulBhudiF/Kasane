@@ -70,6 +70,23 @@ to 14.82 MB (1.6%) and each package by about 1.6%. The binary is already
 stripped by `mygo build`; no UPX or similar packing is used because it would
 trade startup time and antivirus compatibility for a smaller download.
 
+## Signal pass (v0.2.0)
+
+The native UI moved from MyGO 0.11.1 to MyGO 1.0 beta. The view now runs once
+and signal bindings update the elements that changed, instead of rebuilding the
+whole tree every frame.
+
+| Scene | v0.1.1 immediate view | v0.2.0 signals | Change |
+| --- | --- | --- | --- |
+| Folder frame, 48 items | 239 µs, 1,273 B, 72 allocs | 4.9 µs, 0 B, 0 allocs | 49× faster, no allocations |
+| Overview frame | 172 µs, 336 B, 15 allocs | 4.9 µs, 0 B, 0 allocs | 35× faster, no allocations |
+| Settings frame | 166 µs, 696 B, 25 allocs | 4.8 µs, 0 B, 0 allocs | 34× faster, no allocations |
+
+These are headless `ui.NewTester` frames on AMD EPYC, 2 vCPU, median of three
+runs. An idle frame now paints the retained tree; it does not run the view or
+allocate. Startup and RSS are measured by the Linux release-evidence job in CI,
+not in this benchmark.
+
 ## What changed
 
 - Reconciliation now caches portable path keys and path validity for each
@@ -88,6 +105,9 @@ trade startup time and antivirus compatibility for a smaller download.
   theme allocation per frame.
 - Preview bitmaps decode at 1280px on their longest side, matching what the
   360-point preview can show.
+- The native view is signal-backed: screen, browser, dialogs, sync progress,
+  preview, theme, and activity state are signals or signal-backed snapshots.
+  A frame updates bindings instead of rebuilding the tree.
 - Log redaction scans words and URL/token prefixes without compiling regular
   expressions.
 

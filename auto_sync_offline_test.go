@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
@@ -88,7 +87,7 @@ func TestAutoSyncRetriesBothDirectionsAfterOffline(t *testing.T) {
 			})
 		}
 	})
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Choose folder"); err != nil {
 		t.Fatal(err)
 	}

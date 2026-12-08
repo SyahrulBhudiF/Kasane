@@ -34,6 +34,7 @@ go_library(
         "preferences.go",
         "tray.go",
         "ui_components.go",
+        "ui_signals.go",
         "ui_tokens.go",
         "updates.go",
         "updates_view.go",
@@ -52,6 +53,7 @@ go_library(
         "//internal/storage",
         "//internal/sync",
         "@com_github_egoist_mygo//:mygo",
+        "@com_github_egoist_mygo//style",
         "@com_github_egoist_mygo//ui",
     ],
 )
@@ -92,6 +94,7 @@ go_test(
         "//internal/storage/fixture",
         "//internal/sync",
         "@com_github_egoist_mygo//:mygo",
+        "@com_github_egoist_mygo//style",
         "@com_github_egoist_mygo//ui",
     ],
 )

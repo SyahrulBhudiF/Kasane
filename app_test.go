@@ -124,15 +124,47 @@ func (c *fakeConnector) Disconnect(ctx context.Context, store drive.TokenStore) 
 	return err
 }
 
+var testView *ui.Tester
+
+func newTestView(view func(), w, h float32) *ui.Tester {
+	testView = ui.NewTester(view, w, h)
+	return testView
+}
+
+func clickWithScroll(t *testing.T, view *ui.Tester, label string) {
+	t.Helper()
+	if rect, ok := view.Find(label); ok && (rect.Y < 40 || rect.Y+rect.H > 590) {
+		view.Scroll(ui.Point{X: 500, Y: 300}, 0, rect.Y-260)
+		view.Frame()
+	}
+	if err := view.Click(label); err != nil {
+		view.Scroll(ui.Point{X: 500, Y: 300}, 0, 200)
+		view.Frame()
+		if err := view.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func waitDone(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()
 	if ch == nil {
 		t.Fatalf("%s channel is nil", what)
 	}
-	select {
-	case <-ch:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		select {
+		case <-ch:
+			return
+		default:
+		}
+		if testView != nil {
+			testView.Frame()
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -150,7 +182,7 @@ func testApp(t testing.TB, store drive.TokenStore, conn connector, cfg *connecti
 
 func TestOverviewWithoutStorage(t *testing.T) {
 	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	for _, label := range []string{"Welcome to Kasane", "Not connected", "Connect Google Drive"} {
 		if !view.HasText(label) {
 			t.Errorf("empty overview is missing %q; shows %q", label, view.Texts())
@@ -181,14 +213,14 @@ func TestConnectFlow(t *testing.T) {
 		{ID: "folder-1", Name: "Kasane"}, {ID: "folder-2", Name: "Kasane"},
 	}}
 	a := testApp(t, store, conn, nil)
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Connect Google Drive"); err != nil {
 		t.Fatal(err)
 	}
 	if !view.HasText("Connect Google Drive") || !view.HasText("Continue with Google") {
 		t.Fatalf("connect modal missing; shows %q", view.Texts())
 	}
-	if _, ok := view.Access("Google OAuth client ID"); ok {
+	if _, ok := view.AccessNamed("Google OAuth client ID"); ok {
 		t.Fatal("sign-in still asks for an OAuth client ID")
 	}
 	if !view.HasText("Kasane doesn’t request access to your whole Drive. It saves your token in the OS keyring only after you connect a folder.") {
@@ -243,7 +275,7 @@ func TestCreateFolderAfterSignIn(t *testing.T) {
 			store := &fakeTokenStore{}
 			conn := &fakeConnector{}
 			a := testApp(t, store, conn, nil)
-			view := ui.NewTester(a.view, 1000, 650)
+			view := newTestView(a.view, 1000, 650)
 			for _, button := range []string{"Connect Google Drive", "Continue with Google"} {
 				if err := view.Click(button); err != nil {
 					t.Fatal(err)
@@ -283,7 +315,7 @@ func TestCreateFolderAfterSignIn(t *testing.T) {
 func TestConnectErrorStaysOpen(t *testing.T) {
 	conn := &fakeConnector{connectErr: errors.New("drive: authentication required")}
 	a := testApp(t, &fakeTokenStore{}, conn, nil)
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	view.Click("Connect Google Drive")
 	view.Click("Continue with Google")
 	waitDone(t, a.connectDone, "connect error")
@@ -310,7 +342,7 @@ func TestStartupConnected(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if !view.HasText("Connected") || !view.HasText("Choose local folder") {
 		t.Fatalf("startup connected missing; shows %q", view.Texts())
 	}
@@ -324,7 +356,7 @@ func TestStartupReconnect(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if !view.HasText("Reconnect Google Drive") {
 		t.Fatalf("reconnect state missing; shows %q", view.Texts())
 	}
@@ -351,7 +383,7 @@ func TestStartupKeyringFailure(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if !view.HasText("Connection needs attention") || !view.HasText("OS keyring: dbus unavailable") {
 		t.Fatalf("keyring failure missing; shows %q", view.Texts())
 	}
@@ -367,7 +399,7 @@ func TestStartupRejectsTokenForAnotherConnection(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if !view.HasText("Reconnect Google Drive") {
 		t.Fatalf("a token for another root was accepted; shows %q", view.Texts())
 	}
@@ -386,7 +418,7 @@ func TestStartupRejectsTokenForAnotherClient(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if !view.HasText("Reconnect Google Drive") || a.token.AccessToken != "" {
 		t.Fatalf("a token for another client was accepted; shows %q", view.Texts())
 	}
@@ -450,11 +482,11 @@ func TestDiagnosticsRedacted(t *testing.T) {
 	if strings.Contains(report, "SECRET-ACCESS") || strings.Contains(report, "upload.example") {
 		t.Fatalf("diagnostics leaked a raw error:\n%s", report)
 	}
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	view.Scroll(500, 400, 0, 900)
+	view.Scroll(ui.Point{X: 500, Y: 400}, 0, 900)
 	view.Frame()
 	if err := view.Click("Copy diagnostics"); err != nil {
 		t.Fatal(err)
@@ -493,7 +525,7 @@ func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +552,7 @@ func TestDisconnectFlow(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +596,7 @@ func TestCancelConnect(t *testing.T) {
 	conn := &fakeConnector{started: make(chan struct{}), block: true}
 	store := &fakeTokenStore{}
 	a := testApp(t, store, conn, nil)
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	view.Click("Connect Google Drive")
 	view.Click("Continue with Google")
 	waitDone(t, conn.started, "connect start")
@@ -592,7 +624,7 @@ func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +640,7 @@ func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
 	if err != nil || cfg.RootID != "folder-1" || !view.HasText("Connection needs attention") {
 		t.Fatalf("failed disconnect did not preserve connection: root=%q error=%v view=%v", cfg.RootID, err, view.Texts())
 	}
-	if _, ok := view.Access("Disconnect Google Drive"); !ok {
+	if _, ok := view.AccessNamed("Disconnect Google Drive"); !ok {
 		t.Fatal("failed credential removal cannot be retried")
 	}
 }
@@ -616,11 +648,11 @@ func TestDisconnectKeyringFailureKeepsConnectionForRetry(t *testing.T) {
 func TestGoogleSignInNotConfigured(t *testing.T) {
 	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
 	a.oauth = drive.OAuthConfig{}
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Connect Google Drive"); err != nil {
 		t.Fatal(err)
 	}
-	if info, ok := view.Access("Continue with Google"); !ok || !info.Disabled || !view.HasText("Google sign-in isn’t configured in this build.") {
+	if info, ok := view.AccessNamed("Continue with Google"); !ok || !info.Disabled || !view.HasText("Google sign-in isn’t configured in this build.") {
 		t.Fatalf("missing disabled sign-in state: %+v %v %v", info, ok, view.Texts())
 	}
 }

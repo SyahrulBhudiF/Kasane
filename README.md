@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. Kasane syncs new files while it runs, including when you hide its window to a supported system tray. **Review changes** is available for conflicts, filters, and advanced recovery.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The v0.2.0 native UI uses MyGO 1.0 signal-backed state: the view runs once, and an idle frame updates bindings in about 5 µs without allocating. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. Kasane syncs new files while it runs, including when you hide its window to a supported system tray. **Review changes** is available for conflicts, filters, and advanced recovery.
 
 ## What it looks like
 
@@ -22,7 +22,7 @@ The clip is also available as [a 14-second WebM video](docs/assets/kasane-folder
 
 ## Run locally
 
-Install [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` (or substitute `bazelisk` below). It reads `.bazelversion`; Bazel provisions the Go SDK from the version in `go.mod`. Linux needs GTK 3 and an OpenGL driver; on Debian 12 the GTK runtime is `libgtk-3-0`. No Node.js, webview, or backend server is needed.
+Install [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` (or substitute `bazelisk` below). It reads `.bazelversion`; Bazel provisions the Go SDK from the version in `go.mod`. Linux needs GTK 4.14 or later and a Vulkan or OpenGL driver; on Debian 12 the GTK runtime is `libgtk-4-1`. No Node.js, webview, or backend server is needed.
 
 ```sh
 bazel run //:kasane

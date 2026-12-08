@@ -58,7 +58,8 @@ func TestReleaseJourney(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
+	view.Resize(1000, 1200)
 	clickAndWait := func(target *app, label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -116,7 +117,8 @@ func TestReleaseJourney(t *testing.T) {
 	if restarted.synced.path != local || restarted.synced.pairID != a.synced.pairID || restarted.synced.exclude != "excluded" {
 		t.Fatalf("restarted folder = %+v, want %s/%s", restarted.synced, local, a.synced.pairID)
 	}
-	view = ui.NewTester(restarted.view, 1000, 650)
+	view = newTestView(restarted.view, 1000, 650)
+	view.Resize(1000, 1200)
 	clickAndWait(restarted, "Review again")
 	if !containsText(view.Texts(), "Uploads: 0   Downloads: 0   Conflicts: 0") {
 		t.Fatalf("repeat preview = %q", view.Texts())
@@ -205,14 +207,10 @@ func TestReleaseJourney(t *testing.T) {
 	if !containsText(view.Texts(), "1 removed") {
 		t.Fatalf("comparison did not report the deleted file: %q", view.Texts())
 	}
-	if err := view.Click("Diff"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Diff")
 	waitDone(t, restarted.hist.done, "diff")
 	view.Frame()
-	if err := view.Click("Restore file"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Restore file")
 	waitDone(t, restarted.hist.done, "restore preview")
 	view.Frame()
 	if !view.HasText("Restore from-drive.bin") {

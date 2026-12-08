@@ -129,7 +129,11 @@ func (a *app) createSnapshot() {
 		a.hist.err = "History: " + historyError(err)
 		return
 	}
-	name := strings.TrimSpace(a.hist.name)
+	name := a.hist.name
+	if a.hist.nameSig != nil {
+		name = a.hist.nameSig.Get()
+	}
+	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "Manual snapshot"
 	}
@@ -159,6 +163,9 @@ func (a *app) createSnapshot() {
 			}
 			a.hist.snapshots = metas
 			a.hist.name = ""
+			if a.hist.nameSig != nil {
+				a.hist.nameSig.Set("")
+			}
 			a.recordActivity(fmt.Sprintf("Snapshot created: %s (%d entries).", snap.Name, len(snap.Entries)))
 		})
 	}()
@@ -397,6 +404,7 @@ func (a *app) cancelRestore() {
 		return
 	}
 	a.hist.restoreOpen = false
+	a.ui.restoreOpen.Set(false)
 	a.hist.restore = nil
 	a.hist.restoreLabel = ""
 	a.hist.restoreErr = ""

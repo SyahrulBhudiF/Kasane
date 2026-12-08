@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/history"
 )
 
+// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // historyView is the History screen's draft state. Snapshot content lives in
 // internal/history; this holds only the current view, selection, and operation.
 type historyView struct {
@@ -19,6 +21,7 @@ type historyView struct {
 
 	snapshots []history.Meta
 	name      string
+	nameSig   *ui.Signal[string]
 
 	compareBefore string
 	compareAfter  string
@@ -40,69 +43,74 @@ type historyView struct {
 
 func (a *app) trackHistory(page ui.Element) {
 	if a.hist.scrollTop {
-		a.hist.scroll.Y = 0
+		a.hist.scroll.ScrollTo(0, 0)
 		a.hist.scrollTop = false
 	}
 	if a.hist.scrollEnd {
-		a.hist.scroll.Y = math.MaxFloat32
+		a.hist.scroll.ScrollTo(0, math.MaxFloat32)
 		a.hist.scrollEnd = false
 	}
 	page.TrackScroll(&a.hist.scroll)
 }
 
-func (a *app) historyScreen(c *ui.Context, t palette) {
-	pageHeader(c, t, "History", "Compare saved versions or bring back earlier files.")
+func (a *app) historyScreen(t palette) {
+	pageHeader(t, "History", "Compare saved versions or bring back earlier files.")
 	if a.synced.path == "" {
-		a.historyEmpty(c, t)
+		a.historyEmpty(t)
 		return
 	}
 	path := a.synced.path
 	if a.historyPair != nil {
 		path = a.historyPair.root.Path
 	}
-	helperText(c, t, folderDisplayName(path))
-	a.historyToolbar(c, t)
+	helperText(t, folderDisplayName(path))
+	a.historyToolbar(t)
 	if a.hist.busy {
-		progressRow(c, t, "Reading snapshots…")
+		progressRow(t, "Reading snapshots…")
 	}
 	if a.hist.err != "" {
-		errorBanner(c, t, a.hist.err)
+		errorBanner(t, a.hist.err)
 	}
-	a.snapshotList(c, t)
-	a.compareSection(c, t)
-	a.diffSection(c, t)
+	a.snapshotList(t)
+	a.compareSection(t)
+	a.diffSection(t)
 }
 
-func (a *app) historyEmpty(c *ui.Context, t palette) {
-	statusCard(c, t, toneWarning, "–", "No folder selected", "Choose a local folder on Overview before using history.", func() {
-		if ui.PrimaryButton(c, "Go to Overview").Clicked() {
+func (a *app) historyEmpty(t palette) {
+	statusCard(t, toneWarning, "–", "No folder selected", "Choose a local folder on Overview before using history.", func() {
+		ui.PrimaryButton("Go to Overview").OnClick(func() {
 			a.navigate(screenOverview)
-		}
+		})
 	})
 }
 
-func (a *app) historyToolbar(c *ui.Context, t palette) {
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, &a.hist.name).Label("Snapshot name").Placeholder("Manual snapshot").Grow(1).
+func (a *app) historyToolbar(t palette) {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+		if a.hist.nameSig == nil {
+			a.hist.nameSig = ui.NewSignal(a.hist.name)
+		}
+		ui.TextInput(a.hist.nameSig).Placeholder("Manual snapshot").Label("Snapshot name").Style(style.Grow(1)).
 			Disabled(a.hist.busy || a.hist.diffBusy)
-		if ui.PrimaryButton(c, "Snapshot now").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
+		ui.PrimaryButton("Snapshot now").Disabled(a.hist.busy || a.hist.diffBusy).OnClick(func() {
 			a.createSnapshot()
-		}
-		if ui.Button(c, "Refresh").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
+		})
+		ui.Button("Refresh").Disabled(a.hist.busy || a.hist.diffBusy).OnClick(func() {
 			a.loadHistory()
-		}
+		})
 	})
 }
 
-func (a *app) snapshotList(c *ui.Context, t palette) {
-	sectionTitle(c, t, "Snapshots")
+func (a *app) snapshotList(t palette) {
+	sectionTitle(t, "Snapshots")
 	if a.hist.busy && len(a.hist.snapshots) == 0 {
 		return
 	}
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(a.hist.snapshots) == 0 {
-		listCard(c, t, func() {
-			listRow(c, t, func() {
-				ui.Text(c, "No snapshots yet. Kasane adds one after a successful transfer, or use Snapshot now.").FontSize(15).TextColor(t.muted).Wrap()
+		listCard(t, func() {
+			listRow(t, func() {
+				// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("No snapshots yet. Kasane adds one after a successful transfer, or use Snapshot now.").Style(style.FontSize(15), style.TextColor(t.muted))
 			})
 		})
 		return
@@ -111,107 +119,128 @@ func (a *app) snapshotList(c *ui.Context, t palette) {
 	if shown > 50 {
 		shown = 50
 	}
-	listCard(c, t, func() {
+	listCard(t, func() {
 		var day string
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i := 0; i < shown; i++ {
 			meta := a.hist.snapshots[i]
 			local := meta.CreatedAt.Local()
 			if date := local.Format("2 January 2006"); date != day {
 				day = date
-				ui.Row(c.Key(day)).FillWidth().Padding(8, 16).Background(t.sidebar).Children(func() {
-					ui.Text(c, day).FontSize(t.small).Bold().TextColor(t.ink)
+				// TODO(mygo 1.0): .Background(t.sidebar) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Key(day).Style(style.Width(style.Fill), style.Padding(8, 16), style.Background(t.sidebar)).Children(func() {
+					// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(day).Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
 				})
 			}
-			listRow(c.Key(meta.ID), t, func() {
-				ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-					drawIcon(c, historyIcon)
-					ui.Text(c, local.Format("15:04")).FontSize(t.body).Bold().TextColor(t.ink)
-					helperText(c, t, snapshotMeta(meta))
+			// TODO(mygo 1.0): listRow no longer takes a context: give the key to the element it makes with .Key
+			listRow(t, func() {
+				// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Row().Style(style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
+					drawIcon(historyIcon, t.dark)
+					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(local.Format("15:04")).Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
+					helperText(t, snapshotMeta(meta))
 				})
-				actionRow(c, t, func() {
+				actionRow(t, func() {
 					if i+1 < len(a.hist.snapshots) {
-						if ui.Button(c.Key("compare-"+meta.ID), "Compare with previous").Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
+						ui.Button("Compare with previous").Key("compare-" + meta.ID).Disabled(a.hist.busy || a.hist.diffBusy).OnClick(func() {
 							a.compareHistory(a.hist.snapshots[i+1].ID, meta.ID)
-						}
+						})
 					}
-					if ui.Button(c.Key("restore-"+meta.ID), "Restore "+snapshotShortLabel(meta)).Disabled(a.hist.busy || a.hist.diffBusy).Clicked() {
+					ui.Button("Restore " + snapshotShortLabel(meta)).Key("restore-" + meta.ID).Disabled(a.hist.busy || a.hist.diffBusy).OnClick(func() {
 						a.previewRestore(meta.ID, nil, "the whole snapshot")
-					}
+					})
 				})
 			})
 			if i < shown-1 {
-				divider(c, t)
+				divider(t)
 			}
 		}
 	})
 	if len(a.hist.snapshots) > shown {
-		helperText(c, t, fmt.Sprintf("Showing %d of %d snapshots. Older snapshots are kept on disk.", shown, len(a.hist.snapshots)))
+		helperText(t, fmt.Sprintf("Showing %d of %d snapshots. Older snapshots are kept on disk.", shown, len(a.hist.snapshots)))
 	}
 }
 
-func (a *app) compareSection(c *ui.Context, t palette) {
+func (a *app) compareSection(t palette) {
 	if a.hist.compareBefore == "" || a.hist.compareAfter == "" {
 		return
 	}
-	sectionTitle(c, t, "Changes")
+	sectionTitle(t, "Changes")
 	changed := changedDiffs(a.hist.diffs)
 	added, modified, removed := countDiffs(changed)
-	ui.Text(c, fmt.Sprintf("%d added · %d modified · %d removed", added, modified, removed)).FontSize(t.body).TextColor(t.muted)
+	// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Textf("%d added · %d modified · %d removed", added, modified, removed).Style(style.FontSize(t.body), style.TextColor(t.muted))
+	// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 	if len(changed) == 0 {
-		ui.Text(c, "No changes between these snapshots.").FontSize(t.body).TextColor(t.muted)
+		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text("No changes between these snapshots.").Style(style.FontSize(t.body), style.TextColor(t.muted))
 		return
 	}
-	listCard(c, t, func() {
+	listCard(t, func() {
+		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i, d := range changed {
 			if i >= 50 {
 				break
 			}
-			listRow(c, t, func() {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, diffStatusLabel(d.Status)).FontSize(t.micro).Bold().TextColor(diffStatusColor(t, d.Status))
-					ui.Text(c, d.Path).FontSize(t.body).TextColor(t.ink).Grow(1).Wrap()
+			listRow(t, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+					// TODO(mygo 1.0): .FontSize(t.micro) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(diffStatusColor(t, d.Status)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(diffStatusLabel(d.Status)).Style(style.FontSize(t.micro), style.FontWeight(style.Bold), style.TextColor(diffStatusColor(t, d.Status)))
+					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(d.Path).Style(style.FontSize(t.body), style.TextColor(t.ink), style.Grow(1))
 					if d.Before != nil || d.After != nil {
 						busy := a.hist.busy || a.hist.diffBusy
-						if ui.Button(c.Key("diff-"+d.Path), "Diff").Disabled(busy).Clicked() {
+						ui.Button("Diff").Key("diff-" + d.Path).Disabled(busy).OnClick(func() {
 							a.loadDiff(d)
-						}
+						})
 						restoreLabel := "Restore file"
 						if d.Before != nil && d.Before.Kind == history.EntryDir || d.After != nil && d.After.Kind == history.EntryDir {
 							restoreLabel = "Restore folder"
 						}
-						if ui.Button(c.Key("restore-path-"+d.Path), restoreLabel).Disabled(busy).Clicked() {
+						ui.Button(restoreLabel).Key("restore-path-" + d.Path).Disabled(busy).OnClick(func() {
 							a.previewRestore(a.snapshotForDiff(d), []string{d.Path}, d.Path)
-						}
+						})
 					}
 				})
 			})
 			if i < len(changed)-1 && i < 49 {
-				divider(c, t)
+				divider(t)
 			}
 		}
 	})
 	if len(changed) > 50 {
-		helperText(c, t, fmt.Sprintf("Showing 50 of %d changed paths.", len(changed)))
+		helperText(t, fmt.Sprintf("Showing 50 of %d changed paths.", len(changed)))
 	}
 }
 
-func (a *app) diffSection(c *ui.Context, t palette) {
+func (a *app) diffSection(t palette) {
 	if a.hist.diffPath == "" {
 		return
 	}
-	sectionTitle(c, t, "Version comparison")
-	ui.Text(c, a.hist.diffPath).FontSize(t.body).Bold().TextColor(t.ink).Wrap()
+	sectionTitle(t, "Version comparison")
+	// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Text(a.hist.diffPath).Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
 	if a.hist.diffBusy {
-		progressRow(c, t, "Reading saved content…")
+		progressRow(t, "Reading saved content…")
 	}
 	if a.hist.diffNote != "" {
-		helperText(c, t, a.hist.diffNote)
+		helperText(t, a.hist.diffNote)
 	}
 	if len(a.hist.diffLines) == 0 {
 		return
 	}
-	listCard(c, t, func() {
-		ui.Column(c).FillWidth().Padding(12).Gap(2).Children(func() {
+	listCard(t, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(12), style.Gap(2)).Children(func() {
+			// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			for _, line := range a.hist.diffLines {
 				color := t.muted
 				switch line.kind {
@@ -220,26 +249,31 @@ func (a *app) diffSection(c *ui.Context, t palette) {
 				case '-':
 					color = t.dangerInk
 				}
-				ui.Text(c, string(line.kind)+line.text).FontSize(t.micro).TextColor(color)
+				// TODO(mygo 1.0): .FontSize(t.micro) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(color) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(string(line.kind)+line.text).Style(style.FontSize(t.micro), style.TextColor(color))
 			}
 		})
 	})
 }
 
-func (a *app) restoreModal(c *ui.Context) {
+func (a *app) restoreModal() {
 	plan := a.hist.restore
 	if plan == nil {
 		return
 	}
-	t := tokens(c)
-	ui.Column(c).Width(560).Gap(12).Children(func() {
-		modalHeader(c, t, "Restore "+a.hist.restoreLabel,
+	t := tokens()
+	ui.Column().Style(style.Width(560), style.Gap(12)).Children(func() {
+		modalHeader(t, "Restore "+a.hist.restoreLabel,
 			"Kasane saves a safety snapshot first. Files added after this snapshot are left unchanged; a confirmed conflict is replaced with the snapshot version.")
-		ui.Text(c, fmt.Sprintf("%d to create · %d to replace · %d left unchanged", plan.Creates, plan.Conflicts, plan.Extras)).
-			FontSize(t.body).Bold().TextColor(t.ink)
-		ui.Scroll(c).FillWidth().MaxHeight(300).Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
+		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Textf("%d to create · %d to replace · %d left unchanged", plan.Creates, plan.Conflicts, plan.Extras).
+			Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(300)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 				shown := 0
+				// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				for _, change := range plan.Changes {
 					if change.Action == history.RestoreSkip {
 						continue
@@ -248,34 +282,38 @@ func (a *app) restoreModal(c *ui.Context) {
 						break
 					}
 					shown++
-					ui.Text(c, restoreActionLabel(change.Action)+" · "+change.Path).
-						FontSize(t.small).TextColor(restoreActionColor(t, change.Action)).Wrap()
+					// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(restoreActionColor(t, change.Action)) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text(restoreActionLabel(change.Action)+" · "+change.Path).
+						Style(style.FontSize(t.small), style.TextColor(restoreActionColor(t, change.Action)))
 					if change.Reason != "" {
-						helperText(c, t, change.Reason)
+						helperText(t, change.Reason)
 					}
 				}
 				if shown == 0 {
-					ui.Text(c, "Nothing would change.").FontSize(t.body).TextColor(t.muted)
+					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+					ui.Text("Nothing would change.").Style(style.FontSize(t.body), style.TextColor(t.muted))
 				}
 			})
 		})
 		if a.hist.restoreErr != "" {
-			errorBanner(c, t, a.hist.restoreErr)
+			errorBanner(t, a.hist.restoreErr)
 		}
 		if a.hist.restoreBusy {
-			progressRow(c, t, "Restoring and recording the new state…")
+			progressRow(t, "Restoring and recording the new state…")
 		}
-		actionRow(c, t, func() {
+		actionRow(t, func() {
 			label := "Restore"
 			if plan.Conflicts > 0 {
 				label = fmt.Sprintf("Restore and replace %d", plan.Conflicts)
 			}
-			if ui.PrimaryButton(c, label).Disabled(a.hist.restoreBusy || plan.Creates+plan.Conflicts == 0).Clicked() {
+			ui.PrimaryButton(label).Disabled(a.hist.restoreBusy || plan.Creates+plan.Conflicts == 0).OnClick(func() {
 				a.beginRestore()
-			}
-			if ui.Button(c, "Cancel").Disabled(a.hist.restoreBusy).Clicked() {
+			})
+			ui.Button("Cancel").Disabled(a.hist.restoreBusy).OnClick(func() {
 				a.cancelRestore()
-			}
+			})
 		})
 	})
 }
@@ -362,7 +400,7 @@ func diffStatusLabel(status history.DiffStatus) string {
 	}
 }
 
-func diffStatusColor(t palette, status history.DiffStatus) ui.Color {
+func diffStatusColor(t palette, status history.DiffStatus) style.Color {
 	switch status {
 	case history.DiffAdded:
 		return t.successInk
@@ -395,7 +433,7 @@ func restoreActionLabel(action history.RestoreAction) string {
 	}
 }
 
-func restoreActionColor(t palette, action history.RestoreAction) ui.Color {
+func restoreActionColor(t palette, action history.RestoreAction) style.Color {
 	switch action {
 	case history.RestoreCreate, history.RestoreMkdir:
 		return t.successInk

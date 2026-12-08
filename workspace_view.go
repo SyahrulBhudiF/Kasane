@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,71 +30,82 @@ var navigation = [...]struct {
 	{screenSettings, "Settings", settingsIcon},
 }
 
-func (a *app) workspace(c *ui.Context, t palette) {
-	ui.Column(c).Fill().Background(t.bg).Children(func() {
-		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			a.sidebar(c, t)
-			pageKey := c.Key(a.screen)
-			if a.screen == screenFolders {
-				pageKey = pageKey.Key(a.browser.root).Key(a.browser.rel).Key(a.browser.page)
-			}
-			page := ui.Scroll(pageKey).Grow(1).MinWidth(0)
+func (a *app) workspace(t palette) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(t.bg)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			a.sidebar(t)
+			page := ui.ScrollView().Key(a.screen).Style(s.Grow(1), s.MinWidth(0))
 			if a.screen == screenHistory {
 				a.trackHistory(page)
 			}
 			page.Children(func() {
-				ui.Column(c).FillWidth().Padding(t.pagePaddingY, t.pagePaddingX).Gap(t.gapL).Children(func() {
-					switch a.screen {
-					case screenFolders:
-						a.foldersScreen(c, t)
-					case screenActivity:
-						pageHeader(c, t, "Activity", "Transfers and changes in this Kasane session.")
-						a.pendingCard(c, t)
-						a.activityList(c, t, len(a.activities))
-					case screenHistory:
-						a.historyScreen(c, t)
-					case screenSettings:
-						a.settingsScreen(c, t)
-					default:
-						a.overview(c, t)
-					}
+				ui.Dynamic(func() {
+					a.ui.page.Get()
+					t := tokens()
+					ui.Column().Style(s.Width(s.Fill), s.Padding(t.pagePaddingY, t.pagePaddingX), s.Gap(t.gapL)).Children(func() {
+						switch a.screen {
+						case screenFolders:
+							a.foldersScreen(t)
+						case screenActivity:
+							pageHeader(t, "Activity", "Transfers and changes in this Kasane session.")
+							a.pendingCard(t)
+							a.activityList(t, len(a.activities))
+						case screenHistory:
+							a.historyScreen(t)
+						case screenSettings:
+							a.settingsScreen(t)
+						default:
+							a.overview(t)
+						}
+					})
 				})
 			})
 		})
-		divider(c, t)
-		ui.Row(c).FillWidth().Padding(6, 16).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-			drawIcon(c, cloudIcon)
-			ui.Text(c, "Google Drive").FontSize(t.micro).TextColor(t.ink)
-			statusPill(c, t, a.storageTone(), a.storageStatus())
-			if a.status == statusConnected && a.synced.path != "" {
-				ui.Spacer(c)
-				tone, label := a.folderStatus()
-				statusPill(c, t, tone, label)
-			}
+		divider(t)
+		ui.Dynamic(func() {
+			a.ui.footer.Get()
+			t := tokens()
+			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 16), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+				drawIcon(cloudIcon, t.dark)
+				ui.Text("Google Drive").Style(s.FontSize(t.micro), s.TextColor(t.ink))
+				statusPill(t, a.storageTone(), a.storageStatus())
+				if a.status == statusConnected && a.synced.path != "" {
+					ui.Spacer()
+					tone, label := a.folderStatus()
+					statusPill(t, tone, label)
+				}
+			})
 		})
 	})
 }
 
-func (a *app) sidebar(c *ui.Context, t palette) {
-	w, _ := c.Size()
-	width := float32(184)
-	if w < 840 {
-		width = 152
-	}
-	ui.Column(c).Width(width).Shrink(0).Background(t.sidebar).Padding(20, 12).Gap(t.gapL).Children(func() {
-		ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-			ui.Image(c, brandMark).Size(36, 36).Shrink(0)
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, "Kasane").FontSize(20).Bold().TextColor(t.ink)
-				ui.Text(c, "重ね").FontSize(t.micro).TextColor(t.muted)
+func (a *app) sidebar(t palette) {
+	c := ui.Current()
+	ui.Column().Style(
+		s.Width(func() s.Length {
+			if c.Size().Get().Width < 840 {
+				return 152
+			}
+			return 184
+		}),
+		s.NoShrink(true), s.Background(t.sidebar), s.Padding(20, 12), s.Gap(t.gapL)).Children(func() {
+		ui.Row().Style(s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+			ui.Image(brandMark).Style(s.Width(36), s.Height(36), s.NoShrink(true))
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text("Kasane").Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(t.ink))
+				ui.Text("重ね").Style(s.FontSize(t.micro), s.TextColor(t.muted))
 			})
 		})
-		ui.Column(c).Gap(4).Children(func() {
-			for _, item := range navigation {
-				if sidebarItem(c.Key(item.screen), t, item.icon, item.label, a.screen == item.screen) {
-					a.navigate(item.screen)
+		ui.Dynamic(func() {
+			screen := a.ui.nav.Get()
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				for _, item := range navigation {
+					item := item
+					sidebarItem(t, item.icon, item.label, screen == item.screen, func() {
+						a.navigate(item.screen)
+					})
 				}
-			}
+			})
 		})
 	})
 }
@@ -109,24 +121,29 @@ func (a *app) navigate(target appScreen) {
 	if target == screenHistory {
 		a.loadHistory()
 	}
+	a.postSyncUI()
 }
 
-func (a *app) onboarding(c *ui.Context, t palette) {
-	pageHeader(c, t, "Welcome to Kasane", "A place for every file.")
-	listCard(c, t, func() {
-		ui.Row(c).FillWidth().Padding(24).Gap(t.gapL).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.gapM).Children(func() {
-				sectionTitle(c, t, "Set up your first folder")
-				ui.Text(c, "Sign in with Google, then choose a folder. Add photos or files to that folder and Kasane will sync them for you.").
-					FontSize(t.body).TextColor(t.muted).Wrap()
-				if ui.PrimaryButton(c, "Connect Google Drive").AlignSelf(ui.Start).Clicked() {
+func (a *app) onboarding(t palette) {
+	c := ui.Current()
+	pageHeader(t, "Welcome to Kasane", "A place for every file.")
+	listCard(t, func() {
+		// TODO(mygo 1.0): .Gap(t.gapL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24), s.Gap(t.gapL), s.Align(s.Center)).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.gapM)).Children(func() {
+				sectionTitle(t, "Set up your first folder")
+				// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text("Sign in with Google, then choose a folder. Add photos or files to that folder and Kasane will sync them for you.").
+					Style(s.FontSize(t.body), s.TextColor(t.muted))
+				ui.PrimaryButton("Connect Google Drive").Style(s.AlignSelf(s.Start)).OnClick(func() {
 					a.openConnect()
-				}
+				})
 			})
-			w, _ := c.Size()
-			if w >= 840 {
-				ui.Image(c, landscape).Size(232, 130).Shrink(0)
-			}
+			ui.Show(func() bool { return c.Size().Get().Width >= 840 }, func() {
+				ui.Image(landscape).Style(s.Width(232), s.Height(130), s.NoShrink(true))
+			})
 		})
 	})
 }
@@ -161,11 +178,11 @@ func (a *app) folderStatus() (statusTone, string) {
 	}
 }
 
-func (a *app) foldersScreen(c *ui.Context, t palette) {
+func (a *app) foldersScreen(t palette) {
 	if a.browser.root != "" {
-		a.folderContents(c, t)
+		a.folderContents(t)
 	} else {
-		a.folderLibrary(c, t)
+		a.folderLibrary(t)
 	}
 }
 
@@ -183,10 +200,10 @@ func (a *app) matchesDriveFolder() bool {
 	return a.status == statusConnected && a.synced.pairID != "" && a.synced.pairID == a.drivePairID()
 }
 
-func (a *app) openFolderButton(c *ui.Context) {
-	if ui.PrimaryButton(c, "Open folder").Clicked() {
+func (a *app) openFolderButton() {
+	ui.PrimaryButton("Open folder").OnClick(func() {
 		a.browseFolder(a.synced.path, nil)
-	}
+	})
 }
 
 func (a *app) openLocalFolder(path string) {
@@ -206,67 +223,64 @@ func folderDisplayName(path string) string {
 	return "Your folder"
 }
 
-func (a *app) settingsScreen(c *ui.Context, t palette) {
-	pageHeader(c, t, "Settings", "Manage your Google Drive connection and app information.")
-	sectionTitle(c, t, "Account")
-	a.storageCard(c, t)
-	sectionTitle(c, t, "Appearance")
-	listCard(c, t, func() {
-		listRow(c, t, func() {
-			helperText(c, t, "Choose how Kasane looks. System follows your desktop.")
-			before := a.theme
-			ui.RadioGroup(c, func() {
-				ui.Radio(c, &a.theme, "system", "System")
-				ui.Radio(c, &a.theme, "light", "Light")
-				ui.Radio(c, &a.theme, "dark", "Dark")
+func (a *app) settingsScreen(t palette) {
+	c := ui.Current()
+	pageHeader(t, "Settings", "Manage your Google Drive connection and app information.")
+	sectionTitle(t, "Account")
+	a.storageCard(t)
+	sectionTitle(t, "Appearance")
+	listCard(t, func() {
+		listRow(t, func() {
+			helperText(t, "Choose how Kasane looks. System follows your desktop.")
+			ui.RadioGroup(func() {
+				ui.Radio(a.ui.theme, "system", "System")
+				ui.Radio(a.ui.theme, "light", "Light")
+				ui.Radio(a.ui.theme, "dark", "Dark")
 			})
-			if a.theme != before {
-				a.setTheme(a.theme)
-			}
 			if a.themeErr != "" {
-				errorBanner(c, t, a.themeErr)
+				errorBanner(t, a.themeErr)
 			}
 		})
 	})
-	sectionTitle(c, t, "Synchronization")
-	listCard(c, t, func() {
-		listRow(c, t, func() {
+	sectionTitle(t, "Synchronization")
+	listCard(t, func() {
+		listRow(t, func() {
 			if a.tray != nil {
-				helperText(c, t, "Use the Kasane tray icon to reopen the window, sync now, pause, or quit.")
+				helperText(t, "Use the Kasane tray icon to reopen the window, sync now, pause, or quit.")
 			} else {
-				helperText(c, t, "The tray is unavailable on this desktop. Keep Kasane running to sync files.")
+				helperText(t, "The tray is unavailable on this desktop. Keep Kasane running to sync files.")
 			}
-			actionRow(c, t, func() {
-				if ui.Button(c, "Sync now").Disabled(a.paused || !a.matchesDriveFolder()).Clicked() {
+			actionRow(t, func() {
+				ui.Button("Sync now").Disabled(a.paused || !a.matchesDriveFolder()).OnClick(func() {
 					a.syncNow()
-				}
-				if ui.Button(c, a.pauseLabel()).Disabled(!a.matchesDriveFolder() || a.folder.busy()).Clicked() {
+				})
+				ui.Button(a.pauseLabel()).Disabled(!a.matchesDriveFolder() || a.folder.busy()).OnClick(func() {
 					go a.publish(a.toggleSyncPaused)
-				}
-				if a.tray != nil && ui.Button(c, "Hide to tray").Clicked() {
-					a.win.Hide()
+				})
+				if a.tray != nil {
+					ui.Button("Hide to tray").OnClick(func() { a.win.Hide() })
 				}
 			})
 		})
 	})
-	a.updateSettings(c, t)
-	sectionTitle(c, t, "Diagnostics")
-	listCard(c, t, func() {
-		listRow(c, t, func() {
-			helperText(c, t, "Copy a support summary without file contents or Google credentials.")
-			actionRow(c, t, func() {
-				if ui.Button(c, "Copy diagnostics").Clicked() {
+	a.updateSettings(t)
+	sectionTitle(t, "Diagnostics")
+	listCard(t, func() {
+		listRow(t, func() {
+			helperText(t, "Copy a support summary without file contents or Google credentials.")
+			actionRow(t, func() {
+				ui.Button("Copy diagnostics").OnClick(func() {
 					c.WriteClipboard(a.diagnostics())
-				}
-				if ui.Button(c, "Download log").Clicked() {
+				})
+				ui.Button("Download log").OnClick(func() {
 					a.downloadLog()
-				}
+				})
 			})
 			if a.logNotice != "" {
-				helperText(c, t, a.logNotice)
+				helperText(t, a.logNotice)
 			}
 			if a.logErr != "" {
-				errorBanner(c, t, a.logErr)
+				errorBanner(t, a.logErr)
 			}
 		})
 	})

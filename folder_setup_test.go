@@ -46,7 +46,7 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 760, 580)
+	view := newTestView(a.view, 760, 580)
 	click := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -129,7 +129,7 @@ func TestCancelStopsInFlightPreview(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Choose local folder"); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 760, 580)
+	view := newTestView(a.view, 760, 580)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -177,6 +177,9 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	a.folder.include = "*.txt"
+	if a.folder.includeSig != nil {
+		a.folder.includeSig.Set("*.txt")
+	}
 	view.Frame()
 	clickAndWait("Preview sync")
 	if _, err := p.Create(ctx, "root", "download.txt", storage.KindFile, []byte("late remote payload")); err != nil {
@@ -263,7 +266,7 @@ func TestResolveConflictKeepBothPreservesRemoteVersion(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -333,7 +336,7 @@ func TestKeepRemoteWorksWithoutConditionalRemoteWrites(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -439,6 +442,9 @@ func waitUntil(t *testing.T, what string, fn func() bool) {
 		if fn() {
 			return
 		}
+		if testView != nil {
+			testView.Frame()
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
@@ -458,7 +464,7 @@ func TestTransferShowsRetryThenCompletes(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -501,7 +507,7 @@ func TestPausedPassThatFinishesDoesNotBlockNextPreview(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {
@@ -560,7 +566,7 @@ func TestPauseStopsSchedulingAndResumeFinishes(t *testing.T) {
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	clickAndWait := func(label string) {
 		t.Helper()
 		if err := view.Click(label); err != nil {

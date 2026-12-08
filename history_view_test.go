@@ -36,7 +36,8 @@ func historyTestApp(t *testing.T, root string, seed func(*app)) (*app, *ui.Teste
 	}
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
+	view.Resize(1000, 1200)
 	if err := view.Click("History"); err != nil {
 		t.Fatal(err)
 	}
@@ -94,17 +95,13 @@ func TestHistoryCompareAndDeletedFileRestore(t *testing.T) {
 	if !view.HasText("1 added · 1 modified · 1 removed") {
 		t.Fatalf("missing comparison counts: %q", view.Texts())
 	}
-	if err := view.Click("Diff"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Diff")
 	waitDone(t, a.hist.done, "diff")
 	view.Frame()
 	if !view.HasText("-hello") {
 		t.Fatalf("missing removed-file diff: %q", view.Texts())
 	}
-	if err := view.Click("Restore file"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Restore file")
 	waitDone(t, a.hist.done, "restore preview")
 	view.Frame()
 	if !view.HasText("Restore docs/readme.md") || !view.HasText("1 to create · 0 to replace · 0 left unchanged") {
@@ -116,9 +113,7 @@ func TestHistoryCompareAndDeletedFileRestore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "docs", "readme.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cancelled restore wrote a file: %v", err)
 	}
-	if err := view.Click("Restore file"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Restore file")
 	waitDone(t, a.hist.done, "restore preview")
 	view.Frame()
 	if err := view.Click("Restore"); err != nil {
@@ -182,9 +177,7 @@ func TestHistoryBinaryCompareAndWholeSnapshotRestore(t *testing.T) {
 	if !view.HasText("1 added · 2 modified · 1 removed") {
 		t.Fatalf("missing comparison counts: %q", view.Texts())
 	}
-	if err := view.Click("Diff"); err != nil {
-		t.Fatal(err)
-	}
+	clickWithScroll(t, view, "Diff")
 	waitDone(t, a.hist.done, "binary diff")
 	view.Frame()
 	if !view.HasText("Binary content") {
@@ -288,7 +281,8 @@ func TestHistoryKeyboardNavigation(t *testing.T) {
 	seedHistory(t, a, func() {})
 	a.start()
 	waitDone(t, a.startupDone, "connection")
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
+	view.Resize(1000, 1200)
 	found := false
 	for range 8 {
 		if view.Focused("History") {

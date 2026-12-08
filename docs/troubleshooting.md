@@ -61,7 +61,7 @@ Only files in the selected folder are uploaded. The automatic loop reads listing
 
 | Platform | Build | Native runtime |
 | --- | --- | --- |
-| Linux x86_64 / arm64 | verified | verified with GTK/Xvfb |
+| Linux x86_64 / arm64 | verified | headless tests; native GTK4 smoke in CI |
 | macOS arm64 / x86_64 | cross-build verified in CI | pending a real Mac |
 | Windows x86_64 / arm64 | cross-build verified in CI | pending a real Windows machine |
 

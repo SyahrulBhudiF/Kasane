@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
@@ -37,7 +36,7 @@ func BenchmarkFolderFrame(b *testing.B) {
 	for i := 0; i < folderPageSize; i++ {
 		a.browser.entries = append(a.browser.entries, folderEntry{name: fmt.Sprintf("photo-%02d.jpg", i)})
 	}
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		view.Frame()
@@ -55,7 +54,7 @@ func BenchmarkOverviewFrame(b *testing.B) {
 	for i := 0; i < 5; i++ {
 		a.activities = append(a.activities, activity{text: fmt.Sprintf("Uploaded photo-%02d.jpg", i)})
 	}
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -71,7 +70,7 @@ func BenchmarkSettingsFrame(b *testing.B) {
 	a.status = statusConnected
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.screen = screenSettings
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

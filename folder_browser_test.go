@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 )
 
@@ -21,7 +20,7 @@ func TestFolderBrowserShowsLocalContentsInBothViews(t *testing.T) {
 	})
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusConnected
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	click := func(label string) {
 		t.Helper()
 		view.Frame()

@@ -5,7 +5,7 @@ Windows; there is no webview and no platform-specific server.
 
 | Platform | Window backend | Credential store | Browser opener | Build | Runtime |
 | --- | --- | --- | --- | --- | --- |
-| Linux x86_64 / arm64 | GTK 3 + OpenGL | Secret Service | `xdg-open` | verified | headless tests and native Xvfb window verified |
+| Linux x86_64 / arm64 | GTK 4.14 + Vulkan/OpenGL | Secret Service | `xdg-open` | verified | headless tests; native GTK4 smoke in CI |
 | macOS arm64 / x86_64 | Cocoa | Keychain | `open` | cross-build verified | pending a real Mac |
 | Windows x86_64 / arm64 | Win32 | Credential Manager | `rundll32` | cross-build verified | pending a real Windows machine |
 
@@ -20,9 +20,9 @@ gates. The packaged Linux run and the remaining gates are recorded in
 
 ### Linux
 
-- Requires GTK 3 and an OpenGL driver. `.agents/setup` installs the runtime
-  packages for orbs.
-- The optional tray requires `libayatana-appindicator3` (`libayatana-appindicator3-1` on Debian) and a desktop that shows tray icons. Settings still provides sync controls without a tray. If you hide the window and cannot see the icon, launch Kasane again to reopen the existing window.
+- Requires GTK 4.14 or later and a Vulkan or OpenGL driver. `.agents/setup`
+  installs the runtime packages for orbs.
+- The optional tray uses MyGO 1.0's D-Bus tray host; it needs a desktop that shows tray icons. Settings still provides sync controls without a tray. If you hide the window and cannot see the icon, launch Kasane again to reopen the existing window.
 - The keyring needs a running Secret Service (GNOME Keyring, KWallet, or an
   equivalent). Headless sessions may not provide one; Kasane shows the keyring
   error and does not write a plaintext token.

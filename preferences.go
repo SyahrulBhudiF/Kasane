@@ -75,6 +75,9 @@ func normalizeTheme(theme string) string {
 }
 
 func (a *app) applyThemeSource() {
+	if a.win == nil {
+		return
+	}
 	switch a.theme {
 	case "light":
 		mygo.Theme.SetSource(mygo.ThemeLight)
@@ -90,11 +93,10 @@ func (a *app) setTheme(theme string) {
 	a.theme = theme
 	a.themeErr = ""
 	a.applyThemeSource()
+	a.applyTheme()
 	if err := savePreferences(preferencesPath(a.configPath), preferences{Theme: theme}); err != nil {
 		a.themeErr = "Couldn’t save the appearance setting."
 		a.logError("preferences", err)
 	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.postSyncUI()
 }

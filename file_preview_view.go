@@ -6,104 +6,130 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
-func (a *app) filePreviewModal(c *ui.Context, t palette) {
+func (a *app) filePreviewModal(t palette) {
 	p := &a.preview
-	ui.Column(c).Width(820).MaxWidthPercent(92).Gap(t.gapM).Children(func() {
-		modalHeader(c, t, p.name, "")
+	// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(820), s.MaxWidth(s.Percent(92)), s.Gap(t.gapM)).Children(func() {
+		modalHeader(t, p.name, "")
 		if p.loading {
-			progressRow(c, t, "Reading file…")
+			progressRow(t, "Reading file…")
 			return
 		}
 		if p.err != "" {
-			errorBanner(c, t, p.err)
+			errorBanner(t, p.err)
 		}
 		if p.notice != "" {
-			helperText(c, t, p.notice)
+			helperText(t, p.notice)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if p.renaming {
-			ui.Row(c).FillWidth().Gap(t.gapS).AlignItems(ui.End).Children(func() {
-				ui.TextInput(c, &p.newName).Label("File name").FillWidth().Grow(1).Disabled(p.renamingBusy)
-				if ui.PrimaryButton(c, "Save name").Disabled(p.renamingBusy || p.saving || p.deleting || strings.TrimSpace(p.newName) == "").Clicked() {
+			// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapS), s.Align(s.End)).Children(func() {
+				ui.TextInput(p.nameSig).Label("File name").Style(s.Width(s.Fill), s.Grow(1)).Disabled(p.renamingBusy)
+				ui.PrimaryButton("Save name").Disabled(func() bool {
+					return p.renamingBusy || p.saving || p.deleting || strings.TrimSpace(p.nameSig.Get()) == ""
+				}).OnClick(func() {
 					a.renameFilePreview()
-				}
-				if ui.Button(c, "Cancel").Disabled(p.renamingBusy).Clicked() {
+				})
+				ui.Button("Cancel").Disabled(p.renamingBusy).OnClick(func() {
 					p.renaming = false
-				}
+					a.postSyncUI()
+				})
 			})
 			if p.renamingBusy {
-				progressRow(c, t, "Renaming the file and its Drive copy…")
+				progressRow(t, "Renaming the file and its Drive copy…")
 			}
 		}
-		ui.Row(c).FillWidth().Gap(t.gapL).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.gapM).Children(func() {
+		// TODO(mygo 1.0): .Gap(t.gapL) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapL), s.Align(s.Start)).Children(func() {
+			// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.gapM)).Children(func() {
+				// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				switch p.kind {
 				case previewText:
-					ui.TextArea(c, &p.draft).Label("File contents").FillWidth().Height(300).Disabled(p.saving)
-					helperText(c, t, "Saving changes writes the local file. Kasane won’t replace an existing Drive copy automatically.")
+					ui.TextArea(p.draftSig).Label("File contents").Style(s.Width(s.Fill), s.Height(300)).Disabled(p.saving)
+					helperText(t, "Saving changes writes the local file. Kasane won’t replace an existing Drive copy automatically.")
 				case previewImage:
 					if p.image != nil {
-						ui.Image(c, p.image).MaxWidthPercent(100).MaxHeight(360).Fit(ui.Contain).Radius(t.radius)
+						// TODO(mygo 1.0): .Radius(t.radius) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Radius(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+						ui.Image(p.image).Fit(ui.Contain).Style(s.MaxWidth(s.Percent(100)), s.MaxHeight(360), s.Radius(t.radius))
 					}
 				default:
-					helperText(c, t, "Preview isn’t available for this file type. Open it in your default app instead.")
+					helperText(t, "Preview isn’t available for this file type. Open it in your default app instead.")
 				}
 			})
-			ui.Column(c).Width(230).Shrink(0).Gap(t.gapS).Children(func() {
-				property(c, t, "Name", p.name)
-				property(c, t, "Type", fileTypeLabel(p.name))
-				property(c, t, "Size", formatBytes(p.size))
+			// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Column().Style(s.Width(230), s.NoShrink(true), s.Gap(t.gapS)).Children(func() {
+				property(t, "Name", p.name)
+				property(t, "Type", fileTypeLabel(p.name))
+				property(t, "Size", formatBytes(p.size))
 				if !p.modTime.IsZero() {
-					property(c, t, "Modified", p.modTime.Local().Format("2 Jan 2006, 15:04"))
+					property(t, "Modified", p.modTime.Local().Format("2 Jan 2006, 15:04"))
 				}
-				property(c, t, "Folder", folderDisplayName(p.root))
-				property(c, t, "Location", fileLocation(p.rel))
-				property(c, t, "Sync", a.previewSyncLabel(p.root))
+				property(t, "Folder", folderDisplayName(p.root))
+				property(t, "Location", fileLocation(p.rel))
+				property(t, "Sync", a.previewSyncLabel(p.root))
 			})
 		})
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if p.confirmDelete {
-			statusCard(c, t, toneDanger, "!", "Move this file to Trash?",
+			statusCard(t, toneDanger, "!", "Move this file to Trash?",
 				"The Drive copy is left untouched. You can restore the local file from the system Trash.", func() {
-					if ui.PrimaryButton(c, "Move to Trash").Disabled(p.deleting).Clicked() {
+					ui.PrimaryButton("Move to Trash").Disabled(p.deleting).OnClick(func() {
 						a.deleteFilePreview()
-					}
-					if ui.Button(c, "Cancel").Disabled(p.deleting).Clicked() {
+					})
+					// TODO(mygo 1.0): this handler changes p.confirmDelete, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+					ui.Button("Cancel").Disabled(p.deleting).OnClick(func() {
 						p.confirmDelete = false
-					}
+					})
 				})
 		}
-		actionRow(c, t, func() {
+		actionRow(t, func() {
+			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			if p.kind == previewText {
-				if ui.PrimaryButton(c, "Save changes").Disabled(p.renamingBusy || p.saving || p.draft == p.content).Clicked() {
+				ui.PrimaryButton("Save changes").Disabled(func() bool {
+					return p.renamingBusy || p.saving || p.draftSig.Get() == p.content
+				}).OnClick(func() {
 					a.saveFilePreview()
-				}
-				if ui.Button(c, "Revert").Disabled(p.renamingBusy || p.saving || p.draft == p.content).Clicked() {
-					p.draft = p.content
-				}
+				})
+				ui.Button("Revert").Disabled(func() bool {
+					return p.renamingBusy || p.saving || p.draftSig.Get() == p.content
+				}).OnClick(func() {
+					p.draftSig.Set(p.content)
+				})
 			}
-			if ui.Button(c, "Open in default app").Clicked() {
+			ui.Button("Open in default app").OnClick(func() {
 				a.openPreviewFile()
+			})
+			if !p.renaming {
+				ui.Button("Edit name").Disabled(p.renamingBusy || p.saving || p.deleting).OnClick(func() {
+					a.beginRenamePreview()
+				})
 			}
-			if !p.renaming && ui.Button(c, "Edit name").Disabled(p.renamingBusy || p.saving || p.deleting).Clicked() {
-				a.beginRenamePreview()
-			}
-			if ui.Button(c, "Move to Trash").Disabled(p.renamingBusy || p.deleting).Clicked() {
+			ui.Button("Move to Trash").Disabled(p.renamingBusy || p.deleting).OnClick(func() {
 				p.confirmDelete = true
-			}
-			if ui.Button(c, "Close").Disabled(p.renamingBusy).Clicked() {
-				p.open = false
-			}
+				a.postSyncUI()
+			})
+			ui.Button("Close").Disabled(p.renamingBusy).OnClick(func() {
+				a.ui.previewOpen.Set(false)
+			})
 		})
 	})
 }
 
-func property(c *ui.Context, t palette, label, value string) {
-	ui.Column(c).Gap(2).Children(func() {
-		ui.Text(c, label).FontSize(t.micro).TextColor(t.muted)
-		ui.Text(c, value).FontSize(t.small).TextColor(t.ink).Wrap()
+func property(t palette, label, value string) {
+	ui.Column().Style(s.Gap(2)).Children(func() {
+		// TODO(mygo 1.0): .FontSize(t.micro) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(label).Style(s.FontSize(t.micro), s.TextColor(t.muted))
+		// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+		ui.Text(value).Style(s.FontSize(t.small), s.TextColor(t.ink))
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
@@ -20,6 +21,7 @@ type folderSetup struct {
 	pair                   *folderPair
 	open, picking          bool
 	path, include, exclude string
+	includeSig, excludeSig *ui.Signal[string]
 	plan                   *ksync.NewFilePreview
 	applying               bool
 	resolving              bool
@@ -226,7 +228,11 @@ func (a *app) runFolder(run folderRun) {
 	} else if local.ID != ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)) {
 		local = ksync.RootConfig{ID: ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)), Path: s.path}
 	}
-	local.Rules = ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}
+	include, exclude := s.include, s.exclude
+	if s.includeSig != nil {
+		include, exclude = s.includeSig.Get(), s.excludeSig.Get()
+	}
+	local.Rules = ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}
 	journal := ksync.NewFileStore(filepath.Join(profile, "sync", string(local.ID)+".json"))
 	if err := local.Rules.Validate(); err != nil {
 		s.plan, s.err = nil, "Check the folder rules: "+err.Error()
@@ -251,7 +257,7 @@ func (a *app) runFolder(run folderRun) {
 		if s.pair != nil {
 			s.pair.root = local
 		} else {
-			a.synced = syncedFolder{path: s.path, include: s.include, exclude: s.exclude, pairID: string(local.ID), direction: local.Direction}
+			a.synced = syncedFolder{path: s.path, include: include, exclude: exclude, pairID: string(local.ID), direction: local.Direction}
 		}
 	}
 	if !apply || run.resume {
@@ -275,6 +281,7 @@ func (a *app) runFolder(run folderRun) {
 	} else if apply && !resolve {
 		s.total = len(approved.Actions)
 	}
+	a.postSyncUI()
 	go func() {
 		defer cancel()
 		defer close(done)
@@ -398,6 +405,7 @@ func (a *app) toggleFolderPause() {
 func (a *app) closeFolderSetup() {
 	s := &a.folder
 	s.open = false
+	a.postSyncUI()
 	if s.cancel != nil {
 		s.cancel()
 		return

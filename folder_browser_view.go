@@ -6,40 +6,43 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
 const folderPageSize = 48
 
-func (a *app) folderLibrary(c *ui.Context, t palette) {
-	pageHeader(c, t, "Folders", "Open a synced folder to see the files on this device.")
+func (a *app) folderLibrary(t palette) {
+	pageHeader(t, "Folders", "Open a synced folder to see the files on this device.")
 	if a.matchesDriveFolder() {
-		a.addFolderButton(c)
+		a.addFolderButton()
 	}
 	if a.synced.path == "" && len(a.extraPairs) == 0 {
 		if a.status == statusConnected {
-			a.folderCard(c, t)
+			a.folderCard(t)
 		} else {
-			emptyState(c, t, "No synced folders yet", "Connect Google Drive on Overview to choose your first folder.")
+			emptyState(t, "No synced folders yet", "Connect Google Drive on Overview to choose your first folder.")
 		}
 		return
 	}
-	a.browserToolbar(c, t, "Synced folders")
-	a.browserItems(c, t, true, func() {
+	a.browserToolbar(t, "Synced folders")
+	a.browserItems(t, true, func() {
 		if path := a.synced.path; path != "" {
 			detail := "On this device"
 			if a.matchesDriveFolder() {
 				detail = driveFolderLabel(folderDisplayName(path), a.cfg.RootName)
 			}
-			if a.browserItem(c.Key(path), t, folderDisplayName(path), detail, true, true) {
+			a.browserItem(t, folderDisplayName(path), detail, true, func() {
 				a.browseFolder(path, nil)
-			}
+			})
 		}
 		for _, pair := range a.extraPairs {
+			pair := pair
 			name := folderDisplayName(pair.root.Path)
-			if a.browserItem(c.Key(pair.root.ID), t, name, driveFolderLabel(name, pair.root.RemoteName), true, true) {
+			a.browserItem(t, name, driveFolderLabel(name, pair.root.RemoteName), true, func() {
 				a.browseFolder(pair.root.Path, pair)
-			}
+			})
 		}
 	})
 }
@@ -51,14 +54,17 @@ func driveFolderLabel(local, remote string) string {
 	return "Google Drive / " + remote
 }
 
-func (a *app) folderContents(c *ui.Context, t palette) {
+func (a *app) folderContents(t palette) {
 	b := &a.browser
-	actionRow(c, t, func() {
-		if ui.Button(c, "All folders").Clicked() {
+	actionRow(t, func() {
+		ui.Button("All folders").OnClick(func() {
 			a.closeBrowser()
-		}
-		if b.root != "" && b.rel != "." && ui.Button(c, "Up one level").Clicked() {
-			a.readFolder(filepath.Dir(b.rel))
+			a.postSyncUI()
+		})
+		if b.root != "" && b.rel != "." {
+			ui.Button("Up one level").OnClick(func() {
+				a.readFolder(filepath.Dir(b.rel))
+			})
 		}
 	})
 	if b.root == "" {
@@ -70,155 +76,192 @@ func (a *app) folderContents(c *ui.Context, t palette) {
 		title = filepath.Base(b.rel)
 		location = name + "  ›  " + strings.Join(strings.Split(filepath.ToSlash(b.rel), "/"), "  ›  ")
 	}
-	pageHeader(c, t, title, location)
-	actionRow(c, t, func() {
-		if ui.Button(c, "Folder settings").Clicked() {
+	pageHeader(t, title, location)
+	actionRow(t, func() {
+		ui.Button("Folder settings").OnClick(func() {
 			b.settings = true
-		}
-		if ui.PrimaryButton(c, "Add file here").Disabled(b.adding).Clicked() {
+			a.postSyncUI()
+		})
+		ui.PrimaryButton("Add file here").Disabled(b.adding).OnClick(func() {
 			a.chooseFilesToAdd()
-		}
-		if ui.Button(c, "Refresh").Disabled(b.loading).Clicked() {
+		})
+		ui.Button("Refresh").Disabled(b.loading).OnClick(func() {
 			a.readFolder(b.rel)
-		}
+		})
 	})
 	if b.loading {
-		progressRow(c, t, "Reading folder…")
-		return
+		progressRow(t, "Reading folder…")
 	}
 	if b.err != "" {
-		errorBanner(c, t, b.err)
+		errorBanner(t, b.err)
 		return
 	}
 	if b.adding {
-		progressRow(c, t, "Adding files…")
+		progressRow(t, "Adding files…")
 	}
 	if b.addErr != "" {
-		errorBanner(c, t, b.addErr)
+		errorBanner(t, b.addErr)
 	}
-	a.browserToolbar(c, t, fmt.Sprintf("%d %s", len(b.entries), plural(len(b.entries), "item", "items")))
-	a.folderDropZone(c, t, func(dragOver bool) {
+	a.browserToolbar(t, fmt.Sprintf("%d %s", len(b.entries), plural(len(b.entries), "item", "items")))
+	a.folderDropZone(t, func() {
 		if len(b.entries) == 0 {
-			a.dropCard(c, t)
+			a.dropCard(t)
 			return
 		}
-		helperText(c, t, "Drop files here to add them to this folder.")
-		if dragOver {
-			a.dropCard(c, t)
-		}
+		helperText(t, "Drop files here to add them to this folder.")
+		ui.Show(a.ui.dragOver, func() { a.dropCard(t) })
 		start := b.page * folderPageSize
 		end := min(start+folderPageSize, len(b.entries))
-		a.browserItems(c, t, false, func() {
+		a.browserItems(t, false, func() {
 			for _, entry := range b.entries[start:end] {
-				if a.browserItem(c.Key(entry.name), t, entry.name, entry.detail, entry.dir, true) {
+				entry := entry
+				a.browserItem(t, entry.name, entry.detail, entry.dir, func() {
 					if entry.dir {
 						a.readFolder(filepath.Join(b.rel, entry.name))
 					} else {
 						a.openFilePreview(entry.name)
 					}
-				}
+				})
 			}
 		})
 		if len(b.entries) > folderPageSize {
-			actionRow(c, t, func() {
-				if ui.Button(c, "Previous").Disabled(start == 0).Clicked() {
+			actionRow(t, func() {
+				ui.Button("Previous").Disabled(start == 0).OnClick(func() {
 					b.page--
-				}
-				helperText(c, t, fmt.Sprintf("%d–%d of %d", start+1, end, len(b.entries)))
-				if ui.Button(c, "Next").Disabled(end == len(b.entries)).Clicked() {
+					a.postSyncUI()
+				})
+				helperText(t, fmt.Sprintf("%d–%d of %d", start+1, end, len(b.entries)))
+				ui.Button("Next").Disabled(end == len(b.entries)).OnClick(func() {
 					b.page++
-				}
+					a.postSyncUI()
+				})
 			})
 		}
 	})
 }
 
-func (a *app) folderDropZone(c *ui.Context, t palette, children func(bool)) {
-	zone := ui.Column(c.Key("folder-drop")).FillWidth().MinHeight(240).Gap(t.gapM)
-	zone.Children(func() { children(zone.FileDragOver()) })
-	if files := zone.DroppedFiles(); len(files) > 0 {
+func (a *app) folderDropZone(t palette, children func()) {
+	zone := ui.Column().Key("folder-drop").Style(
+		s.Width(s.Fill), s.MinHeight(240), s.Gap(t.gapM),
+		s.Dynamic(func() s.Attr {
+			if a.ui.dragOver.Get() {
+				return s.Of(s.Background(t.accentSoft), s.BorderWidth(2), s.BorderColor(t.accent))
+			}
+			return s.Attr{}
+		}))
+	zone.OnFileDragOver(func(over bool) { a.ui.dragOver.Set(over) })
+	zone.OnFileDrop(func(files []string) {
+		a.ui.dragOver.Set(false)
 		a.addFilesToFolder(files)
-	}
-	if zone.FileDragOver() {
-		zone.Background(t.accentSoft).Border(2, t.accent)
-	}
+	})
+	zone.Children(children)
 }
 
-func (a *app) dropCard(c *ui.Context, t palette) {
-	card := ui.ButtonBase(c).Role(ui.RoleButton).Label("Drop files here, or click to browse").
-		FocusRing(true).FocusRingColor(t.focus)
-	card.FillWidth().MinHeight(200).Radius(t.radius).Border(1, t.border).BorderStyle(ui.BorderDashed).
-		Column().Center().Gap(t.gapS)
+func (a *app) dropCard(t palette) {
+	card := ui.ButtonBase().Role(ui.RoleButton).Label("Drop files here, or click to browse").
+		FocusRing(true).FocusRingColor(t.focus).
+		Style(
+			s.Width(s.Fill), s.MinHeight(200), s.Radius(t.radius),
+			s.BorderWidth(1), s.BorderColor(t.border), s.BorderStyle(s.Dashed),
+			s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(t.gapS),
+			s.Background(t.card), s.Hover(s.Background(t.card)),
+			s.Dynamic(func() s.Attr {
+				if a.ui.dragOver.Get() {
+					return s.Of(s.Background(t.accentSoft), s.BorderWidth(2), s.BorderColor(t.accent))
+				}
+				return s.Attr{}
+			}))
+	card.OnFileDragOver(func(over bool) { a.ui.dragOver.Set(over) })
+	card.OnFileDrop(func(files []string) {
+		a.ui.dragOver.Set(false)
+		a.addFilesToFolder(files)
+	})
+	card.OnClick(func() { a.chooseFilesToAdd() })
 	card.Children(func() {
-		ui.Row(c).Size(52, 52).Radius(26).Center().Background(t.accentSoft).Children(func() {
-			drawIconSized(c, uploadIcon, 24)
+		ui.Row().Style(s.Width(52), s.Height(52), s.Radius(26), s.Align(s.Center), s.Justify(s.Center), s.Background(t.accentSoft)).Children(func() {
+			drawIconSized(uploadIcon, t.dark, 24)
 		})
-		ui.Text(c, "Drop files here, or click to browse").FontSize(t.sectionSize).Bold().TextColor(t.ink)
-		helperText(c, t, "Any file · up to 50 files · 250 MB total")
+		ui.Text("Drop files here, or click to browse").Style(s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
+		helperText(t, "Any file · up to 50 files · 250 MB total")
 	})
-	if card.Hovered() {
-		card.Background(t.card)
-	}
-	if card.FileDragOver() {
-		card.Border(2, t.accent).Background(t.accentSoft)
-	}
-	if card.Clicked() {
-		a.chooseFilesToAdd()
-	}
-	if files := card.DroppedFiles(); len(files) > 0 {
-		a.addFilesToFolder(files)
-	}
 }
 
-func (a *app) browserToolbar(c *ui.Context, t palette, label string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.gapS).Children(func() {
-		sectionTitle(c, t, label)
-		ui.Spacer(c)
-		ui.Row(c).Padding(3).Gap(3).Border(1, t.border).Radius(t.radius).Background(t.card).Children(func() {
+func (a *app) browserToolbar(t palette, label string) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
+		sectionTitle(t, label)
+		ui.Spacer()
+		ui.Row().Style(s.Padding(3), s.Gap(3), s.BorderWidth(1), s.BorderColor(t.border), s.Radius(t.radius), s.Background(t.card)).Children(func() {
 			grid := !a.browser.list
-			if viewModeButton(c.Key("grid"), t, gridIcon, "Grid view", grid) {
+			viewModeButton(t, gridIcon, "Grid view", grid, func() {
 				a.browser.list = false
-			}
-			if viewModeButton(c.Key("list"), t, listIcon, "List view", !grid) {
+				a.postSyncUI()
+			})
+			viewModeButton(t, listIcon, "List view", !grid, func() {
 				a.browser.list = true
-			}
+				a.postSyncUI()
+			})
 		})
 	})
 }
 
-func (a *app) browserItems(c *ui.Context, t palette, library bool, children func()) {
+func (a *app) browserItems(t palette, library bool, children func()) {
+	c := ui.Current()
 	if a.browser.list {
-		listCard(c, t, func() { ui.Column(c.Key("list-items")).FillWidth().Padding(4).Gap(2).Children(children) })
-	} else {
-		w, _ := c.Size()
-		tileWidth := float32(170)
-		if library {
-			tileWidth = 220
-		}
-		columns := max(2, min(6, int((w-244)/tileWidth)))
-		ui.Grid(c.Key("grid-items")).Columns(columns).FillWidth().Gap(t.gapM).Children(children)
+		listCard(t, func() {
+			list := ui.Column().Key("list-items").Style(s.Width(s.Fill), s.Padding(4), s.Gap(2)).Children(children)
+			a.acceptFileDrops(list)
+		})
+		return
 	}
+	tileWidth := float32(170)
+	if library {
+		tileWidth = 220
+	}
+	grid := ui.Box().Key("grid-items").Style(
+		s.Columns(func() s.TrackList {
+			w := c.Size().Get().Width
+			columns := max(2, min(6, int((w-244)/tileWidth)))
+			return s.Repeat(columns, s.Fr(1))
+		}),
+		s.Width(s.Fill), s.Gap(t.gapM)).Children(children)
+	a.acceptFileDrops(grid)
 }
 
-func (a *app) browserItem(c *ui.Context, t palette, name, detail string, folder, actionable bool) bool {
+func (a *app) acceptFileDrops(el ui.Element) {
+	el.OnFileDragOver(func(over bool) { a.ui.dragOver.Set(over) })
+	el.OnFileDrop(func(files []string) {
+		a.ui.dragOver.Set(false)
+		a.addFilesToFolder(files)
+	})
+}
+
+func (a *app) browserItem(t palette, name, detail string, folder bool, onClick func()) {
 	list := a.browser.list
 	var row ui.Element
-	if actionable {
-		row = ui.ButtonBase(c).Role(ui.RoleButton).Label(name).FocusRing(true).FocusRingColor(t.focus)
+	if onClick != nil {
+		row = ui.ButtonBase().Role(ui.RoleButton).Label(name).FocusRing(true).FocusRingColor(t.focus)
 	} else {
-		row = ui.Box(c)
+		row = ui.Box()
 	}
-	row.FillWidth().MinWidth(0).Radius(t.radius).Padding(12).Gap(t.gapS).Tooltip(name)
+	style := []s.Attr{
+		s.Width(s.Fill), s.MinWidth(0), s.Radius(t.radius), s.Padding(12), s.Gap(t.gapS),
+		s.Background(t.card), s.Hover(s.Background(t.accentSoft)),
+	}
 	if list {
-		row.Row().Padding(8, 12).AlignItems(ui.Center).Justify(ui.Start)
+		style = append(style, s.Direction(s.Horizontal), s.Padding(8, 12), s.Align(s.Center), s.Justify(s.Start))
 	} else {
-		row.Column().MinHeight(124).AlignItems(ui.Start).Justify(ui.Center).Border(1, t.border)
+		style = append(style, s.Direction(s.Vertical), s.MinHeight(124), s.Align(s.Start), s.Justify(s.Center),
+			s.BorderWidth(1), s.BorderColor(t.border))
 	}
-	if actionable && row.Hovered() {
-		row.Background(t.accentSoft)
-	} else {
-		row.Background(t.card)
+	row.Style(style...).Tooltip(name)
+	if onClick != nil {
+		row.OnClick(onClick)
 	}
+	row.OnFileDragOver(func(over bool) { a.ui.dragOver.Set(over) })
+	row.OnFileDrop(func(files []string) {
+		a.ui.dragOver.Set(false)
+		a.addFilesToFolder(files)
+	})
 	row.Children(func() {
 		icon, size := fileGlyph, float32(40)
 		if folder {
@@ -227,21 +270,23 @@ func (a *app) browserItem(c *ui.Context, t palette, name, detail string, folder,
 		if list {
 			size = 26
 		}
-		ui.Image(c, icon).Size(size, size).Shrink(0)
-		label := ui.Text(c, name).FontSize(t.body).Bold().TextColor(t.ink).MinWidth(0).Ellipsis("…")
-		meta := ui.Text(c, detail).FontSize(t.micro).TextColor(t.muted).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Image(icon).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+		labelStyle := []s.Attr{s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink), s.MinWidth(0), s.Ellipsis("…")}
+		metaStyle := []s.Attr{s.FontSize(t.micro), s.TextColor(t.muted), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")}
 		if list {
-			label.Grow(1).SingleLine()
-			meta.Width(160)
+			labelStyle = append(labelStyle, s.Grow(1), s.SingleLine(true))
+			metaStyle = append(metaStyle, s.Width(160))
 		} else {
-			label.FillWidth().Wrap().MaxLines(2)
-			meta.FillWidth()
+			labelStyle = append(labelStyle, s.Width(s.Fill), s.Wrap(true), s.MaxLines(2))
+			metaStyle = append(metaStyle, s.Width(s.Fill))
 		}
+		ui.Text(name).Style(labelStyle...)
+		ui.Text(detail).Style(metaStyle...)
 	})
-	return actionable && row.Clicked()
 }
 
-func (a *app) folderSettings(c *ui.Context, t palette) {
+func (a *app) folderSettings(t palette) {
+	c := ui.Current()
 	b := &a.browser
 	pair, path := b.pair, b.root
 	linked, remoteID, remoteName := a.matchesDriveFolder() && a.synced.path == path, a.cfg.RootID, a.cfg.RootName
@@ -258,62 +303,70 @@ func (a *app) folderSettings(c *ui.Context, t palette) {
 	if pair != nil {
 		disabled = pair.root.Disabled
 	}
-	ui.Column(c).Width(460).Gap(t.gapM).Children(func() {
-		modalHeader(c, t, "Folder settings", folderDisplayName(path))
-		ui.Row(c).AlignItems(ui.Center).Gap(t.gapS).Children(func() {
-			statusPill(c, t, tone, status)
+	ui.Column().Style(s.Width(460), s.Gap(t.gapM)).Children(func() {
+		modalHeader(t, "Folder settings", folderDisplayName(path))
+		ui.Row().Style(s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
+			statusPill(t, tone, status)
 			if linked {
-				helperText(c, t, "Google Drive / "+remoteName)
+				helperText(t, "Google Drive / "+remoteName)
 			}
 		})
-		if linked {
-			if !a.manualPreview && directionPicker(c, t, &direction, a.folder.busy() || a.folder.open) {
+		if linked && !a.manualPreview {
+			directionSig := ui.NewSignal(direction)
+			directionPicker(t, directionSig, a.folder.busy() || a.folder.open, func(direction ksync.Direction) {
 				a.changeDirection(direction, pair)
-			}
+			})
 		}
 		if a.directionErr != "" {
-			errorBanner(c, t, a.directionErr)
+			errorBanner(t, a.directionErr)
 		}
 		if a.openFolderErr != "" {
-			errorBanner(c, t, a.openFolderErr)
+			errorBanner(t, a.openFolderErr)
 		}
-		ui.Grid(c).Columns(2).FillWidth().Gap(t.gapS).Children(func() {
-			if ui.Button(c, "Open in file manager").FillWidth().Clicked() {
+		ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.Width(s.Fill), s.Gap(t.gapS)).Children(func() {
+			ui.Button("Open in file manager").Style(s.Width(s.Fill)).OnClick(func() {
 				go a.openLocalFolder(path)
+			})
+			if linked {
+				ui.Button("Open in Drive").Style(s.Width(s.Fill)).OnClick(func() {
+					c.OpenURL("https://drive.google.com/drive/folders/" + url.PathEscape(remoteID))
+				})
 			}
-			if linked && ui.Button(c, "Open in Drive").FillWidth().Clicked() {
-				c.OpenURL("https://drive.google.com/drive/folders/" + url.PathEscape(remoteID))
-			}
-			if ui.Button(c, "Folder history").FillWidth().Clicked() {
+			ui.Button("Folder history").Style(s.Width(s.Fill)).OnClick(func() {
 				b.settings = false
 				a.showPairHistory(pair)
+			})
+			if linked {
+				ui.Button("Review changes").Style(s.Width(s.Fill)).Disabled(a.folder.busy() || a.folder.open).OnClick(func() {
+					b.settings = false
+					if pair != nil {
+						a.reviewExtraPair(pair)
+					} else {
+						a.openManualReview()
+					}
+				})
 			}
-			if linked && ui.Button(c, "Review changes").FillWidth().Disabled(a.folder.busy() || a.folder.open).Clicked() {
-				b.settings = false
-				if pair != nil {
-					a.reviewExtraPair(pair)
-				} else {
-					a.openManualReview()
-				}
-			}
-			if pair == nil && a.status == statusConnected && ui.Button(c, "Change folder").FillWidth().Disabled(a.folder.busy()).Clicked() {
-				a.closeBrowser()
-				a.chooseLocalFolder()
+			if pair == nil && a.status == statusConnected {
+				ui.Button("Change folder").Style(s.Width(s.Fill)).Disabled(a.folder.busy()).OnClick(func() {
+					a.closeBrowser()
+					a.chooseLocalFolder()
+				})
 			}
 			label := "Turn off sync"
 			if disabled {
 				label = "Turn on sync"
 			}
-			if ui.Button(c, label).FillWidth().Disabled(a.folder.busy()).Clicked() {
+			ui.Button(label).Style(s.Width(s.Fill)).Disabled(a.folder.busy()).OnClick(func() {
 				a.setPairSync(pair, disabled)
-			}
-			if ui.PrimaryButton(c, "Done").FillWidth().Clicked() {
+			})
+			ui.PrimaryButton("Done").Style(s.Width(s.Fill)).OnClick(func() {
 				b.settings = false
-			}
+				a.postSyncUI()
+			})
 		})
-		helperText(c, t, "Turning sync off keeps the local folder and history. It does not delete files.")
+		helperText(t, "Turning sync off keeps the local folder and history. It does not delete files.")
 		if a.syncErr != "" {
-			errorBanner(c, t, a.syncErr)
+			errorBanner(t, a.syncErr)
 		}
 	})
 }

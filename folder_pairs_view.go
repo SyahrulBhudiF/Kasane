@@ -3,49 +3,58 @@ package main
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
-func directionPicker(c *ui.Context, t palette, direction *ksync.Direction, disabled bool) bool {
+func directionPicker(t palette, direction *ui.Signal[ksync.Direction], disabled bool, onChange func(ksync.Direction)) {
 	labels := []string{"Both ways", "Computer to Google Drive", "Google Drive to computer"}
 	directions := []ksync.Direction{ksync.TwoWay, ksync.UploadOnly, ksync.DownloadOnly}
 	selected := labels[0]
 	for i, value := range directions {
-		if value == *direction {
+		if value == direction.Peek() {
 			selected = labels[i]
 		}
 	}
-	helperText(c, t, "Sync direction")
-	ui.Select(c, &selected, labels).Label("Sync direction").FillWidth().Disabled(disabled)
-	for i, label := range labels {
-		if selected == label && directions[i] != *direction {
-			*direction = directions[i]
-			return true
+	choice := ui.NewSignal(selected)
+	helperText(t, "Sync direction")
+	ui.Select(choice, labels).Label("Sync direction").Style(s.Width(s.Fill)).Disabled(disabled)
+	ui.Watch(choice.Get, func(label, prev string) {
+		if label == prev {
+			return
 		}
-	}
-	return false
+		for i, candidate := range labels {
+			if candidate == label {
+				direction.Set(directions[i])
+				onChange(directions[i])
+				return
+			}
+		}
+	})
 }
 
-func (a *app) addFolderButton(c *ui.Context) {
+func (a *app) addFolderButton() {
 	_, supported := a.connector.(driveFolderConnector)
-	if ui.PrimaryButton(c, "Add another folder").AlignSelf(ui.Start).
-		Disabled(!supported || a.addPair.busy || a.addPair.open || a.folder.busy() || a.folder.open).Clicked() {
+	ui.PrimaryButton("Add another folder").Style(s.AlignSelf(s.Start)).
+		Disabled(!supported || a.addPair.busy || a.addPair.open || a.folder.busy() || a.folder.open).OnClick(func() {
 		a.pickExtraFolder()
-	}
+	})
 }
 
-func (a *app) addPairModal(c *ui.Context, t palette) {
+func (a *app) addPairModal(t palette) {
 	d := &a.addPair
-	ui.Column(c).Width(480).Gap(t.gapM).Children(func() {
-		modalHeader(c, t, "Add a synced folder", "Choose where files from "+folderDisplayName(d.path)+" go in Google Drive.")
+	// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+	ui.Column().Style(s.Width(480), s.Gap(t.gapM)).Children(func() {
+		modalHeader(t, "Add a synced folder", "Choose where files from "+folderDisplayName(d.path)+" go in Google Drive.")
 		if d.err != "" {
-			errorBanner(c, t, d.err)
+			errorBanner(t, d.err)
 		}
+		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.path != "" {
 			if d.busy {
-				progressRow(c, t, "Working with Google Drive…")
+				progressRow(t, "Working with Google Drive…")
 			}
 			var folders []storage.Root
 			for _, folder := range d.folders {
@@ -53,21 +62,27 @@ func (a *app) addPairModal(c *ui.Context, t palette) {
 					folders = append(folders, folder)
 				}
 			}
-			directionPicker(c, t, &d.direction, d.busy)
-			driveFolderChoices(c, t, folders, d.busy, a.savePair)
-			ui.Text(c, "Create a new folder").FontSize(t.small).Bold().TextColor(t.ink)
-			ui.TextInput(c, &d.name).Label("New folder name").FillWidth().Disabled(d.busy)
+			direction := ui.NewSignal(d.direction)
+			directionPicker(t, direction, d.busy, func(value ksync.Direction) {
+				d.direction = value
+			})
+			driveFolderChoices(t, folders, d.busy, a.savePair)
+			ui.Text("Create a new folder").Style(s.FontSize(t.small), s.FontWeight(s.Bold), s.TextColor(t.ink))
+			ui.TextInput(a.ui.addPairName).Label("New folder name").Style(s.Width(s.Fill)).Disabled(d.busy)
 		}
-		actionRow(c, t, func() {
+		actionRow(t, func() {
 			if d.path != "" {
-				name := strings.TrimSpace(d.name)
-				if ui.PrimaryButton(c, "Create folder and sync").Disabled(d.busy || d.uncertain || !storage.ValidName(name)).Clicked() {
-					a.createPairFolder(name)
-				}
+				ui.PrimaryButton("Create folder and sync").Disabled(func() bool {
+					return d.busy || d.uncertain || !storage.ValidName(strings.TrimSpace(a.ui.addPairName.Get()))
+				}).OnClick(func() {
+					a.createPairFolder(strings.TrimSpace(a.ui.addPairName.Get()))
+				})
 			}
-			if ui.Button(c, "Cancel").Disabled(d.busy).Clicked() {
+			ui.Button("Cancel").Disabled(d.busy).OnClick(func() {
 				a.addPair = pairDraft{}
-			}
+				a.ui.addPairName.Set("")
+				a.ui.addPairOpen.Set(false)
+			})
 		})
 	})
 }
@@ -94,22 +109,25 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 	return tone, status
 }
 
-func (a *app) extraPairCard(c *ui.Context, t palette, pair *folderPair) {
+func (a *app) extraPairCard(t palette, pair *folderPair) {
 	tone, status := a.extraPairStatus(pair)
-	listCard(c, t, func() {
-		listRow(c, t, func() {
-			ui.Row(c).FillWidth().Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-				drawIcon(c, folderIcon)
-				ui.Text(c, folderDisplayName(pair.root.Path)).Grow(1).FontSize(t.sectionSize).Bold().TextColor(t.ink).Wrap()
-				statusPill(c, t, tone, status)
+	listCard(t, func() {
+		listRow(t, func() {
+			// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+			ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+				drawIcon(folderIcon, t.dark)
+				// TODO(mygo 1.0): .FontSize(t.sectionSize) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
+				ui.Text(folderDisplayName(pair.root.Path)).Style(s.Grow(1), s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
+				statusPill(t, tone, status)
 			})
-			helperText(c, t, "Google Drive / "+pair.root.RemoteName)
+			helperText(t, "Google Drive / "+pair.root.RemoteName)
 			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" {
-				helperText(c, t, pair.auto.detail)
+				helperText(t, pair.auto.detail)
 			}
-			if ui.Button(c, "Open folder").AlignSelf(ui.Start).Clicked() {
+			ui.Button("Open folder").Style(s.AlignSelf(s.Start)).OnClick(func() {
 				a.browseFolder(pair.root.Path, pair)
-			}
+			})
 		})
 	})
 }

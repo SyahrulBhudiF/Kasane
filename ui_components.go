@@ -1,6 +1,9 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 var landscape = ui.MustParseSVG([]byte(`<svg viewBox="0 0 256 144">
 	<circle cx="169" cy="43" r="25" fill="#dba99b"/>
@@ -36,154 +39,157 @@ var fileGlyph = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
 	<path fill="none" stroke="#a89b90" stroke-width="1.3" d="M28 5v10h10M16 24h15M16 31h11"/>
 </svg>`))
 
-func viewModeButton(c *ui.Context, t palette, icon lineIcon, label string, selected bool) bool {
-	b := ui.ButtonBase(c).Role(ui.RoleButton).Label(label).AccessSelected(selected).Tooltip(label).
-		Size(34, 32).Radius(t.radius).Center().FocusRing(true).FocusRingColor(t.focus)
+func viewModeButton(t palette, icon lineIcon, label string, selected bool, onClick func()) {
+	bg := t.bg
 	if selected {
-		b.Background(t.accentSoft)
-	} else if b.Hovered() {
-		b.Background(t.bg)
+		bg = t.accentSoft
 	}
-	b.Children(func() { drawIcon(c, icon) })
-	return b.Clicked()
+	b := ui.ButtonBase().Role(ui.RoleButton).Label(label).AccessSelected(selected).Tooltip(label).
+		Style(s.Width(34), s.Height(32), s.Radius(t.radius), s.Align(s.Center), s.Justify(s.Center),
+			s.Background(bg), s.Hover(s.Background(t.bg))).
+		FocusRing(true).FocusRingColor(t.focus)
+	b.OnClick(onClick)
+	b.Children(func() { drawIcon(icon, t.dark) })
 }
 
-func drawIcon(c *ui.Context, icon lineIcon) {
-	drawIconSized(c, icon, 17)
+func drawIcon(icon lineIcon, dark bool) {
+	drawIconSized(icon, dark, 17)
 }
 
-func drawIconSized(c *ui.Context, icon lineIcon, size float32) {
+func drawIconSized(icon lineIcon, dark bool, size float32) {
 	image := icon.light
-	if c.Theme().Dark {
+	if dark {
 		image = icon.dark
 	}
-	ui.Image(c, image).Size(size, size).Shrink(0)
+	ui.Image(image).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
 
-func sidebarItem(c *ui.Context, t palette, icon lineIcon, label string, active bool) bool {
-	item := ui.ButtonBase(c).FillWidth().Radius(t.radius).Padding(8, 10).Gap(t.gapS).
-		Justify(ui.Start).AlignItems(ui.Center).Role(ui.RoleButton).Label(label).AccessSelected(active).
-		FocusRing(true).FocusRingColor(t.focus)
+func sidebarItem(t palette, icon lineIcon, label string, active bool, onClick func()) {
+	bg := s.Transparent
 	if active {
-		item.Background(t.accentSoft)
-	} else if item.Hovered() {
-		item.Background(t.card)
+		bg = t.accentSoft
 	}
+	item := ui.ButtonBase().Style(s.Width(s.Fill), s.Radius(t.radius), s.Padding(8, 10), s.Gap(t.gapS),
+		s.Justify(s.Start), s.Align(s.Center), s.Background(bg), s.Hover(s.Background(t.card))).
+		Role(ui.RoleButton).Label(label).AccessSelected(active).
+		FocusRing(true).FocusRingColor(t.focus)
+	item.OnClick(onClick)
 	item.Children(func() {
-		drawIcon(c, icon)
-		text := ui.Text(c, label).FontSize(t.small).TextColor(t.ink)
+		drawIcon(icon, t.dark)
+		weight := s.Regular
 		if active {
-			text.Bold()
+			weight = s.Bold
 		}
+		ui.Text(label).Style(s.FontSize(t.small), s.TextColor(t.ink), s.FontWeight(weight))
 	})
-	return item.Clicked()
 }
 
-func statusPill(c *ui.Context, t palette, tone statusTone, label string) {
+func statusPill(t palette, tone statusTone, label string) {
 	bg, ink := t.toneColors(tone)
-	ui.Row(c).Radius(12).Padding(4, 8).AlignItems(ui.Center).Gap(6).Background(bg).Shrink(0).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(ink)
-		ui.Text(c, label).FontSize(t.micro).TextColor(ink).SingleLine()
+	ui.Row().Style(s.Radius(12), s.Padding(4, 8), s.Align(s.Center), s.Gap(6), s.Background(bg), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(ink))
+		ui.Text(label).Style(s.FontSize(t.micro), s.TextColor(ink), s.SingleLine(true))
 	})
 }
 
-func pageHeader(c *ui.Context, t palette, title, subtitle string) {
-	ui.Column(c).Gap(5).Children(func() {
-		ui.Text(c, title).FontSize(t.headerSize).Bold().TextColor(t.ink)
-		ui.Text(c, subtitle).FontSize(t.subtitleSize).TextColor(t.muted).Wrap()
+func pageHeader(t palette, title, subtitle string) {
+	ui.Column().Style(s.Gap(5)).Children(func() {
+		ui.Text(title).Style(s.FontSize(t.headerSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
+		ui.Text(subtitle).Style(s.FontSize(t.subtitleSize), s.TextColor(t.muted))
 	})
 }
 
-func sectionTitle(c *ui.Context, t palette, title string) {
-	ui.Text(c, title).FontSize(t.sectionSize).Bold().TextColor(t.ink)
+func sectionTitle(t palette, title string) {
+	ui.Text(title).Style(s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
 }
 
-func helperText(c *ui.Context, t palette, text string) {
-	ui.Text(c, text).FontSize(t.small).TextColor(t.muted).Wrap()
+func helperText(t palette, text string) {
+	ui.Text(text).Style(s.FontSize(t.small), s.TextColor(t.muted))
 }
 
-func errorBanner(c *ui.Context, t palette, text string) {
-	ui.Row(c).FillWidth().Radius(t.radius).Padding(12).Background(t.dangerBg).Children(func() {
-		ui.Text(c, text).FontSize(t.small).TextColor(t.dangerInk).Wrap()
+func errorBanner(t palette, text string) {
+	ui.Row().Style(s.Width(s.Fill), s.Radius(t.radius), s.Padding(12), s.Background(t.dangerBg)).Children(func() {
+		ui.Text(text).Style(s.FontSize(t.small), s.TextColor(t.dangerInk))
 	})
 }
 
-func statusCard(c *ui.Context, t palette, tone statusTone, symbol, title, detail string, actions func()) {
+func statusCard(t palette, tone statusTone, symbol, title, detail string, actions func()) {
 	bg, iconInk := t.toneColors(tone)
-	ui.Row(c).FillWidth().Radius(t.radius).Border(1, t.border).Padding(t.gapM).Gap(t.gapM).AlignItems(ui.Start).Background(bg).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border),
+		s.Padding(t.gapM), s.Gap(t.gapM), s.Align(s.Start), s.Background(bg)).Children(func() {
 		if symbol != "" {
-			iconCircle(c, t, iconInk, symbol)
+			iconCircle(t, iconInk, symbol)
 		}
-		ui.Column(c).Grow(1).Gap(6).Children(func() {
-			ui.Text(c, title).FontSize(t.sectionSize).Bold().TextColor(t.ink).Wrap()
+		ui.Column().Style(s.Grow(1), s.Gap(6)).Children(func() {
+			ui.Text(title).Style(s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
 			if detail != "" {
-				ui.Text(c, detail).FontSize(t.body).TextColor(t.muted).Wrap()
+				ui.Text(detail).Style(s.FontSize(t.body), s.TextColor(t.muted))
 			}
 			if actions != nil {
-				ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(actions)
+				ui.Row().Style(s.Gap(t.gapS), s.Align(s.Center)).Children(actions)
 			}
 		})
 	})
 }
 
-func emptyState(c *ui.Context, t palette, title, description string) {
-	ui.Column(c).Gap(t.gapM).Children(func() {
-		sectionTitle(c, t, title)
-		listCard(c, t, func() {
-			listRow(c, t, func() {
-				ui.Text(c, description).FontSize(15).TextColor(t.muted).Wrap()
+func emptyState(t palette, title, description string) {
+	ui.Column().Style(s.Gap(t.gapM)).Children(func() {
+		sectionTitle(t, title)
+		listCard(t, func() {
+			listRow(t, func() {
+				ui.Text(description).Style(s.FontSize(15), s.TextColor(t.muted))
 			})
 		})
 	})
 }
 
-func modalHeader(c *ui.Context, t palette, title, subtitle string) {
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(24).Bold().TextColor(t.ink).Wrap()
+func modalHeader(t palette, title, subtitle string) {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Text(title).Style(s.FontSize(24), s.FontWeight(s.Bold), s.TextColor(t.ink))
 		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(t.body).TextColor(t.muted).Wrap()
+			ui.Text(subtitle).Style(s.FontSize(t.body), s.TextColor(t.muted))
 		}
 	})
 }
 
-func actionRow(c *ui.Context, t palette, actions func()) {
-	ui.Row(c).Gap(t.gapS).Children(actions)
+func actionRow(t palette, actions func()) {
+	ui.Row().Style(s.Gap(t.gapS)).Children(actions)
 }
 
-func versionSummary(c *ui.Context, t palette, label, detail string) {
-	ui.Column(c).Basis(0).Grow(1).Gap(4).Padding(8).Radius(t.radius).Background(t.bg).Children(func() {
-		ui.Text(c, label).FontSize(t.small).Bold().TextColor(t.ink).Wrap()
-		helperText(c, t, detail)
+func versionSummary(t palette, label, detail string) {
+	ui.Column().Style(s.Basis(0), s.Grow(1), s.Gap(4), s.Padding(8), s.Radius(t.radius), s.Background(t.bg)).Children(func() {
+		ui.Text(label).Style(s.FontSize(t.small), s.FontWeight(s.Bold), s.TextColor(t.ink))
+		helperText(t, detail)
 	})
 }
 
-func listCard(c *ui.Context, t palette, children func()) {
-	ui.Column(c).FillWidth().Radius(t.radius).Border(1, t.border).Background(t.card).Children(children)
+func listCard(t palette, children func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border), s.Background(t.card)).Children(children)
 }
 
-func listRow(c *ui.Context, t palette, children func()) {
-	ui.Column(c).FillWidth().Padding(12, 16).Gap(t.gapS).Children(children)
+func listRow(t palette, children func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(t.gapS)).Children(children)
 }
 
-func divider(c *ui.Context, t palette) {
-	ui.Row(c).FillWidth().Height(1).Background(t.border)
+func divider(t palette) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(1), s.Background(t.border))
 }
 
-func iconCircle(c *ui.Context, t palette, ink ui.Color, symbol string) {
-	ui.Row(c).Width(38).Height(38).Radius(19).Center().Background(t.iconBg).Children(func() {
-		ui.Text(c, symbol).FontSize(21).Bold().TextColor(ink)
+func iconCircle(t palette, ink s.Color, symbol string) {
+	ui.Row().Style(s.Width(38), s.Height(38), s.Radius(19), s.Align(s.Center), s.Justify(s.Center), s.Background(t.iconBg)).Children(func() {
+		ui.Text(symbol).Style(s.FontSize(21), s.FontWeight(s.Bold), s.TextColor(ink))
 	})
 }
 
 // syncedFolderCard keeps the full path and its actions on separate lines so a
 // long path wraps without squeezing the buttons.
-func syncedFolderCard(c *ui.Context, t palette, path string, actions func()) {
-	statusCard(c, t, toneSuccess, "✓", "Synced folder", path, actions)
+func syncedFolderCard(t palette, path string, actions func()) {
+	statusCard(t, toneSuccess, "✓", "Synced folder", path, actions)
 }
 
-func progressRow(c *ui.Context, t palette, label string) {
-	ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c).Width(18).Height(18)
-		ui.Text(c, label).FontSize(t.body).TextColor(t.muted).Wrap()
+func progressRow(t palette, label string) {
+	ui.Row().Style(s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+		ui.Spinner().Style(s.Width(18), s.Height(18))
+		ui.Text(label).Style(s.FontSize(t.body), s.TextColor(t.muted))
 	})
 }

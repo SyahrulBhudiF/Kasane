@@ -38,6 +38,7 @@ func (a *app) browseFolder(path string, pair *folderPair) {
 func (a *app) closeBrowser() {
 	b := &a.browser
 	*b = folderBrowser{list: b.list, request: b.request + 1}
+	a.postSyncUI()
 }
 
 func (a *app) readFolder(rel string) {

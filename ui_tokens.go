@@ -1,60 +1,68 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 var (
 	// The brand swatch is lighter; button fill needs contrast with white text.
-	lightAccent        = ui.Hex("#9c4f40")
-	lightAccentHover   = ui.Hex("#8d4437")
-	lightAccentPressed = ui.Hex("#7d3b30")
-	darkAccent         = ui.Hex("#e0a196")
-	darkAccentHover    = ui.Hex("#e8b3a9")
-	darkAccentPressed  = ui.Hex("#d18f84")
-	lightAccentText    = ui.Hex("#ffffff")
-	darkAccentText     = ui.Hex("#1b1412")
+	lightAccent        = s.Hex("#9c4f40")
+	lightAccentHover   = s.Hex("#8d4437")
+	lightAccentPressed = s.Hex("#7d3b30")
+	darkAccent         = s.Hex("#e0a196")
+	darkAccentHover    = s.Hex("#e8b3a9")
+	darkAccentPressed  = s.Hex("#d18f84")
+	lightAccentText    = s.Hex("#ffffff")
+	darkAccentText     = s.Hex("#1b1412")
 
-	lightBg         = ui.Hex("#f8f6f3")
-	lightSidebar    = ui.Hex("#efece8")
-	lightCard       = ui.Hex("#ffffff")
-	lightIconBg     = ui.Hex("#ffffff88")
-	lightBorder     = ui.Hex("#e2ddd7")
-	lightInk        = ui.Hex("#292724")
-	lightMuted      = ui.Hex("#655e57")
-	lightAccentSoft = ui.Hex("#eedbd5")
-	lightSuccessBg  = ui.Hex("#e8eee4")
-	lightSuccessInk = ui.Hex("#476240")
-	lightWarningBg  = ui.Hex("#f4ebdb")
-	lightWarningInk = ui.Hex("#775520")
-	lightDangerBg   = ui.Hex("#f7e7e4")
-	lightDangerInk  = ui.Hex("#8b3a30")
+	lightBg         = s.Hex("#f8f6f3")
+	lightSidebar    = s.Hex("#efece8")
+	lightCard       = s.Hex("#ffffff")
+	lightIconBg     = s.Hex("#ffffff88")
+	lightBorder     = s.Hex("#e2ddd7")
+	lightInk        = s.Hex("#292724")
+	lightMuted      = s.Hex("#655e57")
+	lightAccentSoft = s.Hex("#eedbd5")
+	lightSuccessBg  = s.Hex("#e8eee4")
+	lightSuccessInk = s.Hex("#476240")
+	lightWarningBg  = s.Hex("#f4ebdb")
+	lightWarningInk = s.Hex("#775520")
+	lightDangerBg   = s.Hex("#f7e7e4")
+	lightDangerInk  = s.Hex("#8b3a30")
 
-	darkBg         = ui.Hex("#171514")
-	darkSidebar    = ui.Hex("#1f1c1a")
-	darkCard       = ui.Hex("#262220")
-	darkIconBg     = ui.Hex("#ffffff14")
-	darkBorder     = ui.Hex("#3b3430")
-	darkInk        = ui.Hex("#f4eeea")
-	darkMuted      = ui.Hex("#b8aaa2")
-	darkAccentSoft = ui.Hex("#3a2623")
-	darkSuccessBg  = ui.Hex("#1f2b20")
-	darkSuccessInk = ui.Hex("#b6d4ae")
-	darkWarningBg  = ui.Hex("#2e2718")
-	darkWarningInk = ui.Hex("#e8c37c")
-	darkDangerBg   = ui.Hex("#331f1c")
-	darkDangerInk  = ui.Hex("#f0a89f")
+	darkBg         = s.Hex("#171514")
+	darkSidebar    = s.Hex("#1f1c1a")
+	darkCard       = s.Hex("#262220")
+	darkIconBg     = s.Hex("#ffffff14")
+	darkBorder     = s.Hex("#3b3430")
+	darkInk        = s.Hex("#f4eeea")
+	darkMuted      = s.Hex("#b8aaa2")
+	darkAccentSoft = s.Hex("#3a2623")
+	darkSuccessBg  = s.Hex("#1f2b20")
+	darkSuccessInk = s.Hex("#b6d4ae")
+	darkWarningBg  = s.Hex("#2e2718")
+	darkWarningInk = s.Hex("#e8c37c")
+	darkDangerBg   = s.Hex("#331f1c")
+	darkDangerInk  = s.Hex("#f0a89f")
 )
 
 // applyTheme keeps native controls on the same warm accent as the screens.
 // It copies the system theme so its dark/light and platform metrics remain.
 // The app owns the destination so a frame installs its theme without
 // allocating a new one each time.
-func (a *app) applyTheme(c *ui.Context) { applyThemeTo(c, &a.themeFrame) }
+func (a *app) applyTheme() {
+	c := ui.Current()
+	dark := a.theme == "dark" || a.theme != "light" && c.Theme().Dark
+	applyThemeTo(&a.themeFrame, dark)
+}
 
-func applyThemeTo(c *ui.Context, next *ui.Theme) {
+func applyThemeTo(next *ui.Theme, dark bool) {
+	c := ui.Current()
 	base := c.Theme()
-	t := tokens(c)
+	t := tokens()
 	accent, hover, pressed, accentText := lightAccent, lightAccentHover, lightAccentPressed, lightAccentText
-	if base.Dark {
+	if dark {
 		accent, hover, pressed, accentText = darkAccent, darkAccentHover, darkAccentPressed, darkAccentText
 	}
 	*next = *base
@@ -72,12 +80,13 @@ func applyThemeTo(c *ui.Context, next *ui.Theme) {
 // palette is the presentation data every screen reads. It follows the system
 // appearance through MyGO's Theme; screens never hard-code their own colors.
 type palette struct {
-	bg, sidebar, card, iconBg                   ui.Color
-	border, ink, muted, accent, accentSoft      ui.Color
-	successBg, successInk                       ui.Color
-	warningBg, warningInk                       ui.Color
-	dangerBg, dangerInk                         ui.Color
-	focus                                       ui.Color
+	dark                                        bool
+	bg, sidebar, card, iconBg                   s.Color
+	border, ink, muted, accent, accentSoft      s.Color
+	successBg, successInk                       s.Color
+	warningBg, warningInk                       s.Color
+	dangerBg, dangerInk                         s.Color
+	focus                                       s.Color
 	radius, pagePaddingX, pagePaddingY          float32
 	headerSize, subtitleSize, sectionSize, body float32
 	small, micro, gapS, gapM, gapL              float32
@@ -110,13 +119,15 @@ var (
 	}
 )
 
-func tokens(c *ui.Context) palette {
+func tokens() palette {
+	c := ui.Current()
 	th := c.Theme()
 	t := lightPalette
 	if th.Dark {
 		t = darkPalette
 	}
-	t.focus = th.Focus
+	t.dark = th.Dark
+	t.focus = s.Palette.Focus
 	return t
 }
 
@@ -129,7 +140,7 @@ const (
 	toneDanger
 )
 
-func (t palette) toneColors(tone statusTone) (bg, ink ui.Color) {
+func (t palette) toneColors(tone statusTone) (bg, ink s.Color) {
 	switch tone {
 	case toneSuccess:
 		return t.successBg, t.successInk

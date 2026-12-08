@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
@@ -73,7 +72,7 @@ func TestMultipleFoldersSyncIndependently(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { stop(a) })
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	click := func(label string) {
 		t.Helper()
 		view.Frame()

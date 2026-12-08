@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
@@ -156,6 +157,7 @@ func (a *app) pickExtraFolder() {
 				return
 			}
 			a.addPair = pairDraft{path: path, name: folderDisplayName(path), open: true}
+			a.ui.addPairName.Set(a.addPair.name)
 			a.listPairFolders(connector)
 		})
 	}()
@@ -309,7 +311,9 @@ func (a *app) reviewExtraPair(pair *folderPair) {
 			if a.shuttingDown || !a.pairConnected(pair) {
 				return
 			}
-			a.folder = folderSetup{pair: pair, path: root.Path, open: true, include: strings.Join(root.Rules.Include, "\n"), exclude: strings.Join(root.Rules.Exclude, "\n"), savedCount: len(saved.Items)}
+			include, exclude := strings.Join(root.Rules.Include, "\n"), strings.Join(root.Rules.Exclude, "\n")
+			a.folder = folderSetup{pair: pair, path: root.Path, open: true, include: include, exclude: exclude,
+				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude), savedCount: len(saved.Items)}
 			a.previewFolder()
 		})
 	}()

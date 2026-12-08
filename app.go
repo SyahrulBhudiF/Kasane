@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -58,6 +59,8 @@ type app struct {
 	drivePair     pairIDCache
 	driveConn     pairIDCache
 	themeFrame    ui.Theme
+	ui            *uiSignals
+	uiCtx         atomic.Pointer[ui.Context]
 	store         drive.TokenStore
 	connector     connector
 	pickFolder    func(*mygo.Window) (string, error)
@@ -118,6 +121,7 @@ type app struct {
 func newApp(opts appOptions) *app {
 	a := &app{
 		configPath:    opts.ConfigPath,
+		ui:            newUISignals(),
 		store:         opts.Store,
 		connector:     opts.Connector,
 		pickFolder:    opts.PickFolder,
@@ -290,17 +294,32 @@ func (a *app) recordActivity(text string) {
 }
 
 func (a *app) publish(fn func()) {
-	run := func() {
+	c := a.uiCtx.Load()
+	if c == nil {
+		// Before the first view, only the app state changes; the view
+		// reads it as it is made and syncs the signals afterwards.
 		a.mu.Lock()
 		fn()
 		a.mu.Unlock()
-		a.refreshTrayIfAvailable()
-	}
-	if a.win == nil {
-		run()
 		return
 	}
-	a.win.Update(run)
+	c.Post(func() {
+		a.mu.Lock()
+		fn()
+		a.mu.Unlock()
+		a.syncUI()
+		a.refreshTrayIfAvailable()
+	})
+}
+
+// postSyncUI publishes state after the current handler or frame, so a signal
+// never rebuilds a region while the frame that changed it is still building.
+func (a *app) postSyncUI() {
+	if c := a.uiCtx.Load(); c != nil {
+		c.Post(a.syncUI)
+		return
+	}
+	a.syncUI()
 }
 
 func (a *app) connectionOAuth() drive.OAuthConfig {
@@ -326,6 +345,7 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 	previousStatus, previousErr := a.status, a.err
 	a.status = statusConnecting
 	a.err = ""
+	a.postSyncUI()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	a.connectCancel = cancel
 	done := make(chan struct{})
@@ -438,6 +458,7 @@ func (a *app) beginDisconnect() {
 	a.disconnectBusy = true
 	a.status = statusDisconnecting
 	a.err = ""
+	a.postSyncUI()
 	autoDone := a.cancelAllSyncLocked()
 	done := make(chan struct{})
 	a.disconnectDone = done
@@ -452,7 +473,6 @@ func (a *app) beginDisconnect() {
 			saveErr = saveConnectionConfig(a.configPath, cfg)
 		}
 		a.publish(func() {
-			defer close(done)
 			a.disconnectBusy = false
 			if cleanupErr != nil && !errors.Is(cleanupErr, drive.ErrRevoke) || saveErr != nil {
 				a.logError("disconnect", errors.Join(cleanupErr, saveErr))
@@ -472,6 +492,7 @@ func (a *app) beginDisconnect() {
 				a.err = "Disconnected in Kasane. Revoke access in your Google Account to finish."
 			}
 		})
+		close(done)
 	}()
 }
 
@@ -480,6 +501,7 @@ func (a *app) openConnect() {
 		return
 	}
 	a.connectOpen = true
+	a.ui.connectOpen.Set(true)
 }
 
 func (a *app) closeConnect() {
@@ -490,4 +512,5 @@ func (a *app) closeConnect() {
 	a.connectOpen = false
 	a.signIn = nil
 	a.folderName = "Kasane"
+	a.ui.connectOpen.Set(false)
 }

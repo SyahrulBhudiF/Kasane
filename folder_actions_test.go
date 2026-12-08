@@ -26,19 +26,19 @@ func TestFolderBrowserAddsDroppedFiles(t *testing.T) {
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusDisconnected
 	a.browseFolder(root, nil)
-	view := ui.NewTester(a.view, 1000, 650)
+	view := newTestView(a.view, 1000, 650)
 	waitUntil(t, "folder contents", func() bool {
 		view.Frame()
 		return view.HasText("Drop files here, or click to browse")
 	})
-	if !view.DropFiles(500, 400, source) {
+	if !view.DropFiles(ui.Point{X: 500, Y: 400}, source) {
 		t.Fatal("the folder drop zone did not take the file")
 	}
 	waitUntil(t, "dropped file", func() bool {
 		data, err := os.ReadFile(filepath.Join(root, "dropped.txt"))
 		return err == nil && string(data) == "dropped bytes"
 	})
-	if !view.DropFiles(500, 400, source) {
+	if !view.DropFiles(ui.Point{X: 500, Y: 400}, source) {
 		t.Fatal("the folder drop zone did not take the duplicate file")
 	}
 	waitUntil(t, "unique duplicate", func() bool {
@@ -58,6 +58,7 @@ func TestFilePreviewSavesText(t *testing.T) {
 	})
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusConnected
+	newTestView(a.view, 1000, 650)
 	a.browseFolder(root, nil)
 	a.openFilePreview("notes.txt")
 	waitUntil(t, "text preview", func() bool {
@@ -67,7 +68,7 @@ func TestFilePreviewSavesText(t *testing.T) {
 	})
 	a.mu.Lock()
 	kind, content := a.preview.kind, a.preview.content
-	a.preview.draft = "new text"
+	a.preview.draftSig.Set("new text")
 	a.saveFilePreview()
 	a.mu.Unlock()
 	if kind != previewText || content != "old text" {
@@ -131,6 +132,7 @@ func TestFilePreviewRenames(t *testing.T) {
 	})
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusDisconnected
+	newTestView(a.view, 1000, 650)
 	a.browseFolder(root, nil)
 	a.openFilePreview("notes.txt")
 	waitUntil(t, "preview before rename", func() bool {
@@ -140,7 +142,7 @@ func TestFilePreviewRenames(t *testing.T) {
 	})
 	a.mu.Lock()
 	a.beginRenamePreview()
-	a.preview.newName = "renamed.txt"
+	a.preview.nameSig.Set("renamed.txt")
 	a.renameFilePreview()
 	a.mu.Unlock()
 	if _, err := os.Stat(filepath.Join(root, "renamed.txt")); err != nil {
@@ -154,7 +156,7 @@ func TestFilePreviewRenames(t *testing.T) {
 		t.Fatalf("preview after rename = %q, %q", a.preview.name, a.preview.path)
 	}
 	a.beginRenamePreview()
-	a.preview.newName = "other.txt"
+	a.preview.nameSig.Set("other.txt")
 	a.renameFilePreview()
 	if a.preview.err == "" {
 		t.Fatal("renaming onto an existing file was accepted")
@@ -179,6 +181,7 @@ func TestFilePreviewRenamesRemoteFile(t *testing.T) {
 	})
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusConnected
+	newTestView(a.view, 1000, 650)
 	a.browseFolder(root, nil)
 	a.openFilePreview("notes.txt")
 	waitUntil(t, "remote preview", func() bool {
@@ -188,7 +191,7 @@ func TestFilePreviewRenamesRemoteFile(t *testing.T) {
 	})
 	a.mu.Lock()
 	a.beginRenamePreview()
-	a.preview.newName = "renamed.txt"
+	a.preview.nameSig.Set("renamed.txt")
 	a.renameFilePreview()
 	a.mu.Unlock()
 	waitUntil(t, "remote rename", func() bool {

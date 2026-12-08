@@ -14,7 +14,6 @@ func main() {
 	mygo.App.WhenReady(func() {
 		configureCrashLog()
 		a := newApp(appOptions{})
-		a.applyThemeSource()
 		a.logInfo("started version=" + mygo.App.Version())
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Kasane",
@@ -24,6 +23,7 @@ func main() {
 			MinHeight: 580,
 			Content:   ui.View(a.view),
 		})
+		a.applyThemeSource()
 		if err := a.win.SetIcon(appIconPNG); err != nil {
 			a.logErrorText("window icon", err.Error())
 		}
