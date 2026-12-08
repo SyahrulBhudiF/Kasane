@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Move the native UI to MyGO 1.0 beta with signal-backed state. The view runs
+  once; an idle frame is about 5 µs and allocates nothing.
+- Add drag-and-drop and Add file here, inline text and image preview, rename,
+  Move to Trash, theme selection, per-folder sync off, and a downloadable log.
+- Replace the brand mark with the supplied folder SVG and use a 256px runtime
+  icon to cut idle memory.
+- Cache theme and pair state, precompute row labels, and decode preview images
+  at 1280px.
+- Linux now uses GTK 4.14 or later and a Vulkan or OpenGL driver.
+
 ## 0.1.1
 
 - Check GitHub Releases at launch and install signed updates from Settings.
