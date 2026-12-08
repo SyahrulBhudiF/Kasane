@@ -48,7 +48,7 @@ func (a *app) startAutoSyncLocked() {
 }
 
 func (a *app) startPairSync(state *autoSyncState, local ksync.RootConfig, cfg connectionConfig) {
-	if a.manualPreview || a.paused || a.shuttingDown || a.status != statusConnected || !syncStopped(state.done) {
+	if a.manualPreview || a.paused || local.Disabled || a.shuttingDown || a.status != statusConnected || !syncStopped(state.done) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -193,6 +193,7 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 	if ctx.Err() != nil {
 		return
 	}
+	a.logError("sync", err)
 	switch {
 	case errors.Is(err, storage.ErrAuthRequired):
 		a.publish(func() {

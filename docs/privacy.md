@@ -17,6 +17,7 @@ not to read unrelated files or send them anywhere else.
 | Activity list | process memory only | none | the last five result lines | Cleared on quit or disconnect; never uploaded |
 | History | `os.UserConfigDir()/kasane/history/<pair-id>/`, outside the selected root | directories `0700`, files `0600` | immutable manifests, an index, and content-addressed blobs of selected files | Deleting the history directory explicitly; never by disconnect. No delete action is in the UI yet. |
 | Diagnostics | clipboard only, when the user clicks **Copy diagnostics** | user-controlled | provider, status, opaque root hash, credential source, error category | Nothing persisted |
+| Event log | `os.UserConfigDir()/kasane/logs/kasane.log`, outside the selected root | file `0600`, parent `0700` | timestamps, connection and sync events, and error messages with URLs and token-like strings redacted | Deleting the log file; **Download log** writes a copy only when the user chooses |
 | Crash log | MyGO's app logs directory before startup, then `os.UserCacheDir()/kasane/crash.log` | MyGO `0644`, Kasane `0600` | panic and goroutine stacks, including source paths | Deleting the file; never uploaded |
 
 `os.UserConfigDir()` is `~/.config` on Linux, `~/Library/Application Support` on
@@ -98,7 +99,11 @@ the loopback listener binds only to `127.0.0.1` on a random port.
 
 ## Logs and crash paths
 
-Kasane does not write application logs. Fatal startup errors go to stderr. A Go
+Kasane writes one local event log for important connection, sync, update, and
+file-action events, including errors. URLs and token-like strings are redacted;
+the log never contains OAuth tokens, authorization codes, upload session URLs,
+or file contents. **Settings → Download log** exports a copy through the native
+save dialog. Fatal startup errors also go to stderr. A Go
 panic may print a stack trace containing source paths to stderr; it does not
 include OAuth tokens, upload session URLs, or file payloads, and Kasane does not
 upload it.

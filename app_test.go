@@ -136,7 +136,7 @@ func waitDone(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-func testApp(t *testing.T, store drive.TokenStore, conn connector, cfg *connectionConfig) *app {
+func testApp(t testing.TB, store drive.TokenStore, conn connector, cfg *connectionConfig) *app {
 	t.Helper()
 	path := t.TempDir() + "/connection.json"
 	if cfg != nil {
@@ -454,10 +454,13 @@ func TestDiagnosticsRedacted(t *testing.T) {
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	view.Scroll(500, 400, 0, 300)
+	view.Scroll(500, 400, 0, 900)
 	view.Frame()
 	if err := view.Click("Copy diagnostics"); err != nil {
 		t.Fatal(err)
+	}
+	if !view.HasText("Download log") {
+		t.Fatalf("settings is missing the log download action: %q", view.Texts())
 	}
 	if !strings.Contains(view.Clipboard(), "Kasane diagnostics") || strings.Contains(view.Clipboard(), "SECRET-ACCESS") {
 		t.Fatalf("copied diagnostics = %q", view.Clipboard())

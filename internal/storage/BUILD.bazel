@@ -6,6 +6,7 @@ go_library(
         "changes.go",
         "errors.go",
         "provider.go",
+        "rename.go",
         "requests.go",
         "storage.go",
         "types.go",

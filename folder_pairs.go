@@ -26,7 +26,7 @@ type pairDraft struct {
 func (a *app) primaryRoot() ksync.RootConfig {
 	s := a.synced
 	return ksync.RootConfig{ID: ksync.RootID(s.pairID), Path: s.path, Direction: s.direction,
-		Rules: ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}}
+		Disabled: s.disabled, Rules: ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}}
 }
 
 func (a *app) syncConfig(primary ksync.RootConfig) ksync.Config {
@@ -42,7 +42,13 @@ func (a *app) saveRoots(cfg ksync.Config) error {
 }
 
 func (a *app) connectionID() string {
-	return syncPairID(a.cfg.Provider, a.cfg.RootID, a.cfg.ClientID)
+	c := &a.driveConn
+	if c.id != "" && c.provider == a.cfg.Provider && c.rootID == a.cfg.RootID && c.path == a.cfg.ClientID {
+		return c.id
+	}
+	id := syncPairID(a.cfg.Provider, a.cfg.RootID, a.cfg.ClientID)
+	*c = pairIDCache{provider: a.cfg.Provider, rootID: a.cfg.RootID, path: a.cfg.ClientID, id: id}
+	return id
 }
 
 func (a *app) startAllSyncLocked() {
@@ -311,4 +317,45 @@ func (a *app) reviewExtraPair(pair *folderPair) {
 
 func (a *app) pairConnected(pair *folderPair) bool {
 	return a.status == statusConnected && pair.root.RemoteID != a.cfg.RootID && pair.root.ConnectionID == a.connectionID()
+}
+
+// setPairSync turns the automatic loop of one pair off or on. It persists the
+// choice before stopping or starting the worker; local files and history stay.
+func (a *app) setPairSync(pair *folderPair, enabled bool) {
+	if a.folder.busy() || a.folder.open || a.shuttingDown {
+		return
+	}
+	root, state := a.primaryRoot(), &a.auto
+	if pair != nil {
+		root, state = pair.root, &pair.auto
+	}
+	root.Disabled = !enabled
+	if err := a.savePairRoot(root); err != nil {
+		a.syncErr = "Couldn’t save the sync setting. No files were changed."
+		a.logError("sync-setting", err)
+		return
+	}
+	a.syncErr = ""
+	if pair == nil {
+		a.synced.disabled = !enabled
+	} else {
+		pair.root.Disabled = !enabled
+	}
+	if enabled {
+		a.startAllSyncLocked()
+		return
+	}
+	state.stop()
+}
+
+func (a *app) savePairRoot(root ksync.RootConfig) error {
+	cfg := a.syncConfig(a.primaryRoot())
+	for i := range cfg.Roots {
+		if cfg.Roots[i].ID == root.ID {
+			cfg.Roots[i] = root
+			return a.saveRoots(cfg)
+		}
+	}
+	cfg.Roots = append(cfg.Roots, root)
+	return a.saveRoots(cfg)
 }

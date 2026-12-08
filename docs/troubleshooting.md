@@ -22,7 +22,14 @@ This guide covers what Kasane stores, where it sends data, how to read an error,
 
 **Settings** → **Copy diagnostics** copies the provider, status, an opaque root hash, credential source, and error category. It never includes tokens, client credentials, root names, file paths, provider IDs, upload sessions, or file contents. Paste it into a support note only after reviewing it.
 
-Kasane does not write an application log. A crash may print a stack containing source paths to stderr or the crash log; it is local and never uploaded.
+**Settings → Download log** saves the local event log through the native save
+dialog. The log records important connection, sync, update, and file-action
+events, including errors, with URLs and token-like strings redacted. It stays
+on this device until the user exports it.
+
+Kasane writes only the local event log described above. A crash may print a
+stack containing source paths to stderr or the crash log; it is local and never
+uploaded.
 
 ## Network destinations
 

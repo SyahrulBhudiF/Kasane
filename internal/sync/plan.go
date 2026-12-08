@@ -17,7 +17,7 @@ func BuildPlan(input Input) Plan {
 
 	locals := localMap(input)
 	remotes := remoteMap(input)
-	folders := remoteFolderIDs(input)
+	folders := remoteFolderIDs(remotes)
 	localRemovals := make(map[string]RemovalReason, len(input.Local.Removals))
 	for _, removal := range input.Local.Removals {
 		localRemovals[removal.Path] = removal.Reason
@@ -62,6 +62,24 @@ func BuildPlan(input Input) Plan {
 		ordered = append(ordered, p)
 	}
 	sort.Strings(ordered)
+	keys := make(map[string]string, len(paths))
+	keyFor := func(p string) string {
+		if key, ok := keys[p]; ok {
+			return key
+		}
+		key := portablePathKey(p)
+		keys[p] = key
+		return key
+	}
+	valid := make(map[string]bool, len(paths))
+	validFor := func(p string) bool {
+		if ok, seen := valid[p]; seen {
+			return ok
+		}
+		ok := validTransferPath(p)
+		valid[p] = ok
+		return ok
+	}
 	aliases := make(map[string]string, len(paths))
 	for _, p := range ordered {
 		// Only current observations introduce spellings. A historical spelling
@@ -72,11 +90,11 @@ func BuildPlan(input Input) Plan {
 		if !local && !localProblem && len(remotes[p]) == 0 && !remoteProblem {
 			continue
 		}
-		if !validTransferPath(p) {
+		if !validFor(p) {
 			continue
 		}
 		for prefix := p; prefix != "."; prefix = pathpkg.Dir(prefix) {
-			key := portablePathKey(prefix)
+			key := keyFor(prefix)
 			if prev, seen := aliases[key]; !seen {
 				aliases[key] = prefix
 			} else if prev != prefix {
@@ -91,11 +109,11 @@ func BuildPlan(input Input) Plan {
 		// Parents sort before descendants. Preserve exact duplicate conflicts at
 		// the parent itself, but don't transfer anything through that parent.
 		problem := ""
-		if !validTransferPath(p) {
+		if !validFor(p) {
 			problem = "path is not portable"
 		} else {
 			for prefix := p; prefix != "."; prefix = pathpkg.Dir(prefix) {
-				if spelling, seen := aliases[portablePathKey(prefix)]; seen && spelling != prefix {
+				if spelling, seen := aliases[keyFor(prefix)]; seen && spelling != prefix {
 					problem = "path has a case or Unicode alias"
 					break
 				}

@@ -2,12 +2,6 @@ package main
 
 import "github.com/egoist/mygo/ui"
 
-var mark = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
-	<path fill="#cf9f94" d="M2 33 24 21 46 33 24 45z"/>
-	<path fill="#deb0a4" stroke="#f8f6f3" stroke-width="1" d="M2 24 24 12 46 24 24 36z"/>
-	<path fill="#b96d5c" stroke="#f8f6f3" stroke-width="1" d="M2 15 24 3 46 15 24 27z"/>
-</svg>`))
-
 var landscape = ui.MustParseSVG([]byte(`<svg viewBox="0 0 256 144">
 	<circle cx="169" cy="43" r="25" fill="#dba99b"/>
 	<path fill="#d3c9b8" d="M4 122 58 87 87 104 133 50 200 103 222 88 252 122Z"/>
@@ -34,13 +28,8 @@ var (
 	cloudIcon    = outline("M6 19a4 4 0 0 1-.5-8 6.5 6.5 0 0 1 12.5-1.5A4.8 4.8 0 1 1 18 19z")
 	gridIcon     = outline("M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z")
 	listIcon     = outline("M4 6h2m3 0h11M4 12h2m3 0h11M4 18h2m3 0h11")
+	uploadIcon   = outline("M12 16V4m0 0-4 4m4-4 4 4M5 20h14")
 )
-
-var folderGlyph = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
-	<path fill="#bd7850" d="M3 13a4 4 0 0 1 4-4h12l5 5h17a4 4 0 0 1 4 4v18H3z"/>
-	<path fill="#e7aa66" d="M7 19h34a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V23a4 4 0 0 1 4-4z"/>
-	<path stroke="#f4c694" stroke-width="1.4" stroke-linecap="round" d="M8 22h32"/>
-</svg>`))
 
 var fileGlyph = ui.MustParseSVG([]byte(`<svg viewBox="0 0 48 48">
 	<path fill="#e8ded6" stroke="#a89b90" stroke-width="1.3" d="M13 5h15l10 10v24a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"/>
@@ -60,11 +49,15 @@ func viewModeButton(c *ui.Context, t palette, icon lineIcon, label string, selec
 }
 
 func drawIcon(c *ui.Context, icon lineIcon) {
+	drawIconSized(c, icon, 17)
+}
+
+func drawIconSized(c *ui.Context, icon lineIcon, size float32) {
 	image := icon.light
 	if c.Theme().Dark {
 		image = icon.dark
 	}
-	ui.Image(c, image).Size(17, 17).Shrink(0)
+	ui.Image(c, image).Size(size, size).Shrink(0)
 }
 
 func sidebarItem(c *ui.Context, t palette, icon lineIcon, label string, active bool) bool {

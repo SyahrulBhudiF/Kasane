@@ -48,6 +48,7 @@ func (a *app) checkForUpdatesWith(force bool) {
 			a.update.checking = false
 			a.update.checkedAt = time.Now()
 			if err != nil {
+				a.logError("update", err)
 				if !errors.Is(err, mygo.ErrUpdatesDisabled) {
 					a.update.err = "Couldn’t check for updates. Check your internet connection and try again."
 				}
@@ -88,6 +89,7 @@ func (a *app) installUpdate() {
 		a.publish(func() {
 			a.update.installing = false
 			if err != nil {
+				a.logError("update", err)
 				a.update.err = "Couldn’t install the update. The current version is unchanged."
 				if !a.paused && !a.shuttingDown {
 					a.startAllSyncLocked()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
@@ -32,12 +33,20 @@ type appOptions struct {
 
 type activity struct {
 	at   time.Time
+	when string
 	text string
 }
 
 type syncedFolder struct {
 	path, include, exclude, pairID string
 	direction                      ksync.Direction
+	disabled                       bool
+}
+
+// pairIDCache keeps the hash of a connection or folder pair between frames.
+// The hash is stable until the provider, remote root, or local path changes.
+type pairIDCache struct {
+	provider, rootID, path, id string
 }
 
 type app struct {
@@ -46,6 +55,9 @@ type app struct {
 	win       *mygo.Window
 
 	configPath    string
+	drivePair     pairIDCache
+	driveConn     pairIDCache
+	themeFrame    ui.Theme
 	store         drive.TokenStore
 	connector     connector
 	pickFolder    func(*mygo.Window) (string, error)
@@ -67,6 +79,13 @@ type app struct {
 	hist          historyView
 	pending       pendingInfo
 	update        updateState
+	theme         string
+	themeErr      string
+	preview       filePreview
+	syncErr       string
+	events        *eventLog
+	logErr        string
+	logNotice     string
 
 	shuttingDown     bool
 	shutdownStarted  bool
@@ -155,8 +174,12 @@ func newApp(opts appOptions) *app {
 	if a.configPath != "" {
 		a.loadSyncedFolder()
 		a.loadPending()
+		a.theme = loadPreferences(preferencesPath(a.configPath)).Theme
+		a.events = newEventLog(filepath.Join(filepath.Dir(a.configPath), "logs", "kasane.log"))
 	}
+	a.theme = normalizeTheme(a.theme)
 	a.update.enabled = mygo.Updater.Enabled()
+	a.logInfo("updates enabled=" + fmt.Sprint(a.update.enabled))
 	return a
 }
 
@@ -175,6 +198,7 @@ func (a *app) loadSyncedFolder() {
 		exclude:   strings.Join(root.Rules.Exclude, "\n"),
 		pairID:    string(root.ID),
 		direction: root.Direction,
+		disabled:  root.Disabled,
 	}
 	for _, root := range cfg.Roots[1:] {
 		if root.RemoteID == "" || root.ConnectionID == "" || string(root.ID) != syncPairID(providerGoogleDrive, root.RemoteID, root.Path) {
@@ -206,6 +230,7 @@ func (a *app) checkStoredToken() {
 	message := ""
 	switch {
 	case err != nil && !errors.Is(err, drive.ErrNoToken):
+		a.logError("credential", err)
 		status = statusFailed
 		message = "OS keyring: " + err.Error()
 	case err == nil && token.AccessToken != "":
@@ -221,12 +246,14 @@ func (a *app) checkStoredToken() {
 				ClientSecret: secret, RootID: cfg.RootID,
 			}
 			if saveErr := a.store.Save(ctx, token); saveErr != nil {
+				a.logError("credential", saveErr)
 				status = statusFailed
 				message = "OS keyring: " + saveErr.Error()
 				break
 			}
 			cfg.ClientSecret = ""
 			if saveErr := saveConnectionConfig(a.configPath, cfg); saveErr != nil {
+				a.logError("settings", saveErr)
 				status = statusFailed
 				message = "Connection settings: " + saveErr.Error()
 				break
@@ -234,9 +261,11 @@ func (a *app) checkStoredToken() {
 		}
 		if token.Binding.Provider != providerGoogleDrive ||
 			token.Binding.ClientID != cfg.ClientID || token.Binding.RootID != cfg.RootID {
+			a.logInfo("stored credential does not match this connection")
 			break
 		}
 		status = statusConnected
+		a.logInfo("credential loaded from OS keyring")
 	}
 	a.publish(func() {
 		a.cfg = cfg
@@ -252,10 +281,12 @@ func (a *app) checkStoredToken() {
 }
 
 func (a *app) recordActivity(text string) {
-	a.activities = append(a.activities, activity{at: time.Now(), text: text})
+	now := time.Now()
+	a.activities = append(a.activities, activity{at: now, when: now.Format("15:04"), text: text})
 	if len(a.activities) > 20 {
 		a.activities = a.activities[len(a.activities)-20:]
 	}
+	a.logInfo(text)
 }
 
 func (a *app) publish(fn func()) {
@@ -357,6 +388,7 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 				return
 			}
 			if err != nil {
+				a.logError("connect", err)
 				if previous.RootID == "" && !errors.Is(err, storage.ErrAuthRequired) && !errors.Is(err, storage.ErrUnknownOutcome) {
 					a.signIn = session
 					if id == "" && root.ID != "" {
@@ -423,6 +455,7 @@ func (a *app) beginDisconnect() {
 			defer close(done)
 			a.disconnectBusy = false
 			if cleanupErr != nil && !errors.Is(cleanupErr, drive.ErrRevoke) || saveErr != nil {
+				a.logError("disconnect", errors.Join(cleanupErr, saveErr))
 				a.status = statusFailed
 				a.err = "Could not finish disconnecting: " + errors.Join(cleanupErr, saveErr).Error()
 				return

@@ -10,28 +10,63 @@ var (
 	darkAccent         = ui.Hex("#e0a196")
 	darkAccentHover    = ui.Hex("#e8b3a9")
 	darkAccentPressed  = ui.Hex("#d18f84")
+	lightAccentText    = ui.Hex("#ffffff")
+	darkAccentText     = ui.Hex("#1b1412")
+
+	lightBg         = ui.Hex("#f8f6f3")
+	lightSidebar    = ui.Hex("#efece8")
+	lightCard       = ui.Hex("#ffffff")
+	lightIconBg     = ui.Hex("#ffffff88")
+	lightBorder     = ui.Hex("#e2ddd7")
+	lightInk        = ui.Hex("#292724")
+	lightMuted      = ui.Hex("#655e57")
+	lightAccentSoft = ui.Hex("#eedbd5")
+	lightSuccessBg  = ui.Hex("#e8eee4")
+	lightSuccessInk = ui.Hex("#476240")
+	lightWarningBg  = ui.Hex("#f4ebdb")
+	lightWarningInk = ui.Hex("#775520")
+	lightDangerBg   = ui.Hex("#f7e7e4")
+	lightDangerInk  = ui.Hex("#8b3a30")
+
+	darkBg         = ui.Hex("#171514")
+	darkSidebar    = ui.Hex("#1f1c1a")
+	darkCard       = ui.Hex("#262220")
+	darkIconBg     = ui.Hex("#ffffff14")
+	darkBorder     = ui.Hex("#3b3430")
+	darkInk        = ui.Hex("#f4eeea")
+	darkMuted      = ui.Hex("#b8aaa2")
+	darkAccentSoft = ui.Hex("#3a2623")
+	darkSuccessBg  = ui.Hex("#1f2b20")
+	darkSuccessInk = ui.Hex("#b6d4ae")
+	darkWarningBg  = ui.Hex("#2e2718")
+	darkWarningInk = ui.Hex("#e8c37c")
+	darkDangerBg   = ui.Hex("#331f1c")
+	darkDangerInk  = ui.Hex("#f0a89f")
 )
 
 // applyTheme keeps native controls on the same warm accent as the screens.
 // It copies the system theme so its dark/light and platform metrics remain.
-func applyTheme(c *ui.Context) {
-	th := *c.Theme()
+// The app owns the destination so a frame installs its theme without
+// allocating a new one each time.
+func (a *app) applyTheme(c *ui.Context) { applyThemeTo(c, &a.themeFrame) }
+
+func applyThemeTo(c *ui.Context, next *ui.Theme) {
+	base := c.Theme()
 	t := tokens(c)
-	th.Background, th.Surface, th.Border = t.bg, t.card, t.border
-	th.SurfaceHover, th.SurfacePressed = t.sidebar, t.accentSoft
-	th.Text, th.TextMuted = t.ink, t.muted
-	th.Success, th.Warning, th.Danger = t.successInk, t.warningInk, t.dangerInk
-	th.Radius, th.Spacing, th.FontSize = t.radius, 4, t.body
-	if th.Dark {
-		th.Accent, th.AccentHover, th.AccentPressed = darkAccent, darkAccentHover, darkAccentPressed
-		th.AccentText, th.InactiveAccent = ui.Hex("#1b1412"), darkAccent
-		th.Focus = darkAccent
-	} else {
-		th.Accent, th.AccentHover, th.AccentPressed = lightAccent, lightAccentHover, lightAccentPressed
-		th.AccentText, th.InactiveAccent = ui.Hex("#ffffff"), lightAccent
-		th.Focus = lightAccent
+	accent, hover, pressed, accentText := lightAccent, lightAccentHover, lightAccentPressed, lightAccentText
+	if base.Dark {
+		accent, hover, pressed, accentText = darkAccent, darkAccentHover, darkAccentPressed, darkAccentText
 	}
-	c.SetTheme(&th)
+	*next = *base
+	next.Background, next.Surface, next.Border = t.bg, t.card, t.border
+	next.SurfaceHover, next.SurfacePressed = t.sidebar, t.accentSoft
+	next.Text, next.TextMuted = t.ink, t.muted
+	next.Success, next.Warning, next.Danger = t.successInk, t.warningInk, t.dangerInk
+	next.Radius, next.Spacing, next.FontSize = t.radius, 4, t.body
+	next.Accent, next.AccentHover, next.AccentPressed = accent, hover, pressed
+	next.AccentText, next.InactiveAccent = accentText, accent
+	next.Focus = accent
+	c.SetTheme(next)
 }
 
 // palette is the presentation data every screen reads. It follows the system
@@ -48,36 +83,41 @@ type palette struct {
 	small, micro, gapS, gapM, gapL              float32
 }
 
-func tokens(c *ui.Context) palette {
-	th := c.Theme()
-	if th.Dark {
-		return palette{
-			bg: ui.Hex("#171514"), sidebar: ui.Hex("#1f1c1a"), card: ui.Hex("#262220"),
-			iconBg: ui.Hex("#ffffff14"), border: ui.Hex("#3b3430"),
-			ink: ui.Hex("#f4eeea"), muted: ui.Hex("#b8aaa2"),
-			accent: darkAccent, accentSoft: ui.Hex("#3a2623"),
-			successBg: ui.Hex("#1f2b20"), successInk: ui.Hex("#b6d4ae"),
-			warningBg: ui.Hex("#2e2718"), warningInk: ui.Hex("#e8c37c"),
-			dangerBg: ui.Hex("#331f1c"), dangerInk: ui.Hex("#f0a89f"),
-			focus:  th.Focus,
-			radius: 8, pagePaddingX: 32, pagePaddingY: 24,
-			headerSize: 28, subtitleSize: 14, sectionSize: 16, body: 14,
-			small: 13, micro: 12, gapS: 8, gapM: 16, gapL: 24,
-		}
-	}
-	return palette{
-		bg: ui.Hex("#f8f6f3"), sidebar: ui.Hex("#efece8"), card: ui.Hex("#ffffff"),
-		iconBg: ui.Hex("#ffffff88"), border: ui.Hex("#e2ddd7"),
-		ink: ui.Hex("#292724"), muted: ui.Hex("#655e57"),
-		accent: lightAccent, accentSoft: ui.Hex("#eedbd5"),
-		successBg: ui.Hex("#e8eee4"), successInk: ui.Hex("#476240"),
-		warningBg: ui.Hex("#f4ebdb"), warningInk: ui.Hex("#775520"),
-		dangerBg: ui.Hex("#f7e7e4"), dangerInk: ui.Hex("#8b3a30"),
-		focus:  th.Focus,
+var (
+	lightPalette = palette{
+		bg: lightBg, sidebar: lightSidebar, card: lightCard,
+		iconBg: lightIconBg, border: lightBorder,
+		ink: lightInk, muted: lightMuted,
+		accent: lightAccent, accentSoft: lightAccentSoft,
+		successBg: lightSuccessBg, successInk: lightSuccessInk,
+		warningBg: lightWarningBg, warningInk: lightWarningInk,
+		dangerBg: lightDangerBg, dangerInk: lightDangerInk,
 		radius: 8, pagePaddingX: 32, pagePaddingY: 24,
 		headerSize: 28, subtitleSize: 14, sectionSize: 16, body: 14,
 		small: 13, micro: 12, gapS: 8, gapM: 16, gapL: 24,
 	}
+	darkPalette = palette{
+		bg: darkBg, sidebar: darkSidebar, card: darkCard,
+		iconBg: darkIconBg, border: darkBorder,
+		ink: darkInk, muted: darkMuted,
+		accent: darkAccent, accentSoft: darkAccentSoft,
+		successBg: darkSuccessBg, successInk: darkSuccessInk,
+		warningBg: darkWarningBg, warningInk: darkWarningInk,
+		dangerBg: darkDangerBg, dangerInk: darkDangerInk,
+		radius: 8, pagePaddingX: 32, pagePaddingY: 24,
+		headerSize: 28, subtitleSize: 14, sectionSize: 16, body: 14,
+		small: 13, micro: 12, gapS: 8, gapM: 16, gapL: 24,
+	}
+)
+
+func tokens(c *ui.Context) palette {
+	th := c.Theme()
+	t := lightPalette
+	if th.Dark {
+		t = darkPalette
+	}
+	t.focus = th.Focus
+	return t
 }
 
 type statusTone uint8

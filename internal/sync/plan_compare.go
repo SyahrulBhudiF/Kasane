@@ -16,19 +16,28 @@ func localMap(input Input) map[string]LocalEntry {
 }
 
 func remoteMap(input Input) map[string][]RemoteEntry {
-	out := make(map[string][]RemoteEntry, len(input.Remote.Entries))
-	for _, entry := range input.Remote.Entries {
-		out[entry.Path] = append(out[entry.Path], entry)
-	}
-	for _, list := range out {
-		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	flat := append([]RemoteEntry(nil), input.Remote.Entries...)
+	sort.Slice(flat, func(i, j int) bool {
+		if flat[i].Path != flat[j].Path {
+			return flat[i].Path < flat[j].Path
+		}
+		return flat[i].ID < flat[j].ID
+	})
+	out := make(map[string][]RemoteEntry, len(flat))
+	for i := 0; i < len(flat); {
+		j := i + 1
+		for j < len(flat) && flat[j].Path == flat[i].Path {
+			j++
+		}
+		out[flat[i].Path] = flat[i:j]
+		i = j
 	}
 	return out
 }
 
-func remoteFolderIDs(input Input) map[string]storage.ObjectID {
+func remoteFolderIDs(remotes map[string][]RemoteEntry) map[string]storage.ObjectID {
 	out := make(map[string]storage.ObjectID)
-	for rel, list := range remoteMap(input) {
+	for rel, list := range remotes {
 		if len(list) == 1 && list[0].Kind == EntryDir {
 			out[rel] = list[0].ID
 		}
@@ -45,7 +54,7 @@ func parentForMaps(rootID storage.ObjectID, folders map[string]storage.ObjectID,
 }
 
 func parentFor(input Input, rel string) storage.ObjectID {
-	return parentForMaps(input.Remote.RootID, remoteFolderIDs(input), rel)
+	return parentForMaps(input.Remote.RootID, remoteFolderIDs(remoteMap(input)), rel)
 }
 
 func localVersion(entry LocalEntry) LocalVersion {

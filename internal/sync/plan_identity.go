@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash/fnv"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -34,21 +36,47 @@ func sortPlan(plan *Plan) {
 }
 
 func conflictID(c Conflict) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%d|%s|", c.Kind, c.Path)
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte("|"))
+		_, _ = h.Write([]byte(s))
+	}
+	write(strconv.Itoa(int(c.Kind)))
+	write(c.Path)
 	if c.Local != nil {
-		fmt.Fprintf(h, "L|%d|%d|%d|%s|%s|", c.Local.Kind, c.Local.Size, c.Local.ModTime.UnixNano(), c.Local.FileID, c.Local.Hash)
+		write("L")
+		write(strconv.Itoa(int(c.Local.Kind)))
+		write(strconv.FormatInt(c.Local.Size, 10))
+		write(strconv.FormatInt(c.Local.ModTime.UnixNano(), 10))
+		write(c.Local.FileID)
+		write(c.Local.Hash)
 	}
 	if c.Remote != nil {
-		fmt.Fprintf(h, "R|%s|%d|%s|%d|%s|", c.Remote.ID, c.Remote.Kind, c.Remote.Revision, c.Remote.Size, c.Remote.Hash)
+		write("R")
+		write(string(c.Remote.ID))
+		write(strconv.Itoa(int(c.Remote.Kind)))
+		write(string(c.Remote.Revision))
+		write(strconv.FormatInt(c.Remote.Size, 10))
+		write(c.Remote.Hash)
 	}
 	if c.Base != nil {
-		fmt.Fprintf(h, "B|%d|%d|%d|%s|%s|%s|%s|", c.Base.Local.Kind, c.Base.Local.Size, c.Base.Local.ModTime.UnixNano(), c.Base.Local.FileID, c.Base.Local.Hash, c.Base.Remote.ID, c.Base.Remote.Revision)
+		write("B")
+		write(strconv.Itoa(int(c.Base.Local.Kind)))
+		write(strconv.FormatInt(c.Base.Local.Size, 10))
+		write(strconv.FormatInt(c.Base.Local.ModTime.UnixNano(), 10))
+		write(c.Base.Local.FileID)
+		write(c.Base.Local.Hash)
+		write(string(c.Base.Remote.ID))
+		write(string(c.Base.Remote.Revision))
 	}
 	for _, remote := range c.Remotes {
-		fmt.Fprintf(h, "D|%s|%s|%d|%s|", remote.ID, remote.Revision, remote.Size, remote.Hash)
+		write("D")
+		write(string(remote.ID))
+		write(string(remote.Revision))
+		write(strconv.FormatInt(remote.Size, 10))
+		write(remote.Hash)
 	}
-	return hex.EncodeToString(h.Sum(nil)[:8])
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 func conflictPath(original, remoteID string, locals map[string]LocalEntry, remotes map[string][]RemoteEntry) string {

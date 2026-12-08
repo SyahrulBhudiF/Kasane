@@ -98,8 +98,14 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 		t.Fatalf("preview opened remote content: %v", err)
 	}
 	profile, err := os.ReadDir(filepath.Dir(a.configPath))
-	if err != nil || len(profile) != 1 || profile[0].Name() != "connection.json" {
-		t.Fatalf("preview persisted a selection or journal: %v, %v", profile, err)
+	var persisted []string
+	for _, entry := range profile {
+		if entry.Name() != "logs" {
+			persisted = append(persisted, entry.Name())
+		}
+	}
+	if err != nil || len(persisted) != 1 || persisted[0] != "connection.json" {
+		t.Fatalf("preview persisted a selection or journal: %v, %v", persisted, err)
 	}
 }
 

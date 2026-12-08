@@ -9,8 +9,10 @@ import (
 )
 
 type folderEntry struct {
-	name string
-	dir  bool
+	name    string
+	sortKey string
+	detail  string
+	dir     bool
 }
 
 type folderBrowser struct {
@@ -23,6 +25,8 @@ type folderBrowser struct {
 	page      int
 	list      bool
 	settings  bool
+	adding    bool
+	addErr    string
 }
 
 func (a *app) browseFolder(path string, pair *folderPair) {
@@ -68,17 +72,31 @@ func readFolderEntries(path, rel string) ([]folderEntry, error) {
 	items := make([]folderEntry, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() || entry.Type().IsRegular() {
-			items = append(items, folderEntry{name: entry.Name(), dir: entry.IsDir()})
+			name := entry.Name()
+			detail := "File"
+			if entry.IsDir() {
+				detail = "Folder"
+			} else if ext := filepath.Ext(name); len(ext) > 1 && len(ext) <= 7 && ext != name {
+				detail = strings.ToUpper(ext[1:]) + " file"
+			}
+			items = append(items, folderEntry{name: name, sortKey: strings.ToLower(name), detail: detail, dir: entry.IsDir()})
 		}
 	}
-	slices.SortStableFunc(items, func(a, b folderEntry) int {
+	sortFolderEntries(items)
+	return items, nil
+}
+
+func sortFolderEntries(items []folderEntry) {
+	slices.SortFunc(items, func(a, b folderEntry) int {
 		if a.dir != b.dir {
 			if a.dir {
 				return -1
 			}
 			return 1
 		}
-		return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+		if c := strings.Compare(a.sortKey, b.sortKey); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
 	})
-	return items, nil
 }

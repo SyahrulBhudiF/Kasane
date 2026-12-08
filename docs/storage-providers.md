@@ -11,6 +11,8 @@ The sync engine owns the provider contract in [`internal/storage`](../internal/s
 
 `storage.Provider` is the required interface: `Root`, `List`, `Stat`, `Open`, `Write`, and `Delete`. `ChangeFeed` and `ResumableUpload` are optional interfaces advertised by `storage.Capabilities`. Every write and delete carries a revision precondition. An adapter that cannot enforce one returns `storage.ErrUnsupported`; it must never overwrite or delete blindly. A create with `MustNotExist` may produce a duplicate name when the provider allows it because names are not identity, but it must not replace an existing object. `Capabilities.UniqueNames` tells the planner and contract suite that sibling names are unique, as on WebDAV.
 
+`storage.Renamer` is a separate optional interface for changing a file's display name by object ID. It is not a content write: the Drive adapter implements it with `files.update`, checks the expected revision as a best-effort guard, and never replaces bytes. The automatic planner remains create-only; a rename made outside Kasane's preview is still not treated as a remote rename.
+
 [`internal/storage/fixture`](../internal/storage/fixture/fixture.go) is a deterministic in-memory adapter with paging, duplicate names, revision changes, confirmed and unconfirmed removals, cursor replay and expiry, interrupted reads, resumable sessions, and fault injection. [`internal/storage/storagetest`](../internal/storage/storagetest/contract.go) is the shared behavioral contract. A new adapter wraps its test server in a `storagetest.Harness` and calls:
 
 ```go

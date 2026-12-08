@@ -330,6 +330,7 @@ func (a *app) runFolder(run folderRun) {
 			}
 			if err != nil {
 				s.err = previewError(err)
+				a.logError("transfer", err)
 				if apply && (errors.Is(err, ksync.ErrStalePreview) || errors.Is(err, ksync.ErrStaleConflict)) {
 					s.plan = nil
 				}

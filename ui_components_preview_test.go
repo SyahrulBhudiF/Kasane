@@ -13,7 +13,8 @@ func componentPreview(c *ui.Context, dark bool, clicked *bool) {
 	if dark {
 		c.SetTheme(ui.DarkTheme())
 	}
-	applyTheme(c)
+	var themeCache ui.Theme
+	applyThemeTo(c, &themeCache)
 	t := tokens(c)
 	ui.Scroll(c).Fill().Background(t.bg).Children(func() {
 		ui.Column(c).Padding(24).Gap(16).Children(func() {

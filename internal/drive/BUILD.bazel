@@ -9,6 +9,7 @@ go_library(
         "keyring.go",
         "oauth.go",
         "oauth_browser.go",
+        "rename.go",
         "types.go",
         "upload.go",
     ],
@@ -28,6 +29,7 @@ go_test(
         "fake_test.go",
         "keyring_test.go",
         "oauth_test.go",
+        "rename_test.go",
     ],
     embed = [":drive"],
     deps = [

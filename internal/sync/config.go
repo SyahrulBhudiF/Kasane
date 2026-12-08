@@ -31,6 +31,7 @@ type RootConfig struct {
 	RemoteID     string    `json:"remoteId,omitempty"`
 	RemoteName   string    `json:"remoteName,omitempty"`
 	ConnectionID string    `json:"connectionId,omitempty"`
+	Disabled     bool      `json:"disabled,omitempty"`
 }
 
 type Direction string

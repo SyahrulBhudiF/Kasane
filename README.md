@@ -33,7 +33,7 @@ bazel test //...
 
 Google Drive onboarding opens the system browser to sign in, then lets you choose a folder Kasane created or create a new one. To enable sign-in in a source build, create a **Desktop app** OAuth client in Google Cloud, enable the Drive API, configure the consent screen with `https://www.googleapis.com/auth/drive.file`, and add yourself as a test user. Then set `KASANE_GOOGLE_CLIENT_ID` and `KASANE_GOOGLE_CLIENT_SECRET`, or embed them with `-ldflags`; see [Google Drive build configuration](docs/google-drive.md#configure-a-development-or-release-build). End users do not need a Google Cloud project or OAuth credentials of their own.
 
-After connecting, choose **Choose folder**. Use **Add another folder** to match another local folder with an existing Kasane-managed Drive folder or create a new one. **Folders** opens a local browser with **Grid view** and **List view**; **Folder settings** holds the sync direction, Drive link, history, and review actions. Choose **Both ways**, **Computer to Google Drive**, or **Google Drive to computer** for each pair. Sync creates new files automatically; it does not overwrite or delete files in the background. For uploads from a subfolder, its matching remote parent must already exist. Drive only exposes items accessible under the `drive.file` permission.
+After connecting, choose **Choose folder**. Use **Add another folder** to match another local folder with an existing Kasane-managed Drive folder or create a new one. **Folders** opens a local browser with **Grid view** and **List view**. Drop files onto the browser or choose **Add file here** to copy them into the current folder; duplicate names get a numbered copy. Click a file to preview it: text files can be edited and saved, images preview inline, **Edit name** renames the local file and its Drive copy, and **Move to Trash** removes only the local copy. **Folder settings** holds the sync direction, Drive link, history, review actions, and **Turn off sync**. Choose **Both ways**, **Computer to Google Drive**, or **Google Drive to computer** for each pair. Sync creates new files automatically; it does not overwrite or delete files in the background. For uploads from a subfolder, its matching remote parent must already exist. Drive only exposes items accessible under the `drive.file` permission.
 
 Closing or quitting during a pass waits for the executor to checkpoint. On the next launch, **Pending transfers** on Overview rechecks and resumes the saved queue; a second launch focuses the existing window instead of starting another worker.
 
@@ -65,6 +65,12 @@ Updates are signed with an Ed25519 key. The public key lives in `mygo.json`; the
 
 If the network drops, Kasane keeps watching both sides and retries every 10 seconds. Files added locally while offline upload after recovery, and files added in Drive while offline download after recovery, without restarting the app.
 
+Choose **System**, **Light**, or **Dark** under **Settings → Appearance**; the choice is saved locally.
+
+Important connection, sync, update, and file-action events are written to a
+local log with URLs and tokens redacted. **Settings → Download log** exports it
+through the native save dialog.
+
 ## Develop in an Amp orb
 
 [`.agents/setup`](.agents/setup) installs pinned Bazelisk, the host Go toolchain for MyGO packaging, and native Linux prerequisites. It is safe to rerun. Amp runs it for new project orbs once the file lands on the default branch. There is no resume hook: Kasane has no services or credentials to restore. The [roadmap](https://github.com/SyahrulBhudiF/Kasane/issues/11) tracks the unimplemented product flows and their release gates.
@@ -88,4 +94,5 @@ If the network drops, Kasane keeps watching both sides and retries every 10 seco
 - [Supported platforms](docs/platforms.md): Linux, macOS, and Windows behavior, cross-build commands, and verification status.
 - [Release evidence](docs/release-evidence.md): the fixture journey, packaged Linux run and measurements, and the remaining live-provider and OS gates.
 - [Updates and offline work](docs/updates.md): signed GitHub Releases, the update key, self-updating installs, and retry behavior.
+- [Performance](docs/performance.md): benchmark method, before/after planner and folder-browser results, startup/RSS, and bundle sizes.
 - [Release checklist](docs/release-checklist.md): install, upgrade, restart, conflict, restore, privacy, footprint, signing, and go/no-go checks.

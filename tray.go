@@ -1,12 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"image"
-	"image/color"
-	"image/draw"
-	"image/png"
-
 	"github.com/egoist/mygo"
 )
 
@@ -16,17 +10,7 @@ type trayStatus struct {
 }
 
 func (a *app) installTray() {
-	icon := image.NewRGBA(image.Rect(0, 0, 32, 32))
-	ink := image.NewUniform(color.Black)
-	// Two overlapping sheets, with a transparent gap between them.
-	draw.Draw(icon, image.Rect(4, 4, 22, 8), ink, image.Point{}, draw.Src)
-	draw.Draw(icon, image.Rect(4, 8, 8, 22), ink, image.Point{}, draw.Src)
-	draw.Draw(icon, image.Rect(11, 11, 28, 28), ink, image.Point{}, draw.Src)
-	var data bytes.Buffer
-	if png.Encode(&data, icon) != nil {
-		return
-	}
-	a.tray, _ = mygo.NewTray(mygo.TrayOptions{ID: "kasane", Icon: data.Bytes(), IconIsTemplate: true})
+	a.tray, _ = mygo.NewTray(mygo.TrayOptions{ID: "kasane", Icon: trayIconPNG, IconIsTemplate: false})
 	if a.tray != nil {
 		a.refreshTray()
 	}

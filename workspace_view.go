@@ -82,7 +82,7 @@ func (a *app) sidebar(c *ui.Context, t palette) {
 	}
 	ui.Column(c).Width(width).Shrink(0).Background(t.sidebar).Padding(20, 12).Gap(t.gapL).Children(func() {
 		ui.Row(c).Gap(t.gapS).AlignItems(ui.Center).Children(func() {
-			ui.Image(c, mark).Size(36, 36).Shrink(0)
+			ui.Image(c, brandMark).Size(36, 36).Shrink(0)
 			ui.Column(c).Gap(2).Children(func() {
 				ui.Text(c, "Kasane").FontSize(20).Bold().TextColor(t.ink)
 				ui.Text(c, "重ね").FontSize(t.micro).TextColor(t.muted)
@@ -140,6 +140,8 @@ func (a *app) folderStatus() (statusTone, string) {
 		return toneWarning, "Paused"
 	case a.folder.progress.Paused || a.pending.Paused:
 		return toneWarning, "Paused"
+	case a.synced.disabled:
+		return toneNeutral, "Sync off"
 	case a.folder.applying:
 		return toneNeutral, "Transferring"
 	case a.pending.Blocked > 0 || a.pending.Err != "" || a.auto.phase == autoSyncAttention:
@@ -167,9 +169,18 @@ func (a *app) foldersScreen(c *ui.Context, t palette) {
 	}
 }
 
+func (a *app) drivePairID() string {
+	c := &a.drivePair
+	if c.id != "" && c.provider == a.cfg.Provider && c.rootID == a.cfg.RootID && c.path == a.synced.path {
+		return c.id
+	}
+	id := syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path)
+	*c = pairIDCache{provider: a.cfg.Provider, rootID: a.cfg.RootID, path: a.synced.path, id: id}
+	return id
+}
+
 func (a *app) matchesDriveFolder() bool {
-	return a.status == statusConnected && a.synced.pairID != "" &&
-		a.synced.pairID == syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path)
+	return a.status == statusConnected && a.synced.pairID != "" && a.synced.pairID == a.drivePairID()
 }
 
 func (a *app) openFolderButton(c *ui.Context) {
@@ -199,6 +210,24 @@ func (a *app) settingsScreen(c *ui.Context, t palette) {
 	pageHeader(c, t, "Settings", "Manage your Google Drive connection and app information.")
 	sectionTitle(c, t, "Account")
 	a.storageCard(c, t)
+	sectionTitle(c, t, "Appearance")
+	listCard(c, t, func() {
+		listRow(c, t, func() {
+			helperText(c, t, "Choose how Kasane looks. System follows your desktop.")
+			before := a.theme
+			ui.RadioGroup(c, func() {
+				ui.Radio(c, &a.theme, "system", "System")
+				ui.Radio(c, &a.theme, "light", "Light")
+				ui.Radio(c, &a.theme, "dark", "Dark")
+			})
+			if a.theme != before {
+				a.setTheme(a.theme)
+			}
+			if a.themeErr != "" {
+				errorBanner(c, t, a.themeErr)
+			}
+		})
+	})
 	sectionTitle(c, t, "Synchronization")
 	listCard(c, t, func() {
 		listRow(c, t, func() {
@@ -225,8 +254,19 @@ func (a *app) settingsScreen(c *ui.Context, t palette) {
 	listCard(c, t, func() {
 		listRow(c, t, func() {
 			helperText(c, t, "Copy a support summary without file contents or Google credentials.")
-			if ui.Button(c, "Copy diagnostics").AlignSelf(ui.Start).Clicked() {
-				c.WriteClipboard(a.diagnostics())
+			actionRow(c, t, func() {
+				if ui.Button(c, "Copy diagnostics").Clicked() {
+					c.WriteClipboard(a.diagnostics())
+				}
+				if ui.Button(c, "Download log").Clicked() {
+					a.downloadLog()
+				}
+			})
+			if a.logNotice != "" {
+				helperText(c, t, a.logNotice)
+			}
+			if a.logErr != "" {
+				errorBanner(c, t, a.logErr)
 			}
 		})
 	})

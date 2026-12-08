@@ -28,6 +28,8 @@ For more folders, choose **Add another folder**. Pick a folder on your computer,
 
 Open **Folders** and select a folder to browse its local files and subfolders in **Grid view** or **List view**. Select **Refresh** after adding files. Use **Folder settings** to open the pair in your file manager or in Drive, check its history, or change **Sync direction**. **Both ways** copies new files in either direction. The other options copy only from the computer to Drive or from Drive to the computer. Use **Settings → Hide to tray** to keep syncing without an open window, and use the tray menu or Settings to pause or sync now.
 
+Drop files onto the folder browser or choose **Add file here**. Click a file to preview it; text files can be edited and saved, images preview inline, **Edit name** renames the local file and its Drive copy, and **Move to Trash** removes only the local copy. **Folder settings → Turn off sync** stops automatic sync for that pair while keeping local files and history. **Settings → Appearance** switches between System, Light, and Dark.
+
 ![Automatic sync status](assets/kasane-auto-sync.png)
 
 ## 4. If something needs attention

@@ -127,6 +127,8 @@ func (f *fakeDrive) handle(w http.ResponseWriter, r *http.Request) {
 		f.list(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
 		f.get(w, r)
+	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
+		f.patch(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/drive/v3/files":
 		f.createMetadata(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/upload/drive/v3/files":
@@ -290,6 +292,28 @@ func (f *fakeDrive) get(w http.ResponseWriter, r *http.Request) {
 	data := f.fileJSON(obj)
 	f.mu.Unlock()
 	writeJSON(w, data)
+}
+
+func (f *fakeDrive) patch(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
+	obj, ok := f.objects[id]
+	if !ok || obj.trashed || obj.hidden {
+		http.NotFound(w, r)
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil || body.Name == "" {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	obj.name = body.Name
+	obj.version++
+	obj.modified = time.Now()
+	writeJSON(w, f.fileJSON(obj))
 }
 
 func (f *fakeDrive) delete(w http.ResponseWriter, r *http.Request) {

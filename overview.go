@@ -10,7 +10,7 @@ import (
 func (a *app) view(c *ui.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	applyTheme(c)
+	a.applyTheme(c)
 	a.workspace(c, tokens(c))
 	ui.Modal(c, &a.connectOpen, func() { a.connectModal(c) })
 	if a.connectBusy {
@@ -42,6 +42,11 @@ func (a *app) view(c *ui.Context) {
 	ui.Modal(c.Key("restore"), &a.hist.restoreOpen, func() { a.restoreModal(c) })
 	if wasRestore && !a.hist.restoreOpen {
 		a.cancelRestore()
+	}
+	wasPreview := a.preview.open
+	ui.Modal(c.Key("file-preview"), &a.preview.open, func() { a.filePreviewModal(c, tokens(c)) })
+	if wasPreview && !a.preview.open {
+		a.closeFilePreview()
 	}
 }
 
@@ -90,7 +95,7 @@ func (a *app) activityList(c *ui.Context, t palette, limit int) {
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
 					drawIcon(c, activityIcon)
 					ui.Text(c, act.text).Grow(1).FontSize(t.body).TextColor(t.ink).Wrap()
-					ui.Text(c, act.at.Local().Format("15:04")).Shrink(0).FontSize(t.small).TextColor(t.muted)
+					ui.Text(c, act.when).Shrink(0).FontSize(t.small).TextColor(t.muted)
 				})
 			})
 			if i > start {

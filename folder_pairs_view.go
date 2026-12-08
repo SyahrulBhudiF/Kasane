@@ -80,6 +80,8 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 		tone, status = toneWarning, "Drive not connected"
 	case a.paused:
 		tone, status = toneWarning, "Paused"
+	case pair.root.Disabled:
+		tone, status = toneNeutral, "Sync off"
 	case pair.auto.phase == autoSyncUpToDate:
 		tone, status = toneSuccess, "Up to date"
 	case pair.auto.phase == autoSyncAttention:

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,8 +15,15 @@ import (
 )
 
 func syncPairID(provider, rootID, path string) string {
-	sum := sha256.Sum256([]byte(provider + "\x00" + rootID + "\x00" + path))
-	return fmt.Sprintf("%x", sum)
+	h := sha256.New()
+	h.Write([]byte(provider))
+	h.Write([]byte{0})
+	h.Write([]byte(rootID))
+	h.Write([]byte{0})
+	h.Write([]byte(path))
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 func historyOptions(rootPath, include, exclude, profile, pairID string) (history.Options, error) {
@@ -56,6 +64,7 @@ func (a *app) saveSyncedFolder(path, include, exclude, pairID string) error {
 		Rules: ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}}
 	if a.synced.pairID == pairID {
 		root.Direction = a.synced.direction
+		root.Disabled = a.synced.disabled
 	}
 	return a.saveRoots(a.syncConfig(root))
 }
