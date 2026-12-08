@@ -229,10 +229,12 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 			if !e.opts.AllowDestructive {
 				item.State = ItemBlocked
 				item.LastError = ErrDestructiveDisabled.Error()
+				item.BlockedAt = e.clock()
 			}
 		case action.Kind == ActionUpload && action.Parent == "":
 			item.State = ItemBlocked
 			item.LastError = "remote parent folder is missing"
+			item.BlockedAt = e.clock()
 		}
 		next = append(next, item)
 		added = append(added, item)
@@ -251,11 +253,38 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 			if !ok || len(list) != 1 || local.Kind != EntryFile || list[0].Kind != EntryFile {
 				continue
 			}
+			base := e.state.Baseline[skip.Path]
+			localState := localVersion(local)
+			if localState.Hash == "" {
+				localState.Hash = base.Local.Hash
+			}
+			remoteState := remoteVersion(list[0])
+			if remoteState.Hash == "" {
+				remoteState.Hash = base.Remote.Hash
+			}
 			e.state.Baseline[skip.Path] = BaselineEntry{
 				Path:   skip.Path,
-				Local:  localVersion(local),
-				Remote: remoteVersion(list[0]),
+				Local:  localState,
+				Remote: remoteState,
 			}
+		case SkipMetadataOnly:
+			local, ok := locals[skip.Path]
+			if !ok || local.Kind != EntryFile {
+				continue
+			}
+			base := e.state.Baseline[skip.Path]
+			base.Local = localVersion(local)
+			if list := remotes[skip.Path]; len(list) == 1 && list[0].Kind == EntryFile {
+				remoteState := remoteVersion(list[0])
+				if remoteState.Hash == "" {
+					remoteState.Hash = base.Remote.Hash
+				}
+				base.Remote = remoteState
+			}
+			if base.Remote.Hash == "" {
+				base.Remote.Hash = base.Local.Hash
+			}
+			e.state.Baseline[skip.Path] = base
 		case SkipExcluded, SkipBothDeleted:
 			delete(e.state.Baseline, skip.Path)
 		}
@@ -533,6 +562,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	case result.effectApplied || errors.Is(result.err, storage.ErrUnknownOutcome):
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
+		current.BlockedAt = e.clock()
 		e.blockDependentsLocked(id, "the conflict copy did not complete")
 		e.emitLocked(itemUpdate(*current))
 	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
@@ -548,6 +578,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	default:
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
+		current.BlockedAt = e.clock()
 		e.blockDependentsLocked(id, "the conflict copy did not complete")
 		e.emitLocked(itemUpdate(*current))
 	}
@@ -599,6 +630,7 @@ func (e *Executor) blockDependentsLocked(id, reason string) {
 		}
 		item.State = ItemBlocked
 		item.LastError = reason
+		item.BlockedAt = e.clock()
 		e.emitLocked(itemUpdate(*item))
 	}
 }

@@ -16,6 +16,12 @@ import (
 // be resolved yet. The item stays visible as blocked.
 const revalidateBackoff = 10 * time.Minute
 
+// revalidateGrace is how long a blocked create waits before a complete
+// listing that still has no matching object is treated as proof that the
+// effect did not happen. It prevents immediate replay while allowing a later
+// retry when the destination is clearly empty.
+const revalidateGrace = time.Hour
+
 // revalidateMaxBytes bounds the extra download used to verify an unconfirmed
 // upload. Larger files stay blocked rather than consuming unbounded bandwidth.
 const revalidateMaxBytes = 64 << 20
@@ -41,7 +47,7 @@ func (e *Executor) RevalidateBlocked(ctx context.Context) (int, error) {
 		if !item.NextAttempt.IsZero() && item.NextAttempt.After(now) {
 			continue
 		}
-		outcome, err := e.revalidateBlockedItem(ctx, item)
+		outcome, err := e.revalidateBlockedItem(ctx, item, now)
 		e.mu.Lock()
 		current, ok := e.itemLocked(item.ID)
 		if !ok {
@@ -60,6 +66,16 @@ func (e *Executor) RevalidateBlocked(ctx context.Context) (int, error) {
 			e.state.Completed[item.ID] = true
 			e.removeItemLocked(item.ID)
 			resolved++
+		case outcome.retry:
+			current.State = ItemQueued
+			current.Attempts = 0
+			current.NextAttempt = time.Time{}
+			current.LastError = ""
+			current.Recovered = false
+			current.BlockedAt = time.Time{}
+			current.UploadToken = ""
+			current.UploadOffset = 0
+			current.TempPath = ""
 		default:
 			current.NextAttempt = now.Add(revalidateBackoff)
 			current.LastError = outcome.reason
@@ -77,23 +93,25 @@ func (e *Executor) RevalidateBlocked(ctx context.Context) (int, error) {
 
 type revalidateOutcome struct {
 	committed bool
+	retry     bool
 	baseline  BaselineEntry
 	reason    string
 }
 
-func (e *Executor) revalidateBlockedItem(ctx context.Context, item Item) (revalidateOutcome, error) {
+func (e *Executor) revalidateBlockedItem(ctx context.Context, item Item, now time.Time) (revalidateOutcome, error) {
 	action := item.Action
 	switch {
 	case action.Kind == ActionUpload && action.Create && action.Local != nil:
-		return e.revalidateBlockedUpload(ctx, action)
+		return e.revalidateBlockedUpload(ctx, item, now)
 	case action.Kind == ActionDownload && action.Create && action.Remote != nil:
-		return e.revalidateBlockedDownload(ctx, action)
+		return e.revalidateBlockedDownload(ctx, item, now)
 	default:
 		return revalidateOutcome{reason: "this saved transfer needs a manual decision"}, nil
 	}
 }
 
-func (e *Executor) revalidateBlockedUpload(ctx context.Context, action Action) (revalidateOutcome, error) {
+func (e *Executor) revalidateBlockedUpload(ctx context.Context, item Item, now time.Time) (revalidateOutcome, error) {
+	action := item.Action
 	if action.Parent == "" {
 		return revalidateOutcome{reason: "the Drive folder for this file is missing"}, nil
 	}
@@ -127,8 +145,11 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, action Action) (
 	switch len(matches) {
 	case 0:
 		// A missing object is not proof that the write failed: Drive listings
-		// can lag a completed write. Keep it blocked rather than risk a
-		// duplicate or a lost outcome.
+		// can lag a completed write. After a grace period, a fresh complete
+		// listing is strong enough evidence to try the create again.
+		if item.BlockedAt.IsZero() || now.Sub(item.BlockedAt) >= revalidateGrace {
+			return revalidateOutcome{retry: true}, nil
+		}
 		return revalidateOutcome{reason: "Drive has no confirmed copy of this file yet"}, nil
 	case 1:
 	default:
@@ -138,7 +159,7 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, action Action) (
 	if obj.Size != size {
 		return revalidateOutcome{reason: "Drive already has a different file with this name"}, nil
 	}
-	remoteHash, remoteSize, err := e.hashRemote(ctx, obj.ID)
+	remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, obj.ID)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
@@ -156,9 +177,13 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, action Action) (
 	}, nil
 }
 
-func (e *Executor) revalidateBlockedDownload(ctx context.Context, action Action) (revalidateOutcome, error) {
+func (e *Executor) revalidateBlockedDownload(ctx context.Context, item Item, now time.Time) (revalidateOutcome, error) {
+	action := item.Action
 	info, err := e.root.Lstat(action.Path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if item.BlockedAt.IsZero() || now.Sub(item.BlockedAt) >= revalidateGrace {
+			return revalidateOutcome{retry: true}, nil
+		}
 		return revalidateOutcome{reason: "the file is not on this computer yet"}, nil
 	}
 	if err != nil {
@@ -174,7 +199,7 @@ func (e *Executor) revalidateBlockedDownload(ctx context.Context, action Action)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
-	remoteHash, remoteSize, err := e.hashRemote(ctx, action.Remote.ID)
+	remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, action.Remote.ID)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
@@ -217,8 +242,8 @@ func (e *Executor) listChildren(ctx context.Context, parent storage.ObjectID) ([
 	}
 }
 
-func (e *Executor) hashRemote(ctx context.Context, id storage.ObjectID) (string, int64, error) {
-	result, err := e.opts.Provider.Open(ctx, storage.ReadRequest{ID: id})
+func hashRemoteObject(ctx context.Context, provider storage.Provider, id storage.ObjectID) (string, int64, error) {
+	result, err := provider.Open(ctx, storage.ReadRequest{ID: id})
 	if err != nil {
 		return "", 0, err
 	}

@@ -16,6 +16,10 @@ type LocalEntry struct {
 	ModTime time.Time
 	FileID  string
 	Hash    string
+	// MetadataOnly marks a file whose bytes match the baseline while its stat
+	// metadata changed. The planner refreshes the baseline instead of
+	// treating the file as edited.
+	MetadataOnly bool
 }
 
 // RemoteEntry is the planner's normalized remote file record. ID and Revision
@@ -30,6 +34,10 @@ type RemoteEntry struct {
 	Size     int64
 	ModTime  time.Time
 	Hash     string
+	// MetadataOnly marks a remote object whose revision changed while its
+	// bytes still match the local copy. The planner refreshes the baseline
+	// instead of downloading the same content again.
+	MetadataOnly bool
 }
 
 // LocalRemoval is a local inventory removal. Only RemovedDeleted is a
@@ -217,6 +225,7 @@ const (
 	SkipUnsupported
 	SkipLocalUnknown
 	SkipSavedTransfer
+	SkipMetadataOnly
 )
 
 // Skip is one path the planner did not act on.

@@ -275,11 +275,25 @@ func planBaseline(plan *Plan, f pathFacts) {
 			return
 		}
 		localChanged := !sameLocal(localVersion(*f.local), base.Local)
+		if f.local.MetadataOnly {
+			localChanged = false
+		}
 		remoteChanged := !sameRemote(remoteVersion(*f.remote), base.Remote)
+		if f.remote.MetadataOnly {
+			remoteChanged = false
+		}
 		switch {
 		case !localChanged && !remoteChanged:
-			plan.skip(f.path, SkipUnchanged, "both sides match the baseline")
+			if f.local.MetadataOnly || f.remote.MetadataOnly {
+				plan.skip(f.path, SkipMetadataOnly, "content matches; only file metadata changed")
+			} else {
+				plan.skip(f.path, SkipUnchanged, "both sides match the baseline")
+			}
 		case localChanged && !remoteChanged:
+			if equalContent(*f.local, *f.remote) {
+				plan.skip(f.path, SkipEqualContent, "both sides have equal content")
+				return
+			}
 			parent := f.parent
 			if f.remote.Parent != "" {
 				parent = f.remote.Parent

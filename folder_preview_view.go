@@ -388,7 +388,7 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 			reason = "Matches a file filter"
 		case ksync.SkipUnsupported:
 			reason = skip.Detail
-			if skip.Detail == "this file changed after it was first synced" {
+			if skip.Detail == "this file changed on this computer" {
 				reason = "This file changed here. Kasane won’t replace the Drive copy automatically."
 				needsNewName = true
 			}

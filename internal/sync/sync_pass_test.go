@@ -85,8 +85,8 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 		t.Fatalf("remote folder = %+v, %v; expected four objects without duplicates", page, err)
 	}
 
-	// One-sided edits with a baseline ordinarily propose replacements. This
-	// slice must not apply them even when the provider supports the write.
+	// A remote-only edit is safe to download because the local copy still
+	// matches the baseline. A local-only edit needs an explicit replace.
 	writeLocal(t, local.Path, upload, []byte("longer local edit"))
 	if _, err := p.Write(ctx, storage.WriteRequest{
 		UploadRequest: storage.UploadRequest{Parent: dir.ID, ID: remote.ID, Expected: remote.Revision, Precondition: storage.MustMatchRevision, Size: 4},
@@ -95,12 +95,12 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err = SyncNewFiles(ctx, local, p, store)
-	if err != nil || len(result.Plan.Actions) != 0 {
-		t.Fatalf("sync after edits = %+v, %v; want no replacements", result, err)
+	if err != nil || len(result.Plan.Actions) != 1 {
+		t.Fatalf("sync after edits = %+v, %v; want one remote update", result, err)
 	}
+	requireAction(t, result.Plan, ActionDownload, download)
 	requireSkip(t, result.Plan, SkipUnsupported, upload)
-	requireSkip(t, result.Plan, SkipUnsupported, download)
-	localBytes(download, wantDown)
+	localBytes(download, []byte("edit"))
 	requireRemoteContent(t, p, upID, string(wantUp))
 }
 
@@ -229,6 +229,164 @@ func TestSyncNewFilesCommitsConfirmedBlockedUpload(t *testing.T) {
 	if _, ok := state.Baseline["photo.jpg"]; !ok || len(state.Items) != 0 {
 		t.Fatalf("journal = %+v, %v; want a committed baseline", state, err)
 	}
+}
+
+func TestSyncNewFilesRetriesOldBlockedUpload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	p.FailNext(storage.OpWrite, storage.ErrUnknownOutcome)
+	first, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || first.Transfers.Blocked != 1 {
+		t.Fatalf("first pass = %+v, %v; want a blocked transfer", first, err)
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items) != 1 {
+		t.Fatalf("journal = %+v, %v", state, err)
+	}
+	// A journal written before BlockedAt existed has no timestamp. A complete
+	// listing with no matching object is then enough to retry.
+	state.Items[0].BlockedAt = time.Time{}
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SyncNewFiles(ctx, local, p, store); !errors.Is(err, ErrPendingTransfers) {
+		t.Fatalf("recheck = %v; want the queued retry", err)
+	}
+	result, err := ResumeTransfers(ctx, local, p, store, nil, nil)
+	if err != nil || result.Transfers.Blocked != 0 {
+		t.Fatalf("resume = %+v, %v; want the retry committed", result, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 1 {
+		t.Fatalf("remote root = %+v, %v; want one uploaded object", page, err)
+	}
+	requireRemoteContent(t, p, page.Objects[0].ID, "photo bytes")
+}
+
+func TestSyncNewFilesIgnoresMetadataOnlyChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	first, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(first.Plan.Actions) != 1 {
+		t.Fatalf("first pass = %+v, %v; want the initial upload", first, err)
+	}
+	state, err := store.Load()
+	if err != nil || state.Baseline["photo.jpg"].Local.Hash == "" {
+		t.Fatalf("baseline = %+v, %v; want a content hash", state, err)
+	}
+
+	// Only the timestamp changes; the bytes are identical.
+	path := filepath.Join(local.Path, "photo.jpg")
+	later := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(second.Plan.Actions) != 0 {
+		t.Fatalf("metadata pass = %+v, %v; want no transfer", second, err)
+	}
+	requireSkip(t, second.Plan, SkipMetadataOnly, "photo.jpg")
+	state, err = store.Load()
+	if err != nil || !state.Baseline["photo.jpg"].Local.ModTime.Equal(info.ModTime()) {
+		t.Fatalf("baseline was not refreshed: %+v, %v", state, err)
+	}
+	third, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(third.Plan.Actions) != 0 {
+		t.Fatalf("repeat pass = %+v, %v; want no transfer", third, err)
+	}
+	requireSkip(t, third.Plan, SkipUnchanged, "photo.jpg")
+}
+
+func TestSyncNewFilesRepairsMissingBaselineHash(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	if _, err := SyncNewFiles(ctx, local, p, store); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := state.Baseline["photo.jpg"]
+	base.Local.Hash = ""
+	base.Remote.Hash = ""
+	state.Baseline["photo.jpg"] = base
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(local.Path, "photo.jpg")
+	later := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	result, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(result.Plan.Actions) != 0 {
+		t.Fatalf("repair pass = %+v, %v; want no transfer", result, err)
+	}
+	requireSkip(t, result.Plan, SkipMetadataOnly, "photo.jpg")
+	state, err = store.Load()
+	if err != nil || state.Baseline["photo.jpg"].Local.Hash == "" {
+		t.Fatalf("baseline hash was not repaired: %+v, %v", state, err)
+	}
+}
+
+func TestSyncNewFilesIgnoresRemoteRevisionOnlyChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	if _, err := SyncNewFiles(ctx, local, p, store); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := state.Baseline["photo.jpg"]
+	// Rewrite the same bytes so Drive gets a new revision without a content
+	// change.
+	obj, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{
+			Parent: "root", ID: base.Remote.ID, Expected: base.Remote.Revision,
+			Precondition: storage.MustMatchRevision, Size: int64(len("photo bytes")),
+		},
+		Content: strings.NewReader("photo bytes"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(result.Plan.Actions) != 0 {
+		t.Fatalf("revision pass = %+v, %v; want no download", result, err)
+	}
+	requireSkip(t, result.Plan, SkipMetadataOnly, "photo.jpg")
+	state, err = store.Load()
+	if err != nil || state.Baseline["photo.jpg"].Remote.Revision != obj.Revision {
+		t.Fatalf("baseline remote revision = %+v, %v; want %s", state, err, obj.Revision)
+	}
+	if data, err := os.ReadFile(filepath.Join(local.Path, "photo.jpg")); err != nil || string(data) != "photo bytes" {
+		t.Fatalf("local photo = %q, %v", data, err)
+	}
+	requireRemoteContent(t, p, obj.ID, "photo bytes")
 }
 
 func TestSyncNewFilesKeepsMismatchedBlockedUpload(t *testing.T) {

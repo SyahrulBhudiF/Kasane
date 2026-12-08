@@ -48,7 +48,7 @@ listener binds only to `127.0.0.1`.
 
 ## What enters cloud storage
 
-Only files in the selected folder are uploaded. The automatic loop reads listings and metadata, then streams new file contents; **Check files** is read-only until you confirm. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
+Only files in the selected folder are uploaded. The automatic loop reads listings and metadata; when a timestamp or file identity changes, it may read the file bytes to confirm the content is unchanged before deciding. **Check files** is read-only until you confirm. Downloads are written locally. History stays local. The provider's own access control, encryption, trash, and versioning rules apply to remote objects.
 
 ## Destructive actions
 

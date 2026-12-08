@@ -260,7 +260,7 @@ func (a *app) runFolder(run folderRun) {
 	if apply {
 		ctx, cancel = context.WithCancel(context.Background())
 	} else {
-		ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
 	}
 	done := make(chan struct{})
 	a.folderDone = done

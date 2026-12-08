@@ -9,6 +9,10 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
+// metadataHashMaxBytes bounds the read used to confirm that a file whose stat
+// metadata changed still has the baseline bytes.
+const metadataHashMaxBytes = 64 << 20
+
 // NewFilePreview holds the displayed plan and the root identities it was
 // observed against. ApplyNewFilePreview rechecks both roots and the plan.
 type NewFilePreview struct {
@@ -20,9 +24,10 @@ type NewFilePreview struct {
 	remote           storage.ObjectID
 }
 
-// PreviewNewFiles observes a pair without reading file contents, writing a
-// journal, or scheduling any transfers. Reading an existing journal avoids
-// treating already transferred files as new conflicts.
+// PreviewNewFiles observes a pair without writing a journal or scheduling any
+// transfers. It reads content only when a stat change needs confirmation that
+// the bytes are unchanged. Reading an existing journal avoids treating already
+// transferred files as new conflicts.
 func PreviewNewFiles(ctx context.Context, local RootConfig, provider storage.Provider, store Store) (NewFilePreview, error) {
 	state, err := store.Load()
 	if err != nil {
@@ -97,6 +102,95 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 			Path: rel, Kind: entry.Kind, Size: entry.Size, FileID: entry.FileID, ModTime: entry.ModTime,
 		})
 	}
+	remoteByPath := make(map[string]RemoteEntry, len(remote.Entries))
+	remoteDuplicates := make(map[string]bool, 0)
+	for _, entry := range remote.Entries {
+		if entry.Kind != EntryFile {
+			continue
+		}
+		if _, seen := remoteByPath[entry.Path]; seen {
+			remoteDuplicates[entry.Path] = true
+			continue
+		}
+		remoteByPath[entry.Path] = entry
+	}
+	for i := range input.Local.Entries {
+		entry := &input.Local.Entries[i]
+		base, ok := baseline[entry.Path]
+		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {
+			continue
+		}
+		if sameLocal(localVersion(*entry), base.Local) {
+			continue
+		}
+		want := base.Local.Hash
+		if want == "" {
+			want = base.Remote.Hash
+		}
+		if want == "" {
+			// Older journals may have lost their content hashes. When the
+			// remote object has the same size, compare the actual bytes once
+			// instead of treating the file as edited.
+			remoteEntry, found := remoteByPath[entry.Path]
+			if !found || remoteDuplicates[entry.Path] || remoteEntry.Size != entry.Size {
+				continue
+			}
+			localHash, localSize, err := hashFile(root, entry.Path)
+			if err != nil || localSize != entry.Size {
+				continue
+			}
+			remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, remoteEntry.ID)
+			if err != nil || remoteSize != localSize || remoteHash != localHash {
+				continue
+			}
+			entry.Hash = localHash
+			entry.MetadataOnly = true
+			continue
+		}
+		hash, size, err := hashFile(root, entry.Path)
+		if err != nil || size != entry.Size || hash != want {
+			continue
+		}
+		entry.Hash = hash
+		entry.MetadataOnly = true
+	}
+	localIndex := make(map[string]int, len(input.Local.Entries))
+	for i := range input.Local.Entries {
+		localIndex[input.Local.Entries[i].Path] = i
+	}
+	for i := range input.Remote.Entries {
+		entry := &input.Remote.Entries[i]
+		base, ok := baseline[entry.Path]
+		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {
+			continue
+		}
+		if sameRemote(remoteVersion(*entry), base.Remote) {
+			continue
+		}
+		index, ok := localIndex[entry.Path]
+		if !ok {
+			continue
+		}
+		local := &input.Local.Entries[index]
+		if local.Kind != EntryFile || local.Size != entry.Size {
+			continue
+		}
+		localHash := local.Hash
+		if localHash == "" {
+			hash, size, err := hashFile(root, local.Path)
+			if err != nil || size != entry.Size {
+				continue
+			}
+			localHash = hash
+			local.Hash = hash
+		}
+		remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, entry.ID)
+		if err != nil || remoteSize != entry.Size || remoteHash != localHash {
+			continue
+		}
+		entry.Hash = remoteHash
+		entry.MetadataOnly = true
+	}
 	for _, entry := range remote.Entries {
 		if !matcher.Includes(entry.Path, entry.Kind) {
 			input.Local.Removals = append(input.Local.Removals, LocalRemoval{Path: entry.Path, Reason: RemovedExcluded})
@@ -122,8 +216,16 @@ func newFilePlan(input Input, direction Direction, pending []Item) Plan {
 		case reserved(action.Path):
 		case !direction.Allows(action.Kind):
 			// Leave the baseline intact so switching direction can pick this up.
+		case action.Kind == ActionDownload && action.Reason == ReasonRemoteChanged:
+			// The local copy still matches the baseline, and the executor
+			// rechecks that precondition before replacing it.
+			creates = append(creates, action)
 		case !action.Create || (action.Kind != ActionUpload && action.Kind != ActionDownload):
-			plan.skip(action.Path, SkipUnsupported, "this file changed after it was first synced")
+			detail := "this file changed on this computer"
+			if action.Kind == ActionDeleteLocal || action.Kind == ActionDeleteRemote {
+				detail = "deleting files automatically is off"
+			}
+			plan.skip(action.Path, SkipUnsupported, detail)
 		case action.Kind == ActionUpload && action.Parent == "":
 			plan.skip(action.Path, SkipUnsupported, "the Drive parent folder is missing")
 		default:

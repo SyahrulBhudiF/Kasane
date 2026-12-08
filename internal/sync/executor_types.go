@@ -94,6 +94,7 @@ type Item struct {
 	TempPath     string    `json:"tempPath,omitempty"`
 	LastError    string    `json:"lastError,omitempty"`
 	Recovered    bool      `json:"recovered,omitempty"`
+	BlockedAt    time.Time `json:"blockedAt,omitempty"`
 }
 
 // Update is one progress notification. A slow consumer may miss updates;
