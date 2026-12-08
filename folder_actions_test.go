@@ -25,8 +25,8 @@ func TestFolderBrowserAddsDroppedFiles(t *testing.T) {
 	})
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.status = statusDisconnected
-	a.browseFolder(root, nil)
 	view := newTestView(a.view, 1000, 650)
+	a.browseFolder(root, nil)
 	waitUntil(t, "folder contents", func() bool {
 		view.Frame()
 		return view.HasText("Drop files here, or click to browse")
