@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3
+
+- Stop reporting unchanged files as edited when only their timestamp, file
+  identity, or Drive revision changed. Kasane compares the actual bytes and
+  refreshes the baseline when they match.
+- Download remote-only changes automatically; local-only changes still wait
+  for an explicit review.
+- Retry old blocked uploads after a grace period when a complete Drive
+  listing has no matching file.
+
 ## 0.2.2
 
 - Recheck saved uploads whose outcome was never confirmed. If Drive already
