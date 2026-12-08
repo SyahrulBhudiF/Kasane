@@ -1,0 +1,232 @@
+package sync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"time"
+
+	"github.com/syahrulbhudif/kasane/internal/storage"
+)
+
+// revalidateBackoff limits repeated destination reads for an item that cannot
+// be resolved yet. The item stays visible as blocked.
+const revalidateBackoff = 10 * time.Minute
+
+// revalidateMaxBytes bounds the extra download used to verify an unconfirmed
+// upload. Larger files stay blocked rather than consuming unbounded bandwidth.
+const revalidateMaxBytes = 64 << 20
+
+// RevalidateBlocked resolves blocked create-only transfers when the
+// destination proves the effect already happened. It never retries an unknown
+// outcome, never replaces an object, and never deletes anything.
+func (e *Executor) RevalidateBlocked(ctx context.Context) (int, error) {
+	e.mu.Lock()
+	if e.closed || e.started {
+		e.mu.Unlock()
+		return 0, ErrAlreadyStarted
+	}
+	items := append([]Item(nil), e.state.Items...)
+	now := e.clock()
+	e.mu.Unlock()
+
+	resolved := 0
+	for _, item := range items {
+		if item.State != ItemBlocked {
+			continue
+		}
+		if !item.NextAttempt.IsZero() && item.NextAttempt.After(now) {
+			continue
+		}
+		outcome, err := e.revalidateBlockedItem(ctx, item)
+		e.mu.Lock()
+		current, ok := e.itemLocked(item.ID)
+		if !ok {
+			e.mu.Unlock()
+			continue
+		}
+		switch {
+		case err != nil:
+			current.NextAttempt = now.Add(revalidateBackoff)
+			current.LastError = "could not check the saved transfer: " + err.Error()
+		case outcome.committed:
+			e.state.Baseline[item.Action.Path] = outcome.baseline
+			if e.state.Completed == nil {
+				e.state.Completed = make(map[string]bool)
+			}
+			e.state.Completed[item.ID] = true
+			e.removeItemLocked(item.ID)
+			resolved++
+		default:
+			current.NextAttempt = now.Add(revalidateBackoff)
+			current.LastError = outcome.reason
+		}
+		e.mu.Unlock()
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.state.Completed) != 0 {
+		e.pruneCompletedLocked()
+	}
+	return resolved, e.saveLocked()
+}
+
+type revalidateOutcome struct {
+	committed bool
+	baseline  BaselineEntry
+	reason    string
+}
+
+func (e *Executor) revalidateBlockedItem(ctx context.Context, item Item) (revalidateOutcome, error) {
+	action := item.Action
+	switch {
+	case action.Kind == ActionUpload && action.Create && action.Local != nil:
+		return e.revalidateBlockedUpload(ctx, action)
+	case action.Kind == ActionDownload && action.Create && action.Remote != nil:
+		return e.revalidateBlockedDownload(ctx, action)
+	default:
+		return revalidateOutcome{reason: "this saved transfer needs a manual decision"}, nil
+	}
+}
+
+func (e *Executor) revalidateBlockedUpload(ctx context.Context, action Action) (revalidateOutcome, error) {
+	if action.Parent == "" {
+		return revalidateOutcome{reason: "the Drive folder for this file is missing"}, nil
+	}
+	info, err := e.root.Lstat(action.Path)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return revalidateOutcome{reason: "the local file is no longer a regular file"}, nil
+	}
+	hash, size, err := hashFile(e.root, action.Path)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	if !matchesLocal(action.ExpectedLocal, info, hash) {
+		return revalidateOutcome{reason: "the local file changed while the transfer was uncertain"}, nil
+	}
+	if size > revalidateMaxBytes {
+		return revalidateOutcome{reason: "the saved transfer is too large to verify automatically"}, nil
+	}
+	objects, err := e.listChildren(ctx, action.Parent)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	var matches []storage.Object
+	for _, obj := range objects {
+		if obj.Kind == storage.KindFile && obj.Name == action.Name {
+			matches = append(matches, obj)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		// A missing object is not proof that the write failed: Drive listings
+		// can lag a completed write. Keep it blocked rather than risk a
+		// duplicate or a lost outcome.
+		return revalidateOutcome{reason: "Drive has no confirmed copy of this file yet"}, nil
+	case 1:
+	default:
+		return revalidateOutcome{reason: "Drive has more than one file with this name"}, nil
+	}
+	obj := matches[0]
+	if obj.Size != size {
+		return revalidateOutcome{reason: "Drive already has a different file with this name"}, nil
+	}
+	remoteHash, remoteSize, err := e.hashRemote(ctx, obj.ID)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	if remoteSize != size || remoteHash != hash {
+		return revalidateOutcome{reason: "Drive already has a different file with this name"}, nil
+	}
+	return revalidateOutcome{
+		committed: true,
+		baseline: BaselineEntry{
+			Path:  action.Path,
+			Local: LocalVersion{Kind: EntryFile, Size: size, ModTime: info.ModTime(), FileID: fileIdentity(info), Hash: hash},
+			Remote: RemoteVersion{ID: obj.ID, Kind: EntryFile, Revision: obj.Revision,
+				Size: remoteSize, ModTime: obj.ModTime, Hash: remoteHash},
+		},
+	}, nil
+}
+
+func (e *Executor) revalidateBlockedDownload(ctx context.Context, action Action) (revalidateOutcome, error) {
+	info, err := e.root.Lstat(action.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return revalidateOutcome{reason: "the file is not on this computer yet"}, nil
+	}
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return revalidateOutcome{reason: "the local file is no longer a regular file"}, nil
+	}
+	if action.Remote.Size > revalidateMaxBytes {
+		return revalidateOutcome{reason: "the saved transfer is too large to verify automatically"}, nil
+	}
+	hash, size, err := hashFile(e.root, action.Path)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	remoteHash, remoteSize, err := e.hashRemote(ctx, action.Remote.ID)
+	if err != nil {
+		return revalidateOutcome{}, err
+	}
+	if size != remoteSize || hash != remoteHash {
+		return revalidateOutcome{reason: "the local file differs from the Drive copy"}, nil
+	}
+	return revalidateOutcome{
+		committed: true,
+		baseline: BaselineEntry{
+			Path:  action.Path,
+			Local: LocalVersion{Kind: EntryFile, Size: size, ModTime: info.ModTime(), FileID: fileIdentity(info), Hash: hash},
+			Remote: RemoteVersion{ID: action.Remote.ID, Kind: EntryFile, Revision: action.Remote.Revision,
+				Size: remoteSize, ModTime: action.Remote.ModTime, Hash: remoteHash},
+		},
+	}, nil
+}
+
+func (e *Executor) listChildren(ctx context.Context, parent storage.ObjectID) ([]storage.Object, error) {
+	var out []storage.Object
+	cursors := make(map[storage.Cursor]bool)
+	for cursor := storage.Cursor(""); ; {
+		page, err := e.opts.Provider.List(ctx, storage.ListRequest{Parent: parent, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		for _, obj := range page.Objects {
+			if obj.Parent != parent {
+				return nil, ErrObservationIncomplete
+			}
+			out = append(out, obj)
+		}
+		if page.Next == "" {
+			return out, nil
+		}
+		if cursors[page.Next] {
+			return nil, ErrObservationIncomplete
+		}
+		cursors[page.Next] = true
+		cursor = page.Next
+	}
+}
+
+func (e *Executor) hashRemote(ctx context.Context, id storage.ObjectID) (string, int64, error) {
+	result, err := e.opts.Provider.Open(ctx, storage.ReadRequest{ID: id})
+	if err != nil {
+		return "", 0, err
+	}
+	defer result.Body.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, result.Body)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}

@@ -123,9 +123,9 @@ func newFilePlan(input Input, direction Direction, pending []Item) Plan {
 		case !direction.Allows(action.Kind):
 			// Leave the baseline intact so switching direction can pick this up.
 		case !action.Create || (action.Kind != ActionUpload && action.Kind != ActionDownload):
-			plan.skip(action.Path, SkipUnsupported, "this sync pass only creates new files")
+			plan.skip(action.Path, SkipUnsupported, "this file changed after it was first synced")
 		case action.Kind == ActionUpload && action.Parent == "":
-			plan.skip(action.Path, SkipUnsupported, "create the parent folder in storage before uploading")
+			plan.skip(action.Path, SkipUnsupported, "the Drive parent folder is missing")
 		default:
 			creates = append(creates, action)
 		}

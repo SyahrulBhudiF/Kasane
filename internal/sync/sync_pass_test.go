@@ -197,6 +197,65 @@ func TestSyncNewFilesDoesNotReplayUnknownWrite(t *testing.T) {
 	}
 }
 
+func TestSyncNewFilesCommitsConfirmedBlockedUpload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	p.FailNext(storage.OpWrite, storage.ErrUnknownOutcome)
+	first, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || first.Transfers.Blocked != 1 {
+		t.Fatalf("first pass = %+v, %v; want a blocked transfer", first, err)
+	}
+
+	// The write reached Drive but its response was lost.
+	if _, err := p.Create(ctx, "root", "photo.jpg", storage.KindFile, []byte("photo bytes")); err != nil {
+		t.Fatal(err)
+	}
+	second, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || second.Transfers.Blocked != 0 || second.Revalidated != 1 {
+		t.Fatalf("recheck = %+v, %v; want the confirmed upload committed", second, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 1 {
+		t.Fatalf("remote root = %+v, %v; want one object", page, err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := state.Baseline["photo.jpg"]; !ok || len(state.Items) != 0 {
+		t.Fatalf("journal = %+v, %v; want a committed baseline", state, err)
+	}
+}
+
+func TestSyncNewFilesKeepsMismatchedBlockedUpload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "photo.jpg", []byte("photo bytes"))
+	p.FailNext(storage.OpWrite, storage.ErrUnknownOutcome)
+	if _, err := SyncNewFiles(ctx, local, p, store); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Create(ctx, "root", "photo.jpg", storage.KindFile, []byte("different")); err != nil {
+		t.Fatal(err)
+	}
+	second, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || second.Transfers.Blocked != 1 {
+		t.Fatalf("recheck = %+v, %v; want the mismatched upload blocked", second, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(page.Objects) != 1 {
+		t.Fatalf("remote root = %+v, %v; want the existing object untouched", page, err)
+	}
+	requireRemoteContent(t, p, page.Objects[0].ID, "different")
+}
+
 type checkpointFailure struct {
 	Store
 	err error

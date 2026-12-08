@@ -169,7 +169,7 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 	}
 	left := len(result.Transfers.Items)
 	transferred := max(0, len(result.Plan.Actions)-(left-result.PreviouslyBlocked))
-	resumed := max(0, before-left)
+	resumed := max(0, before-left) + result.Revalidated
 	a.publish(func() {
 		if ctx.Err() != nil {
 			return

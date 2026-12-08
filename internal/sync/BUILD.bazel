@@ -19,6 +19,7 @@ go_library(
         "plan_resolve.go",
         "plan_types.go",
         "remote_scan.go",
+        "revalidate.go",
         "root.go",
         "rules.go",
         "scan.go",

@@ -16,6 +16,7 @@ type SyncResult struct {
 	Plan              Plan
 	Transfers         ExecutorStatus
 	PreviouslyBlocked int
+	Revalidated       int
 }
 
 // TransferControl pauses or resumes scheduling. Running transfers finish to a
@@ -34,6 +35,7 @@ func SyncNewFiles(ctx context.Context, local RootConfig, provider storage.Provid
 		decide: func(input Input, pending []Item) (Plan, error) {
 			return newFilePlan(input, local.Direction, pending), nil
 		},
+		revalidate: true,
 	})
 }
 
@@ -109,6 +111,11 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
+	revalidated, err := e.RevalidateBlocked(ctx)
+	if err != nil {
+		return result, err
+	}
+	result.Revalidated = revalidated
 	if len(e.state.Items) == 0 {
 		return result, nil
 	}
@@ -130,10 +137,11 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 }
 
 type applyOptions struct {
-	expected os.FileInfo
-	decide   func(Input, []Item) (Plan, error)
-	progress func(ExecutorStatus)
-	control  func(TransferControl)
+	expected   os.FileInfo
+	decide     func(Input, []Item) (Plan, error)
+	revalidate bool
+	progress   func(ExecutorStatus)
+	control    func(TransferControl)
 }
 
 func applyPass(ctx context.Context, local RootConfig, provider storage.Provider, store Store, opts applyOptions) (result SyncResult, _ error) {
@@ -153,6 +161,13 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
+	if opts.revalidate {
+		revalidated, err := e.RevalidateBlocked(ctx)
+		if err != nil {
+			return result, err
+		}
+		result.Revalidated = revalidated
+	}
 	for _, item := range e.state.Items {
 		if item.State != ItemBlocked {
 			return result, ErrPendingTransfers

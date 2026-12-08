@@ -380,6 +380,7 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 		helperText(t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
 	}
 	showUnchanged := false
+	needsNewName := false
 	for _, skip := range plan.Skipped {
 		var reason string
 		switch skip.Reason {
@@ -387,6 +388,10 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 			reason = "Matches a file filter"
 		case ksync.SkipUnsupported:
 			reason = skip.Detail
+			if skip.Detail == "this file changed after it was first synced" {
+				reason = "This file changed here. Kasane won’t replace the Drive copy automatically."
+				needsNewName = true
+			}
 		case ksync.SkipSavedTransfer:
 			reason = "Kasane couldn’t finish the last transfer"
 		default:
@@ -397,6 +402,9 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 			showUnchanged = true
 		}
 		row(skip.Path+" · "+reason, t.muted)
+	}
+	if needsNewName {
+		helperText(t, "To sync a changed file, save it with a new name or remove the old Drive copy, then check again.")
 	}
 	if shown > 30 {
 		helperText(t, fmt.Sprintf("Showing 30 of %d results.", shown))
