@@ -66,6 +66,19 @@ These are a Linux orb baseline, not budgets. Active transfer CPU, memory,
 throughput, and queue depth still need a documented fixture run before budgets
 are set.
 
+The `Release evidence (Linux)` CI job reruns the fixture journey, packages the
+app with `go tool mygo build`, launches the packaged binary through
+`.agents/skills/verifying-kasane/scripts/package-smoke.sh`, and uploads
+`release-evidence-linux` containing:
+
+- `release-journey.log` with the sanitized journey milestones and pass/fail result
+- `kasane-packaged.png` from the native window
+- `metrics.txt` with startup, idle RSS, and idle CPU
+- the Linux `.deb`, `.rpm`, and `.tar.gz` packages
+
+The job runs on pull requests and `main` pushes. It does not need provider
+credentials and does not contact Google Drive.
+
 ## Remaining release gates
 
 - **Live Google Drive:** no disposable account or OAuth client is available in

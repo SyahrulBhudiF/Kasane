@@ -78,6 +78,7 @@ func TestReleaseJourney(t *testing.T) {
 	}
 	clickAndWait(a, "Transfer new files")
 	waitAutoSnapshot(t, a)
+	t.Log("fixture journey: connected, excluded, transferred 2 uploads and 2 downloads")
 
 	requireLocalBytes(t, local, "notes/local.txt", []byte("local utf8"))
 	requireLocalBytes(t, local, "nested/data.bin", []byte{0, 1, 2, 0xff})
@@ -121,6 +122,7 @@ func TestReleaseJourney(t *testing.T) {
 	}
 	view.Key(0, ui.KeyEscape)
 	view.Frame()
+	t.Log("fixture journey: restart reused the saved folder, rules, and journal")
 
 	// Edit the same file on both sides against the last common revision.
 	writeJourneyFile(t, local, "notes/local.txt", []byte("local edit"))
@@ -170,6 +172,7 @@ func TestReleaseJourney(t *testing.T) {
 		t.Fatal("keep both did not preserve the remote version")
 	}
 	requireLocalBytes(t, local, filepath.Join("notes", copyName), []byte("remote edit"))
+	t.Log("fixture journey: edit/edit conflict kept both copies")
 
 	// Delete a downloaded file, take a named snapshot, compare it with the
 	// previous automatic snapshot, and restore the deleted file through History.
@@ -231,6 +234,7 @@ func TestReleaseJourney(t *testing.T) {
 	if !containsText(view.Texts(), "Uploads: 0   Downloads: 0   Conflicts: 0") {
 		t.Fatalf("post-restore preview = %q", view.Texts())
 	}
+	t.Log("fixture journey: restored the deleted file and replayed no stale write")
 }
 
 func writeJourneyFile(t *testing.T, root, rel string, data []byte) {
