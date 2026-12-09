@@ -149,9 +149,17 @@ func TestReleaseJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	clickAndWait(restarted, "Review again")
-	if !view.HasText("Different copies of the same file") || !view.HasText("Keep both copies") {
+	if !view.HasText("Different copies of the same file") || !view.HasText("Review different copies") {
 		t.Fatalf("conflict was not offered: %q", view.Texts())
 	}
+	if err := view.Click("Review different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("notes/local.txt"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
 	if err := view.Click("Keep both copies"); err != nil {
 		t.Fatal(err)
 	}

@@ -28,6 +28,9 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(local, "new folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	p := fixture.New(fixture.Options{PageSize: 1, Capabilities: fixture.FullCapabilities()})
 	var download storage.Object
 	for name, content := range map[string]string{"download.txt": "remote only", "conflict.txt": "remote version", "private.txt": "excluded"} {
@@ -76,7 +79,17 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Preview sync")
 	waitDone(t, a.folderDone, "successful preview")
 	view.Frame()
-	for _, text := range []string{"Google Drive: Example Drive", "Copy 1 file to Google Drive", "Copy 1 file to this computer", "upload.txt", "download.txt", "Different copies of the same file", "conflict.txt", "On this device", "In Google Drive", "Files that stay as they are", "private.txt · You chose to leave this out"} {
+	title, ok := view.Find("Check files before copying")
+	if !ok {
+		t.Fatal("missing preview title")
+	}
+	for _, label := range []string{"Choose files to leave out", "Change folder", "Transfer new files", "Cancel"} {
+		rect, ok := view.Find(label)
+		if !ok || rect.X < title.X || rect.X+rect.W > title.X+512 || rect.Y+rect.H > 580 {
+			t.Errorf("button %q outside dialog: %+v", label, rect)
+		}
+	}
+	for _, text := range []string{"Google Drive: Example Drive", "Create 1 folder in Google Drive", "new folder", "Copy 1 file to Google Drive", "Copy 1 file to this computer", "upload.txt", "download.txt", "Different copies of the same file", "Review different copies", "Files that stay as they are", "private.txt · You chose to leave this out"} {
 		if !view.HasText(text) {
 			t.Errorf("missing %q: %q", text, view.Texts())
 		}
@@ -87,7 +100,7 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 		t.Fatal("Escape did not discard the preview draft")
 	}
 	entries, err := os.ReadDir(local)
-	if err != nil || len(entries) != 2 {
+	if err != nil || len(entries) != 3 {
 		t.Fatalf("preview changed local files: %+v, %v", entries, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(local, "conflict.txt")); err != nil || string(data) != "local version" {
@@ -282,7 +295,15 @@ func TestResolveConflictKeepBothPreservesRemoteVersion(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	clickAndWait("Preview sync")
-	if !view.HasText("Different copies of the same file") || !view.HasText("Keep both copies") {
+	if err := view.Click("Review different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("doc.txt"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("Review different copies") || !view.HasText("Keep both copies") {
 		t.Fatalf("missing conflict choices: %q", view.Texts())
 	}
 	focused := false
@@ -352,6 +373,14 @@ func TestKeepRemoteWorksWithoutConditionalRemoteWrites(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	clickAndWait("Preview sync")
+	if err := view.Click("Review different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("doc.txt"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
 	if !view.HasText("This storage can’t safely replace a Drive file. Keep Drive copy saves your local copy first; to keep your own copy or both, resolve this file in Drive.") {
 		t.Fatalf("missing capability copy: %q", view.Texts())
 	}
@@ -384,6 +413,129 @@ func TestKeepRemoteWorksWithoutConditionalRemoteWrites(t *testing.T) {
 		}
 	}
 	requireRemoteBytes(t, p, remote.ID, "remote bytes")
+}
+
+func TestReviewManyConflictsSearchAndKeepDriveCopy(t *testing.T) {
+	ctx := context.Background()
+	local := t.TempDir()
+	p := fixture.New(fixture.Options{})
+	var target storage.Object
+	for i := range 100 {
+		name := fmt.Sprintf("file-%03d.txt", i)
+		if err := os.WriteFile(filepath.Join(local, name), []byte("local"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		obj, err := p.Create(ctx, "root", name, storage.KindFile, []byte("remote"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 99 {
+			target = obj
+		}
+	}
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{provider: p}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
+	a.start()
+	waitDone(t, a.startupDone, "connection")
+	view := newTestView(a.view, 1000, 650)
+	for _, label := range []string{"Choose local folder", "Preview sync"} {
+		if err := view.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, a.folderDone, label)
+		view.Frame()
+	}
+	if len(a.folder.plan.Conflicts) != 100 {
+		t.Fatalf("conflicts = %d", len(a.folder.plan.Conflicts))
+	}
+	if err := view.Click("Review different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("100 of 100 files") || view.HasText("file-099.txt") {
+		t.Fatalf("list does not show a bounded initial viewport: %q", view.Texts())
+	}
+	if err := view.Click("Search different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("missing")
+	view.Frame()
+	if !view.HasText("0 of 100 files") || !view.HasText("No files match. Try another search or filter.") {
+		t.Fatalf("search did not report no matches: %q", view.Texts())
+	}
+	view.Key(ui.Cmd, ui.KeyA)
+	view.Type("file-099")
+	view.Frame()
+	if !view.HasText("1 of 100 files") {
+		t.Fatalf("search did not narrow results: %q", view.Texts())
+	}
+	if err := view.Click("Filter different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("Needs Drive"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("0 of 100 files") {
+		t.Fatalf("filter did not hide files with a choice here: %q", view.Texts())
+	}
+	if err := view.Click("Filter different copies"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("All files"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("1 of 100 files") {
+		t.Fatalf("filter did not restore files: %q", view.Texts())
+	}
+	if err := view.Click("file-099.txt"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	before := a.folderDone
+	if err := view.Click("Keep my copy"); err != nil {
+		t.Fatal(err)
+	}
+	if a.folderDone != before || a.folder.busy() {
+		t.Fatal("unsafe remote overwrite started")
+	}
+	if err := view.Click("Keep Drive copy"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.folderDone, "keep Drive copy")
+	view.Frame()
+	waitAutoSnapshot(t, a)
+	view.Frame()
+	if !view.HasText("99 of 99 files") {
+		t.Fatalf("resolved file stayed in review: %q", view.Texts())
+	}
+	if data, err := os.ReadFile(filepath.Join(local, "file-099.txt")); err != nil || string(data) != "remote" {
+		t.Fatalf("selected file = %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(local, "file-098.txt")); err != nil || string(data) != "local" {
+		t.Fatalf("other file changed = %q, %v", data, err)
+	}
+	entries, err := os.ReadDir(local)
+	if err != nil || len(entries) != 101 {
+		t.Fatalf("local files = %d, %v", len(entries), err)
+	}
+	known := make(map[string]bool, 100)
+	for i := range 100 {
+		known[fmt.Sprintf("file-%03d.txt", i)] = true
+	}
+	for _, entry := range entries {
+		if !known[entry.Name()] {
+			if data, err := os.ReadFile(filepath.Join(local, entry.Name())); err != nil || string(data) != "local" {
+				t.Fatalf("saved local copy = %q, %v", data, err)
+			}
+		}
+	}
+	requireRemoteBytes(t, p, target.ID, "remote")
 }
 
 func requireRemoteBytes(t *testing.T, p storage.Provider, id storage.ObjectID, want string) {

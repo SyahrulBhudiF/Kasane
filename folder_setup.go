@@ -26,6 +26,10 @@ type folderSetup struct {
 	path, include, exclude string
 	skipSig                *ui.Signal[bool]
 	skipItems              *ui.Signal[[]string]
+	conflictQuery          *ui.Signal[string]
+	conflictFilter         *ui.Signal[string]
+	selectedConflict       *ui.Signal[string]
+	reviewConflicts        bool
 	plan                   *ksync.NewFilePreview
 	showFilters            bool
 	applying               bool
@@ -499,6 +503,23 @@ func (a *app) runFolder(run folderRun) {
 				switch {
 				case resolve:
 					a.recordActivity(fmt.Sprintf("Conflict resolved. New transfers: %d.", len(result.Plan.Actions)))
+					if s.plan != nil {
+						remaining := s.plan.Conflicts[:0]
+						for _, conflict := range s.plan.Conflicts {
+							if conflict.ID != run.conflictID {
+								remaining = append(remaining, conflict)
+							}
+						}
+						s.plan.Conflicts = remaining
+					}
+					if s.selectedConflict != nil {
+						s.selectedConflict.Set("")
+						s.conflictQuery.Set("")
+					}
+					if s.plan == nil || len(s.plan.Conflicts) == 0 {
+						a.closeFolderSetup()
+					}
+					return
 				default:
 					a.recordActivity(fmt.Sprintf("New files transferred: %d. Conflicts left untouched: %d.", len(result.Plan.Actions), len(result.Plan.Conflicts)))
 				}

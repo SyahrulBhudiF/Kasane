@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -156,6 +157,10 @@ func (a *app) folderSetupModal() {
 		a.folderSetupView(t)
 		return
 	}
+	if s.reviewConflicts && s.plan != nil && !s.applying {
+		a.conflictReview(t, *s.plan)
+		return
+	}
 	ui.Column().Style(style.Width(512), style.Gap(12)).Children(func() {
 		reviewing := s.pair != nil || s.path != "" && s.path == a.synced.path
 		title := "Check files before copying"
@@ -163,7 +168,7 @@ func (a *app) folderSetupModal() {
 			title = "What will sync?"
 		}
 		modalHeader(t, title, "")
-		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(373)).Children(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(280)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 				remoteName := a.cfg.RootName
 				if s.pair != nil {
@@ -215,11 +220,12 @@ func (a *app) folderSetupModal() {
 				}
 			})
 		})
+		divider(t)
 		note := "Copying new files won’t replace or delete anything."
 		if s.plan != nil {
 			switch {
 			case len(s.plan.Conflicts) > 0:
-				note = "Kasane compares both copies before changing anything."
+				note = "Different copies stay unchanged until you choose what to keep."
 			case len(s.plan.Actions) == 0 && hasSavedTransferSkip(s.plan.Plan):
 				note = "Kasane won’t change these files."
 			}
@@ -233,22 +239,31 @@ func (a *app) folderSetupModal() {
 			note = "Kasane rechecks both copies before writing. Your original is saved as a conflict copy; stopping saves the remaining queue."
 		}
 		helperText(t, note)
+		if !s.applying {
+			actionRow(t, func() {
+				blocked := a.status != statusConnected || s.busy()
+				if s.path != "" {
+					label := "Choose files to leave out"
+					if s.showFilters {
+						label = "Hide file choices"
+					}
+					ui.Button(label).Disabled(blocked).OnClick(func() {
+						s.showFilters = !s.showFilters
+						if s.showFilters {
+							s.plan = nil
+						}
+						a.postSyncUI()
+					})
+				}
+				if !reviewing {
+					ui.Button("Change folder").Disabled(blocked).OnClick(func() {
+						a.chooseLocalFolder()
+					})
+				}
+			})
+		}
 		actionRow(t, func() {
 			blocked := a.status != statusConnected || s.busy()
-			if s.path != "" && !s.applying {
-				label := "Choose files to leave out"
-				if s.showFilters {
-					label = "Hide file choices"
-				}
-				ui.Button(label).Disabled(blocked).OnClick(func() {
-					s.showFilters = !s.showFilters
-					// Changing filters requires a fresh preview before approval.
-					if s.showFilters {
-						s.plan = nil
-					}
-					a.postSyncUI()
-				})
-			}
 			// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 			switch {
 			case s.applying:
@@ -269,12 +284,6 @@ func (a *app) folderSetupModal() {
 			default:
 				ui.PrimaryButton("Preview sync").Disabled(blocked || s.path == "").OnClick(func() {
 					a.previewFolder()
-				})
-			}
-			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
-			if !reviewing && !s.applying {
-				ui.Button("Change folder").Disabled(blocked).OnClick(func() {
-					a.chooseLocalFolder()
 				})
 			}
 			// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
@@ -398,10 +407,18 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 		}
 		shown++
 	}
+	if len(plan.Conflicts) > 0 {
+		sectionTitle(t, "Different copies of the same file")
+		helperText(t, fmt.Sprintf("%d %s need your choice. Other files can still be copied.", len(plan.Conflicts), plural(len(plan.Conflicts), "file", "files")))
+		ui.Button("Review different copies").Disabled(a.folder.applying).OnClick(func() {
+			a.folder.reviewConflicts = true
+			a.postSyncUI()
+		})
+	}
 	for _, group := range []struct {
 		destination string
 		kind        ksync.ActionKind
-	}{{"Google Drive", ksync.ActionUpload}, {"this computer", ksync.ActionDownload}} {
+	}{{"Google Drive", ksync.ActionCreateRemoteFolder}, {"Google Drive", ksync.ActionUpload}, {"this computer", ksync.ActionDownload}} {
 		count := 0
 		for _, action := range plan.Actions {
 			if action.Kind == group.kind {
@@ -409,12 +426,16 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 			}
 		}
 		if count > 0 {
-			sectionTitle(t, fmt.Sprintf("Copy %d %s to %s", count, plural(count, "file", "files"), group.destination))
+			if group.kind == ksync.ActionCreateRemoteFolder {
+				sectionTitle(t, fmt.Sprintf("Create %d %s in Google Drive", count, plural(count, "folder", "folders")))
+			} else {
+				sectionTitle(t, fmt.Sprintf("Copy %d %s to %s", count, plural(count, "file", "files"), group.destination))
+			}
 			switch remaining := 30 - shown; {
 			case remaining <= 0:
-				helperText(t, "The rest of this list is not shown here. All files will still be copied.")
+				helperText(t, "The rest of this list is not shown here. All items will still be included.")
 			case count > remaining:
-				helperText(t, fmt.Sprintf("Showing the first %d. All %d will be copied.", remaining, count))
+				helperText(t, fmt.Sprintf("Showing the first %d. All %d will be included.", remaining, count))
 			}
 			for _, action := range plan.Actions {
 				if action.Kind == group.kind {
@@ -422,46 +443,6 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 				}
 			}
 		}
-	}
-	if len(plan.Conflicts) > 0 {
-		sectionTitle(t, "Different copies of the same file")
-	}
-	for i, conflict := range plan.Conflicts {
-		if i >= 5 || a.folder.applying {
-			row(conflict.Path, t.ink)
-			continue
-		}
-		shown++
-		// TODO(mygo 1.0): listCard no longer takes a context: give the key to the element it makes with .Key
-		listCard(t, func() {
-			listRow(t, func() {
-				// TODO(mygo 1.0): .Gap(t.gapS) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
-					statusPill(t, toneDanger, "Both changed")
-					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(conflict.Path).Style(style.Grow(1), style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
-				})
-				// TODO(mygo 1.0): .Gap(t.gapM) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Gap(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapM)).Children(func() {
-					local, remote := "No local copy", "No cloud copy"
-					if f := conflict.Local; f != nil {
-						local = conflictVersion(f.Kind, f.Size, f.ModTime)
-					}
-					if f := conflict.Remote; f != nil {
-						remote = conflictVersion(f.Kind, f.Size, f.ModTime)
-					} else if len(conflict.Remotes) > 0 {
-						remote = fmt.Sprintf("%d copies with the same name", len(conflict.Remotes))
-					}
-					versionSummary(t, "On this device", local)
-					versionSummary(t, "In Google Drive", remote)
-				})
-				a.conflictChoices(t, conflict, preview.Capabilities)
-			})
-		})
-	}
-	if len(plan.Conflicts) > 5 {
-		helperText(t, fmt.Sprintf("Showing choices for 5 of %d conflicts.", len(plan.Conflicts)))
 	}
 	showUnchanged := false
 	needsNewName := false
@@ -495,6 +476,102 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 	}
 }
 
+func (a *app) conflictReview(t palette, preview ksync.NewFilePreview) {
+	s := &a.folder
+	if s.conflictQuery == nil {
+		s.conflictQuery = ui.NewSignal("")
+		s.conflictFilter = ui.NewSignal("All files")
+		s.selectedConflict = ui.NewSignal("")
+	}
+	rows := func() []ksync.Conflict {
+		query := strings.ToLower(strings.TrimSpace(s.conflictQuery.Get()))
+		filter := s.conflictFilter.Get()
+		result := make([]ksync.Conflict, 0, len(preview.Conflicts))
+		for _, conflict := range preview.Conflicts {
+			if !strings.Contains(strings.ToLower(conflict.Path), query) {
+				continue
+			}
+			local, remote, both, _ := a.availableConflictChoices(conflict, preview.Capabilities)
+			canChoose := local || remote || both
+			if filter == "Can choose here" && !canChoose || filter == "Needs Drive" && canChoose {
+				continue
+			}
+			result = append(result, conflict)
+		}
+		return result
+	}
+	ui.Column().Style(style.Width(512), style.Gap(8)).Children(func() {
+		modalHeader(t, "Review different copies", "Choose a file to see your options. Nothing changes until you choose.")
+		ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
+			ui.TextInput(s.conflictQuery).Placeholder("Search files or folders").Label("Search different copies").Style(style.Grow(1))
+			ui.Select(s.conflictFilter, []string{"All files", "Can choose here", "Needs Drive"}).Label("Filter different copies").Style(style.Width(156))
+		})
+		ui.Text(func() string { return fmt.Sprintf("%d of %d files", len(rows()), len(preview.Conflicts)) }).Style(style.FontSize(t.small), style.TextColor(t.muted))
+		ui.Box().Style(style.Width(style.Fill), style.Height(126), style.BorderWidth(1), style.BorderColor(t.border), style.Radius(t.radius)).Children(func() {
+			ui.Show(func() bool { return len(rows()) == 0 }, func() {
+				message := "No files match. Try another search or filter."
+				if len(preview.Conflicts) == 0 {
+					message = "No different copies left to review."
+				}
+				helperText(t, message)
+			})
+			ui.Show(func() bool { return len(rows()) > 0 }, func() {
+				ui.List(rows, func(c ksync.Conflict) string { return c.ID }, func(c ksync.Conflict, _ ui.ListRow) {
+					ui.ButtonBase().Role(ui.RoleButton).Label(c.Path).FocusRing(true).
+						Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8), style.Background(func() style.Color {
+							if s.selectedConflict.Get() == c.ID {
+								return t.accentSoft
+							}
+							return style.Transparent
+						}), style.Hover(style.Background(t.accentSoft))).
+						OnClick(func() { s.selectedConflict.Set(c.ID) }).Children(func() {
+						ui.Text(c.Path).Style(style.Width(style.Fill), style.FontSize(t.body), style.TextColor(t.ink), style.SingleLine(true), style.Ellipsis("…"))
+					})
+				}).Style(style.Width(style.Fill), style.Height(style.Fill)).RowHeight(42).KeepScrollbars(true).Label("Different copies")
+			})
+		})
+		ui.Dynamic(func() {
+			id := s.selectedConflict.Get()
+			var selected *ksync.Conflict
+			for _, conflict := range rows() {
+				if conflict.ID == id {
+					selected = &conflict
+					break
+				}
+			}
+			if selected == nil {
+				helperText(t, "Select a file above to compare its copies.")
+				return
+			}
+			conflict := *selected
+			ui.Text(conflict.Path).Style(style.Width(style.Fill), style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink), style.SingleLine(true), style.Ellipsis("…"))
+			ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapM)).Children(func() {
+				local, remote := "No local copy", "No cloud copy"
+				if f := conflict.Local; f != nil {
+					local = conflictVersion(f.Kind, f.Size, f.ModTime)
+				}
+				if f := conflict.Remote; f != nil {
+					remote = conflictVersion(f.Kind, f.Size, f.ModTime)
+				} else if len(conflict.Remotes) > 0 {
+					remote = fmt.Sprintf("%d copies with the same name", len(conflict.Remotes))
+				}
+				versionSummary(t, "On this device", local)
+				versionSummary(t, "In Google Drive", remote)
+			})
+			a.conflictChoices(t, conflict, preview.Capabilities)
+		})
+		if s.err != "" {
+			errorBanner(t, s.err)
+		}
+		actionRow(t, func() {
+			ui.Button("Back to sync").OnClick(func() {
+				s.reviewConflicts = false
+				a.postSyncUI()
+			})
+		})
+	})
+}
+
 func conflictVersion(kind ksync.EntryKind, size int64, modified time.Time) string {
 	detail := "Folder"
 	if kind == ksync.EntryFile {
@@ -516,17 +593,7 @@ func hasSavedTransferSkip(plan ksync.Plan) bool {
 }
 
 func (a *app) conflictChoices(t palette, conflict ksync.Conflict, caps storage.Capabilities) {
-	local, remote, both, note := resolutionOptions(conflict, caps)
-	direction := a.synced.direction
-	if a.folder.pair != nil {
-		direction = a.folder.pair.root.Direction
-	}
-	if direction != ksync.TwoWay {
-		local = local && direction == ksync.UploadOnly
-		remote = remote && direction == ksync.DownloadOnly
-		both = both && direction == ksync.UploadOnly && conflict.Kind == ksync.ConflictLocalChangedRemoteDeleted
-		note = "Your sync direction limits which copies Kasane can keep."
-	}
+	local, remote, both, note := a.availableConflictChoices(conflict, caps)
 	actionRow(t, func() {
 		ui.Button("Keep my copy").Key("keep-local-" + conflict.ID).Disabled(!local).OnClick(func() {
 			a.resolveConflict(conflict.ID, ksync.KeepLocal)
@@ -541,6 +608,21 @@ func (a *app) conflictChoices(t palette, conflict ksync.Conflict, caps storage.C
 	if note != "" {
 		helperText(t, note)
 	}
+}
+
+func (a *app) availableConflictChoices(conflict ksync.Conflict, caps storage.Capabilities) (local, remote, both bool, note string) {
+	local, remote, both, note = resolutionOptions(conflict, caps)
+	direction := a.synced.direction
+	if a.folder.pair != nil {
+		direction = a.folder.pair.root.Direction
+	}
+	if direction != ksync.TwoWay {
+		local = local && direction == ksync.UploadOnly
+		remote = remote && direction == ksync.DownloadOnly
+		both = both && direction == ksync.UploadOnly && conflict.Kind == ksync.ConflictLocalChangedRemoteDeleted
+		note = "Your sync direction limits which copies Kasane can keep."
+	}
+	return local, remote, both, note
 }
 
 func resolutionOptions(conflict ksync.Conflict, caps storage.Capabilities) (local, remote, both bool, note string) {
