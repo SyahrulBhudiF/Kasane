@@ -313,7 +313,7 @@ func (a *app) reviewExtraPair(pair *folderPair) {
 			}
 			include, exclude := strings.Join(root.Rules.Include, "\n"), strings.Join(root.Rules.Exclude, "\n")
 			a.folder = folderSetup{pair: pair, path: root.Path, open: true, include: include, exclude: exclude,
-				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude)}
+				skipSig: ui.NewSignal(include != "" || exclude != "")}
 			a.previewFolder()
 		})
 	}()

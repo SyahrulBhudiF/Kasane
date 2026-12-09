@@ -69,13 +69,11 @@ func TestReleaseJourney(t *testing.T) {
 		view.Frame()
 	}
 	clickAndWait(a, "Choose local folder")
-	if err := view.Click("File filters"); err != nil {
+	if err := view.Click("Choose files to leave out"); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.Click("Ignore patterns"); err != nil {
-		t.Fatal(err)
-	}
-	view.Type("excluded")
+	a.addSkipPaths([]string{filepath.Join(local, "excluded")})
+	view.Frame()
 	clickAndWait(a, "Preview sync")
 	if !view.HasText("Copy 2 files to Google Drive") || !view.HasText("Copy 2 files to this computer") {
 		t.Fatalf("first preview = %q", view.Texts())
@@ -117,7 +115,7 @@ func TestReleaseJourney(t *testing.T) {
 	restarted.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
 	restarted.start()
 	waitDone(t, restarted.startupDone, "restarted connection")
-	if restarted.synced.path != local || restarted.synced.pairID != a.synced.pairID || restarted.synced.exclude != "excluded" {
+	if restarted.synced.path != local || restarted.synced.pairID != a.synced.pairID || restarted.synced.exclude != "literal:excluded" {
 		t.Fatalf("restarted folder = %+v, want %s/%s", restarted.synced, local, a.synced.pairID)
 	}
 	view = newTestView(restarted.view, 1000, 650)

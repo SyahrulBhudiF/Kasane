@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,12 +24,13 @@ type folderSetup struct {
 	open, picking          bool
 	setup                  bool
 	path, include, exclude string
-	includeSig, excludeSig *ui.Signal[string]
 	skipSig                *ui.Signal[bool]
+	skipItems              *ui.Signal[[]string]
 	plan                   *ksync.NewFilePreview
 	showFilters            bool
 	applying               bool
 	resolving              bool
+	filterPicking          bool
 	progress               ksync.ExecutorStatus
 	control                ksync.TransferControl
 	total                  int
@@ -35,7 +38,29 @@ type folderSetup struct {
 	cancel                 context.CancelFunc
 }
 
-func (s folderSetup) busy() bool { return s.picking || s.cancel != nil }
+func (s folderSetup) busy() bool { return s.picking || s.filterPicking || s.cancel != nil }
+
+func (s *folderSetup) initSkipItems() {
+	if s.skipItems == nil {
+		items := ruleLines(s.exclude)
+		s.skipItems = ui.NewSignalFunc(items, slices.Equal[[]string])
+	}
+	if s.skipSig == nil {
+		s.skipSig = ui.NewSignal(len(s.skipItems.Get()) > 0 || s.include != "")
+	}
+}
+
+func (s *folderSetup) syncRules() (string, string) {
+	if s.skipSig != nil && !s.skipSig.Get() {
+		return "", ""
+	}
+	include := s.include
+	exclude := s.exclude
+	if s.skipItems != nil {
+		exclude = strings.Join(s.skipItems.Get(), "\n")
+	}
+	return include, exclude
+}
 
 func pickLocalFolder(parent *mygo.Window) (string, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -45,6 +70,108 @@ func pickLocalFolder(parent *mygo.Window) (string, error) {
 		return "", err
 	}
 	return paths[0], nil
+}
+
+func pickSkipItems(parent *mygo.Window, root string, folders bool) ([]string, error) {
+	title, button := "Choose files to leave out", "Leave these out"
+	if folders {
+		title, button = "Choose folders to leave out", "Leave these out"
+	}
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: parent, Title: title, DefaultPath: root, Directory: folders,
+		Multiple: true, ButtonLabel: button,
+	})
+}
+
+func (a *app) chooseSkip(folders bool) {
+	s := &a.folder
+	if !s.open || s.path == "" || s.busy() {
+		return
+	}
+	s.initSkipItems()
+	s.filterPicking = true
+	root := s.path
+	go func() {
+		paths, err := a.pickSkip(a.win, root, folders)
+		a.publish(func() {
+			s.filterPicking = false
+			if !s.open || s.path != root {
+				return
+			}
+			if err != nil {
+				s.err = "Kasane couldn’t open the picker. Try again."
+				a.logError("skip picker", err)
+				a.postSyncUI()
+				return
+			}
+			if len(paths) > 0 {
+				a.addSkipPaths(paths)
+			}
+			a.postSyncUI()
+		})
+	}()
+}
+
+func (a *app) addSkipPaths(paths []string) {
+	s := &a.folder
+	if !s.open || s.path == "" {
+		return
+	}
+	s.initSkipItems()
+	items := append([]string(nil), s.skipItems.Get()...)
+	seen := make(map[string]bool, len(items))
+	for _, rule := range items {
+		seen[rule] = true
+	}
+	added := false
+	for _, path := range paths {
+		rel, err := filepath.Rel(s.path, path)
+		if err != nil {
+			continue
+		}
+		rel, err = ksync.NormalizeRel(filepath.ToSlash(rel))
+		if err != nil {
+			continue
+		}
+		rule := ksync.LiteralExclude(rel)
+		if seen[rule] {
+			continue
+		}
+		items = append(items, rule)
+		seen[rule] = true
+		added = true
+	}
+	if !added {
+		s.err = "Choose a file or folder inside this folder."
+		return
+	}
+	sort.Strings(items)
+	s.err = ""
+	s.skipItems.Set(items)
+	if s.skipSig != nil {
+		s.skipSig.Set(true)
+	}
+	s.exclude = strings.Join(items, "\n")
+	s.plan = nil
+	a.postSyncUI()
+}
+
+func (a *app) removeSkipRule(rule string) {
+	s := &a.folder
+	if s.skipItems == nil {
+		return
+	}
+	items := append([]string(nil), s.skipItems.Get()...)
+	for i, item := range items {
+		if item == rule {
+			items = append(items[:i], items[i+1:]...)
+			break
+		}
+	}
+	s.skipItems.Set(items)
+	s.exclude = strings.Join(items, "\n")
+	s.plan = nil
+	a.postSyncUI()
 }
 
 func (a *app) chooseLocalFolder() {
@@ -114,7 +241,6 @@ func (a *app) chooseLocalFolderAuto() {
 				include, exclude = a.synced.include, a.synced.exclude
 			}
 			a.folder = folderSetup{open: true, setup: true, path: path, include: include, exclude: exclude,
-				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude),
 				skipSig: ui.NewSignal(include != "" || exclude != "")}
 			a.openFolderErr = ""
 			a.postSyncUI()
@@ -127,23 +253,17 @@ func (a *app) startFolderSetup() {
 	if s.path == "" || s.busy() {
 		return
 	}
-	include, exclude := "", ""
-	if s.skipSig != nil && s.skipSig.Get() {
-		include, exclude = s.include, s.exclude
-		if s.includeSig != nil {
-			include, exclude = s.includeSig.Get(), s.excludeSig.Get()
-		}
-	}
+	include, exclude := s.syncRules()
 	rules := ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}
 	if err := rules.Validate(); err != nil {
-		s.err = "Check the file filters: " + err.Error()
+		s.err = "Kasane couldn’t save these choices: " + err.Error()
 		return
 	}
 	if s.pair != nil {
 		root := s.pair.root
 		root.Rules = rules
 		if err := a.savePairRoot(root); err != nil {
-			s.err = "Kasane couldn’t save these filters. Try again."
+			s.err = "Kasane couldn’t save these choices. Try again."
 			a.logError("folder setup", err)
 			return
 		}
@@ -257,14 +377,11 @@ func (a *app) runFolder(run folderRun) {
 	} else if local.ID != ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)) {
 		local = ksync.RootConfig{ID: ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)), Path: s.path}
 	}
-	include, exclude := s.include, s.exclude
-	if s.includeSig != nil {
-		include, exclude = s.includeSig.Get(), s.excludeSig.Get()
-	}
+	include, exclude := s.syncRules()
 	local.Rules = ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}
 	journal := ksync.NewFileStore(filepath.Join(profile, "sync", string(local.ID)+".json"))
 	if err := local.Rules.Validate(); err != nil {
-		s.plan, s.err = nil, "Check the folder rules: "+err.Error()
+		s.plan, s.err = nil, "Kasane couldn’t use these choices: "+err.Error()
 		return
 	}
 	if apply {
@@ -463,7 +580,7 @@ func previewError(err error) string {
 	case errors.Is(err, ksync.ErrPendingTransfers):
 		return "Close this preview so Kasane can finish its saved transfers in the background, then try again. Make sure sync is on for this folder."
 	case errors.Is(err, ksync.ErrQueueFull):
-		return "Too many files for one transfer. Narrow the Include or Ignore rules and preview again."
+		return "Too many files for one transfer. Leave out some folders or files and preview again."
 	case errors.Is(err, storage.ErrAuthRequired):
 		return "Close the preview and reconnect Google Drive to continue."
 	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):

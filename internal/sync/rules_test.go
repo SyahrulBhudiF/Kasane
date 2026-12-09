@@ -88,6 +88,29 @@ func TestMatcherIncludeDirContainer(t *testing.T) {
 	}
 }
 
+func TestMatcherLiteralExclude(t *testing.T) {
+	m, err := CompileRules(Rules{Exclude: []string{
+		LiteralExclude("Photos [raw]"),
+		LiteralExclude("notes/today?.txt"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"Photos [raw]", "Photos [raw]/shot.jpg", "notes/today?.txt"} {
+		if !m.Excluded(rel) {
+			t.Errorf("literal exclude did not cover %q", rel)
+		}
+	}
+	for _, rel := range []string{"Photos r", "Photos [raw] 2/shot.jpg", "notes/today1.txt"} {
+		if m.Excluded(rel) {
+			t.Errorf("literal exclude covered unrelated %q", rel)
+		}
+	}
+	if !m.Match("other.txt", false) {
+		t.Error("literal exclude must not remove unrelated files")
+	}
+}
+
 func TestMatcherExcludeWins(t *testing.T) {
 	m, err := CompileRules(Rules{
 		Include: []string{"docs"},

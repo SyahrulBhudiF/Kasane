@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -143,7 +145,7 @@ func (a *app) reviewSavedFolder() {
 		return
 	}
 	a.folder = folderSetup{open: true, path: a.synced.path, include: a.synced.include, exclude: a.synced.exclude,
-		includeSig: ui.NewSignal(a.synced.include), excludeSig: ui.NewSignal(a.synced.exclude)}
+		skipSig: ui.NewSignal(a.synced.include != "" || a.synced.exclude != "")}
 	a.previewFolder()
 }
 
@@ -209,7 +211,7 @@ func (a *app) folderSetupModal() {
 					a.showFolderPreview(t, *s.plan)
 				}
 				if s.showFilters && !s.applying {
-					s.filterFields(t)
+					a.filterFields(t)
 				}
 			})
 		})
@@ -234,9 +236,9 @@ func (a *app) folderSetupModal() {
 		actionRow(t, func() {
 			blocked := a.status != statusConnected || s.busy()
 			if s.path != "" && !s.applying {
-				label := "File filters"
+				label := "Choose files to leave out"
 				if s.showFilters {
-					label = "Hide file filters"
+					label = "Hide file choices"
 				}
 				ui.Button(label).Disabled(blocked).OnClick(func() {
 					s.showFilters = !s.showFilters
@@ -303,9 +305,10 @@ func (a *app) folderSetupView(t palette) {
 			Style(style.FontSize(t.body), style.TextColor(t.muted))
 		ui.Text("Kasane will sync new files automatically. You can change this later in Folder settings.").
 			Style(style.FontSize(t.body), style.TextColor(t.ink))
-		ui.Checkbox(s.skipSig, "Skip some files or folders")
+		ui.Checkbox(s.skipSig, "Don’t sync some files or folders")
+		helperText(t, "Everything else in this folder keeps syncing.")
 		ui.Show(s.skipSig, func() {
-			s.filterFields(t)
+			a.filterFields(t)
 		})
 		if s.err != "" {
 			errorBanner(t, s.err)
@@ -325,22 +328,57 @@ func (s *folderSetup) completedTransfers() int {
 	return max(0, s.total+s.plan.BlockedTransfers-len(s.progress.Items))
 }
 
-func (s *folderSetup) filterFields(t palette) {
-	sectionTitle(t, "Choose which files to sync")
-	helperText(t, "One name or pattern per line. Leave both blank to sync everything. Skip always takes priority.")
-	if s.includeSig == nil {
-		s.includeSig = ui.NewSignal(s.include)
-		s.excludeSig = ui.NewSignal(s.exclude)
+func (a *app) filterFields(t palette) {
+	s := &a.folder
+	s.initSkipItems()
+	sectionTitle(t, "Choose what not to sync")
+	helperText(t, "Pick files or folders to leave out.")
+	if s.include != "" {
+		ui.Text("This folder still uses an older “only these files” filter.").
+			Style(style.FontSize(t.small), style.TextColor(t.muted))
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS)).Children(func() {
-		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-			ui.Text("Only these files").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
-			ui.TextArea(s.includeSig).Label("Include patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
+	ui.Show(func() bool { return len(s.skipItems.Get()) == 0 }, func() {
+		helperText(t, "Nothing is left out yet.")
+	})
+	ui.Show(func() bool { return len(s.skipItems.Get()) > 0 }, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+			ui.For(s.skipItems, func(rule string) string { return rule }, func(rule string) {
+				label := rule
+				icon := fileIcon
+				if path, ok := ksync.LiteralPath(rule); ok {
+					label = path
+					if info, err := os.Stat(filepath.Join(s.path, filepath.FromSlash(path))); err == nil && info.IsDir() {
+						icon = folderIcon
+					}
+				}
+				ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
+					drawIcon(icon, t.dark)
+					ui.Text(label).Style(style.Grow(1), style.FontSize(t.body), style.TextColor(t.ink), style.Ellipsis("…"))
+					ui.Button("Remove").Disabled(s.busy()).OnClick(func() {
+						a.removeSkipRule(rule)
+					})
+				})
+			})
 		})
-		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-			ui.Text("Skip these files").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
-			ui.TextArea(s.excludeSig).Label("Ignore patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
+	})
+	actionRow(t, func() {
+		ui.Button("Leave out files").Disabled(s.busy()).OnClick(func() {
+			a.chooseSkip(false)
 		})
+		ui.Button("Leave out folders").Disabled(s.busy()).OnClick(func() {
+			a.chooseSkip(true)
+		})
+		if s.include != "" || len(s.skipItems.Peek()) > 0 {
+			ui.Button("Sync everything instead").OnClick(func() {
+				s.include = ""
+				s.exclude = ""
+				s.skipItems.Set(nil)
+				s.skipSig.Set(false)
+				s.showFilters = false
+				s.plan = nil
+				a.postSyncUI()
+			})
+		}
 	})
 }
 
@@ -425,7 +463,7 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 		var reason string
 		switch skip.Reason {
 		case ksync.SkipExcluded:
-			reason = "Matches a file filter"
+			reason = "You chose to leave this out"
 		case ksync.SkipUnsupported:
 			reason = skip.Detail
 			if skip.Detail == "this file changed on this computer" {

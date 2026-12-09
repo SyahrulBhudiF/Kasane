@@ -13,9 +13,28 @@ import (
 // covers its descendants. Excludes win over includes. If Include is empty,
 // every non-excluded path is included. Negation with a leading "!" is not
 // supported; use Exclude instead.
+//
+// An exclude rule prefixed with "literal:" is an exact relative path chosen in
+// the interface, not a glob. It covers the path and its descendants, so names
+// such as "Photos [raw]" work without being read as a character class.
 type Rules struct {
 	Include []string `json:"include,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
+}
+
+const literalRulePrefix = "literal:"
+
+// LiteralExclude returns an exclude rule for an exact relative path.
+func LiteralExclude(rel string) string {
+	return literalRulePrefix + rel
+}
+
+// LiteralPath returns the path in an exact-path exclude rule.
+func LiteralPath(rule string) (string, bool) {
+	if !strings.HasPrefix(rule, literalRulePrefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(rule, literalRulePrefix), true
 }
 
 // Validate reports whether every pattern is well formed.
@@ -29,6 +48,7 @@ func (r Rules) Validate() error {
 type Matcher struct {
 	include []string
 	exclude []string
+	literal []string
 }
 
 // CompileRules validates and normalizes a rule set.
@@ -42,6 +62,14 @@ func CompileRules(r Rules) (*Matcher, error) {
 		m.include = append(m.include, np)
 	}
 	for _, p := range r.Exclude {
+		if literal, ok := LiteralPath(p); ok {
+			np, err := NormalizeRel(literal)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrInvalidRules, err)
+			}
+			m.literal = append(m.literal, np)
+			continue
+		}
 		np, err := normalizePattern(p)
 		if err != nil {
 			return nil, err
@@ -76,7 +104,7 @@ func (m *Matcher) Excluded(rel string) bool {
 	if err != nil {
 		return false
 	}
-	return matchAny(m.exclude, rel)
+	return matchAny(m.exclude, rel) || matchLiteral(m.literal, rel)
 }
 
 // Match reports whether rel is included. Directories and files are filtered the
@@ -86,7 +114,7 @@ func (m *Matcher) Match(rel string, isDir bool) bool {
 	if err != nil {
 		return false
 	}
-	if matchAny(m.exclude, rel) {
+	if m.Excluded(rel) {
 		return false
 	}
 	if len(m.include) == 0 {
@@ -103,7 +131,7 @@ func (m *Matcher) IncludeDir(rel string) bool {
 	if err != nil {
 		return false
 	}
-	if matchAny(m.exclude, rel) {
+	if m.Excluded(rel) {
 		return false
 	}
 	if len(m.include) == 0 {
@@ -123,6 +151,15 @@ func (m *Matcher) Includes(rel string, kind EntryKind) bool {
 func matchAny(patterns []string, rel string) bool {
 	for _, p := range patterns {
 		if matchesOrAncestor(p, rel) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchLiteral(paths []string, rel string) bool {
+	for _, p := range paths {
+		if rel == p || strings.HasPrefix(rel, p+"/") {
 			return true
 		}
 	}

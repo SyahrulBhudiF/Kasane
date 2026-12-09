@@ -141,6 +141,9 @@ func TestAutoSyncFolderSetupCanSkipFiles(t *testing.T) {
 	})
 	a.manualPreview = false
 	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
+	a.pickSkip = func(*mygo.Window, string, bool) ([]string, error) {
+		return []string{filepath.Join(local, "skip.tmp")}, nil
+	}
 	a.start()
 	waitDone(t, a.startupDone, "connection")
 	view := newTestView(a.view, 1000, 650)
@@ -149,14 +152,17 @@ func TestAutoSyncFolderSetupCanSkipFiles(t *testing.T) {
 	}
 	waitDone(t, a.folderDone, "folder picker")
 	view.Frame()
-	if err := view.Click("Skip some files or folders"); err != nil {
+	if err := view.Click("Don’t sync some files or folders"); err != nil {
 		t.Fatal(err)
 	}
 	view.Frame()
-	if err := view.Click("Ignore patterns"); err != nil {
+	if err := view.Click("Leave out files"); err != nil {
 		t.Fatal(err)
 	}
-	view.Type("*.tmp")
+	waitUntil(t, "skip file chosen", func() bool {
+		view.Frame()
+		return view.HasText("skip.tmp") && view.HasText("Remove")
+	})
 	if err := view.Click("Start syncing"); err != nil {
 		t.Fatal(err)
 	}
@@ -169,8 +175,8 @@ func TestAutoSyncFolderSetupCanSkipFiles(t *testing.T) {
 	if _, ok := findRemote(t, p, "skip.tmp"); ok {
 		t.Fatal("excluded file was uploaded")
 	}
-	if a.synced.exclude != "*.tmp" {
-		t.Fatalf("saved exclude = %q, want *.tmp", a.synced.exclude)
+	if a.synced.exclude != ksync.LiteralExclude("skip.tmp") {
+		t.Fatalf("saved exclude = %q, want a literal skip.tmp rule", a.synced.exclude)
 	}
 }
 

@@ -27,6 +27,7 @@ type appOptions struct {
 	Connector  connector
 	OAuth      drive.OAuthConfig
 	PickFolder func(*mygo.Window) (string, error)
+	PickSkip   func(*mygo.Window, string, bool) ([]string, error)
 	// ManualPreview keeps the review/transfer workflow used by tests and the
 	// advanced view. The shipped app starts automatic sync after folder choice.
 	ManualPreview bool
@@ -64,6 +65,7 @@ type app struct {
 	store         drive.TokenStore
 	connector     connector
 	pickFolder    func(*mygo.Window) (string, error)
+	pickSkip      func(*mygo.Window, string, bool) ([]string, error)
 	manualPreview bool
 	folder        folderSetup
 	synced        syncedFolder
@@ -128,6 +130,7 @@ func newApp(opts appOptions) *app {
 		store:         opts.Store,
 		connector:     opts.Connector,
 		pickFolder:    opts.PickFolder,
+		pickSkip:      opts.PickSkip,
 		manualPreview: opts.ManualPreview,
 		oauth:         opts.OAuth,
 		folderName:    "Kasane",
@@ -144,6 +147,9 @@ func newApp(opts appOptions) *app {
 	}
 	if a.pickFolder == nil {
 		a.pickFolder = pickLocalFolder
+	}
+	if a.pickSkip == nil {
+		a.pickSkip = pickSkipItems
 	}
 	if a.oauth.ClientID == "" {
 		a.oauth = drive.OAuthConfig{ClientID: googleClientID, ClientSecret: googleClientSecret}

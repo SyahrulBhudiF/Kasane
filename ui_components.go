@@ -25,6 +25,7 @@ func outline(path string) lineIcon {
 var (
 	homeIcon     = outline("M3 10 12 3l9 7M5 9v11h14V9M10 20v-6h4v6")
 	folderIcon   = outline("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18")
+	fileIcon     = outline("M6 3h8l4 4v14H6zM14 3v5h4")
 	activityIcon = outline("M2 12h5l3-7 4 14 3-7h5")
 	historyIcon  = outline("M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7M12 7v5l4 2")
 	settingsIcon = outline("M9 3h6l1 3 3 1 2 4-2 3v3l-4 3-3-1-3 1-4-3v-3l-2-3 2-4 3-1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z")

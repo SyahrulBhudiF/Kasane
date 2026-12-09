@@ -482,7 +482,6 @@ func (a *app) folderSettings(t palette) {
 			ui.Button("Change files to sync").Style(s.Width(s.Fill)).Disabled(a.folder.busy()).OnClick(func() {
 				b.settings = false
 				a.folder = folderSetup{setup: true, pair: pair, path: path, include: include, exclude: exclude,
-					includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude),
 					skipSig: ui.NewSignal(include != "" || exclude != "")}
 				a.folder.open = true
 				a.postSyncUI()
@@ -537,8 +536,20 @@ func (a *app) folderSettings(t palette) {
 }
 
 func rulesSummary(include, exclude string) string {
-	if strings.TrimSpace(include) == "" && strings.TrimSpace(exclude) == "" {
-		return "All files in this folder."
+	if strings.TrimSpace(include) != "" {
+		return "An older “only these files” filter is active. Open it to sync everything."
 	}
-	return "Custom filters are active."
+	rules := ruleLines(exclude)
+	switch len(rules) {
+	case 0:
+		return "Everything in this folder syncs."
+	case 1:
+		label := rules[0]
+		if path, ok := ksync.LiteralPath(label); ok {
+			label = path
+		}
+		return "Skipping " + label + "."
+	default:
+		return fmt.Sprintf("Skipping %d items.", len(rules))
+	}
 }

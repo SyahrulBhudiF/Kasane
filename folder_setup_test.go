@@ -58,15 +58,15 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Choose local folder")
 	waitDone(t, a.folderDone, "folder picker")
 	view.Frame()
-	if _, ok := view.Find("Ignore patterns"); ok {
-		t.Fatal("file filters appeared before opening them")
+	if view.HasText("Choose what not to sync") {
+		t.Fatal("file choices appeared before opening them")
 	}
-	click("File filters")
-	click("Ignore patterns")
-	if !view.Focused("Ignore patterns") {
-		t.Fatal("Ignore patterns is not keyboard focused")
+	click("Choose files to leave out")
+	a.addSkipPaths([]string{filepath.Join(local, "private.txt")})
+	view.Frame()
+	if !view.HasText("private.txt") || !view.HasText("Remove") {
+		t.Fatalf("skip list missing the chosen file: %q", view.Texts())
 	}
-	view.Type("private.txt")
 	click("Preview sync")
 	waitDone(t, a.folderDone, "failed preview")
 	view.Frame()
@@ -76,7 +76,7 @@ func TestFirstSyncPreviewIsReadOnly(t *testing.T) {
 	click("Preview sync")
 	waitDone(t, a.folderDone, "successful preview")
 	view.Frame()
-	for _, text := range []string{"Google Drive: Example Drive", "Copy 1 file to Google Drive", "Copy 1 file to this computer", "upload.txt", "download.txt", "Different copies of the same file", "conflict.txt", "On this device", "In Google Drive", "Files that stay as they are", "private.txt · Matches a file filter"} {
+	for _, text := range []string{"Google Drive: Example Drive", "Copy 1 file to Google Drive", "Copy 1 file to this computer", "upload.txt", "download.txt", "Different copies of the same file", "conflict.txt", "On this device", "In Google Drive", "Files that stay as they are", "private.txt · You chose to leave this out"} {
 		if !view.HasText(text) {
 			t.Errorf("missing %q: %q", text, view.Texts())
 		}
@@ -183,9 +183,8 @@ func TestTransferRequiresCurrentReview(t *testing.T) {
 	}
 	clickAndWait("Choose local folder")
 	a.folder.include = "*.txt"
-	if a.folder.includeSig != nil {
-		a.folder.includeSig.Set("*.txt")
-	}
+	a.folder.initSkipItems()
+	a.folder.skipSig.Set(true)
 	view.Frame()
 	clickAndWait("Preview sync")
 	if _, err := p.Create(ctx, "root", "download.txt", storage.KindFile, []byte("late remote payload")); err != nil {
