@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.9
+
+- Create nested folders in Google Drive before uploading their files, including
+  empty folders, and resume safely after an interrupted folder create.
+- Review every sync conflict in a searchable, filterable list with per-file
+  details; resolving one conflict updates the remaining list.
+- Keep folder search and filter menus open while thumbnails and page data
+  refresh in the background.
+- Treat malformed Google Drive responses as retryable instead of ending the
+  sync.
+
 ## 0.2.8
 
 - Simplify folder browsing with a fixed toolbar, virtualized grid and list,
