@@ -82,6 +82,7 @@ func TestMultipleFoldersSyncIndependently(t *testing.T) {
 	}
 	click("Choose folder")
 	waitDone(t, a.folderDone, "first folder")
+	click("Start syncing")
 	pick(letters)
 	click("Add another folder")
 	waitUntil(t, "existing Drive folder choices", func() bool {

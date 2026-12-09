@@ -91,6 +91,10 @@ Only files in the selected folder are uploaded. The automatic loop reads listing
 
 **History content is unavailable or damaged.** A snapshot blob is missing or corrupt. The store refuses that snapshot rather than restoring partial content. Delete the damaged History directory only if you accept losing that recovery data.
 
+**PDF preview is blank or unavailable.** The bundled PDFium library could not
+render the first page. Use **Open in default app**; the PDF is not uploaded
+for preview.
+
 **"Waiting to sync."** Kasane is offline or Drive is temporarily unavailable. It retries while the app stays open. Check the connection; if it says **Reconnect Google Drive**, sign in again.
 
 **Drive shows duplicate names or a Workspace file is missing.** Duplicate remote names are conflicts, not a silent merge. Workspace documents, shortcuts, symlinks, and special files are skipped; export or replace them with ordinary files if they must sync.

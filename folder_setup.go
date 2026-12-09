@@ -20,8 +20,10 @@ import (
 type folderSetup struct {
 	pair                   *folderPair
 	open, picking          bool
+	setup                  bool
 	path, include, exclude string
 	includeSig, excludeSig *ui.Signal[string]
+	skipSig                *ui.Signal[bool]
 	plan                   *ksync.NewFilePreview
 	showFilters            bool
 	applying               bool
@@ -107,23 +109,60 @@ func (a *app) chooseLocalFolderAuto() {
 				a.startAutoSyncLocked()
 				return
 			}
-			pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, path)
 			include, exclude := "", ""
-			if a.synced.pairID == pairID {
+			if a.synced.pairID == syncPairID(a.cfg.Provider, a.cfg.RootID, path) {
 				include, exclude = a.synced.include, a.synced.exclude
 			}
-			if err := a.saveSyncedFolder(path, include, exclude, pairID); err != nil {
-				a.auto.phase, a.auto.detail = autoSyncAttention, "Kasane couldn’t save this folder. Try another folder."
-				return
-			}
-			if a.synced.pairID != pairID {
-				a.synced = syncedFolder{path: path, pairID: pairID}
-			}
+			a.folder = folderSetup{open: true, setup: true, path: path, include: include, exclude: exclude,
+				includeSig: ui.NewSignal(include), excludeSig: ui.NewSignal(exclude),
+				skipSig: ui.NewSignal(include != "" || exclude != "")}
 			a.openFolderErr = ""
-			a.recordActivity("This folder now syncs automatically.")
-			a.startAutoSyncLocked()
+			a.postSyncUI()
 		})
 	}()
+}
+
+func (a *app) startFolderSetup() {
+	s := &a.folder
+	if s.path == "" || s.busy() {
+		return
+	}
+	include, exclude := "", ""
+	if s.skipSig != nil && s.skipSig.Get() {
+		include, exclude = s.include, s.exclude
+		if s.includeSig != nil {
+			include, exclude = s.includeSig.Get(), s.excludeSig.Get()
+		}
+	}
+	rules := ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}
+	if err := rules.Validate(); err != nil {
+		s.err = "Check the file filters: " + err.Error()
+		return
+	}
+	if s.pair != nil {
+		root := s.pair.root
+		root.Rules = rules
+		if err := a.savePairRoot(root); err != nil {
+			s.err = "Kasane couldn’t save these filters. Try again."
+			a.logError("folder setup", err)
+			return
+		}
+		s.pair.root = root
+		a.closeFolderSetup()
+		return
+	}
+	pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, s.path)
+	if err := a.saveSyncedFolder(s.path, include, exclude, pairID); err != nil {
+		s.err = "Kasane couldn’t save this folder. Try another folder."
+		a.logError("folder setup", err)
+		return
+	}
+	if a.synced.pairID != pairID {
+		a.synced = syncedFolder{path: s.path, pairID: pairID}
+	}
+	a.synced.include, a.synced.exclude = include, exclude
+	a.recordActivity("This folder now syncs automatically.")
+	a.closeFolderSetup()
 }
 
 func selectedFolder(path, profile string) (string, error) {

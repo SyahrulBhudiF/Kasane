@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.6
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/zalando/go-keyring v0.2.8
@@ -15,7 +16,6 @@ require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect

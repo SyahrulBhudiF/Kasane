@@ -92,6 +92,10 @@ func TestAutoSyncRetriesBothDirectionsAfterOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, a.folderDone, "folder picker")
+	view.Frame()
+	if err := view.Click("Start syncing"); err != nil {
+		t.Fatal(err)
+	}
 
 	phase := func() autoSyncPhase {
 		a.mu.Lock()

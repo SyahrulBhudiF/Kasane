@@ -59,6 +59,10 @@ func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, a.folderDone, "folder picker")
+	view.Frame()
+	if err := view.Click("Start syncing"); err != nil {
+		t.Fatal(err)
+	}
 	waitUntil(t, "initial automatic sync", func() bool {
 		view.Frame()
 		_, remotePhoto := findRemote(t, p, "photo.jpg")
@@ -122,6 +126,52 @@ func TestAutoSyncRestartsFromSavedFolder(t *testing.T) {
 		return ok
 	})
 	requireRemoteFile(t, p, "restart.jpg", "restart photo")
+}
+
+func TestAutoSyncFolderSetupCanSkipFiles(t *testing.T) {
+	local := t.TempDir()
+	for name, content := range map[string]string{"keep.txt": "keep", "skip.tmp": "skip"} {
+		if err := os.WriteFile(filepath.Join(local, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{provider: p}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	a.manualPreview = false
+	a.pickFolder = func(*mygo.Window) (string, error) { return local, nil }
+	a.start()
+	waitDone(t, a.startupDone, "connection")
+	view := newTestView(a.view, 1000, 650)
+	if err := view.Click("Choose folder"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, a.folderDone, "folder picker")
+	view.Frame()
+	if err := view.Click("Skip some files or folders"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if err := view.Click("Ignore patterns"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("*.tmp")
+	if err := view.Click("Start syncing"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.stopAutoSync)
+	waitUntil(t, "keep uploaded", func() bool {
+		view.Frame()
+		_, ok := findRemote(t, p, "keep.txt")
+		return ok
+	})
+	if _, ok := findRemote(t, p, "skip.tmp"); ok {
+		t.Fatal("excluded file was uploaded")
+	}
+	if a.synced.exclude != "*.tmp" {
+		t.Fatalf("saved exclude = %q, want *.tmp", a.synced.exclude)
+	}
 }
 
 func findRemote(t *testing.T, p storage.Provider, name string) (storage.Object, bool) {

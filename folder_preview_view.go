@@ -150,6 +150,10 @@ func (a *app) reviewSavedFolder() {
 func (a *app) folderSetupModal() {
 	t := tokens()
 	s := &a.folder
+	if s.setup {
+		a.folderSetupView(t)
+		return
+	}
 	ui.Column().Style(style.Width(512), style.Gap(12)).Children(func() {
 		reviewing := s.pair != nil || s.path != "" && s.path == a.synced.path
 		title := "Check files before copying"
@@ -288,24 +292,53 @@ func (a *app) folderSetupModal() {
 	})
 }
 
+func (a *app) folderSetupView(t palette) {
+	s := &a.folder
+	if s.skipSig == nil {
+		s.skipSig = ui.NewSignal(false)
+	}
+	ui.Column().Style(style.Width(512), style.Gap(12)).Children(func() {
+		modalHeader(t, "Sync this folder?", "")
+		ui.Text("On this device: "+folderDisplayName(s.path)).
+			Style(style.FontSize(t.body), style.TextColor(t.muted))
+		ui.Text("Kasane will sync new files automatically. You can change this later in Folder settings.").
+			Style(style.FontSize(t.body), style.TextColor(t.ink))
+		ui.Checkbox(s.skipSig, "Skip some files or folders")
+		ui.Show(s.skipSig, func() {
+			s.filterFields(t)
+		})
+		if s.err != "" {
+			errorBanner(t, s.err)
+		}
+		actionRow(t, func() {
+			ui.PrimaryButton("Start syncing").Disabled(s.busy()).OnClick(func() {
+				a.startFolderSetup()
+			})
+			ui.Button("Cancel").OnClick(func() {
+				a.closeFolderSetup()
+			})
+		})
+	})
+}
+
 func (s *folderSetup) completedTransfers() int {
 	return max(0, s.total+s.plan.BlockedTransfers-len(s.progress.Items))
 }
 
 func (s *folderSetup) filterFields(t palette) {
-	sectionTitle(t, "Choose which files to copy")
-	helperText(t, "Enter one name or pattern per line. Leave Include blank to include everything. Ignore always takes priority.")
+	sectionTitle(t, "Choose which files to sync")
+	helperText(t, "One name or pattern per line. Leave both blank to sync everything. Skip always takes priority.")
 	if s.includeSig == nil {
 		s.includeSig = ui.NewSignal(s.include)
 		s.excludeSig = ui.NewSignal(s.exclude)
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-			ui.Text("Include").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
+			ui.Text("Only these files").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
 			ui.TextArea(s.includeSig).Label("Include patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
 		})
 		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-			ui.Text("Ignore").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
+			ui.Text("Skip these files").Style(style.FontSize(t.small), style.FontWeight(style.Bold), style.TextColor(t.ink))
 			ui.TextArea(s.excludeSig).Label("Ignore patterns").Style(style.Height(96), style.Width(style.Fill)).Disabled(s.busy())
 		})
 	})

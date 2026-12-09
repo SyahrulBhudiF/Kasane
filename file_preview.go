@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/syahrulbhudif/kasane/internal/pdfium"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
@@ -19,12 +20,14 @@ type previewKind uint8
 const (
 	previewText previewKind = iota
 	previewImage
+	previewPDF
 	previewOther
 )
 
 const (
 	maxPreviewText  = 1 << 20
 	maxPreviewImage = 20 << 20
+	maxPreviewPDF   = 100 << 20
 )
 
 type filePreview struct {
@@ -59,6 +62,7 @@ func (a *app) openFilePreview(name string) {
 	p := &a.preview
 	*p = filePreview{open: true, loading: true, root: b.root, rel: b.rel, name: name, path: path,
 		nameSig: ui.NewSignal(""), draftSig: ui.NewSignal("")}
+	a.postSyncUI()
 	p.request++
 	request := p.request
 	go func() {
@@ -78,6 +82,7 @@ func (a *app) openFilePreview(name string) {
 		var content, draft string
 		var image *ui.Bitmap
 		var width, height float32
+		previewErr := ""
 		switch {
 		case info.Size() <= maxPreviewText && textFile(path):
 			data, readErr := os.ReadFile(path)
@@ -95,6 +100,17 @@ func (a *app) openFilePreview(name string) {
 					width, height = ui.ImageSize(decoded)
 				}
 			}
+		case info.Size() <= maxPreviewPDF && strings.EqualFold(filepath.Ext(name), ".pdf"):
+			data, readErr := os.ReadFile(path)
+			if readErr == nil {
+				if decoded, renderErr := pdfium.RenderFirstPage(data, 1280); renderErr == nil {
+					kind, image = previewPDF, ui.NewBitmap(decoded)
+					width, height = ui.ImageSize(image)
+				} else {
+					previewErr = "PDF preview couldn’t be rendered. Open it in your default app instead."
+					a.logError("pdf preview", renderErr)
+				}
+			}
 		}
 		a.publish(func() {
 			if p.request != request {
@@ -104,6 +120,7 @@ func (a *app) openFilePreview(name string) {
 			p.draftSig.Set(draft)
 			p.image, p.imageW, p.imageH = image, width, height
 			p.size, p.modTime = info.Size(), info.ModTime()
+			p.err = previewErr
 		})
 	}()
 }
@@ -243,6 +260,9 @@ func (a *app) deleteFilePreview() {
 }
 
 func textFile(path string) bool {
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return false

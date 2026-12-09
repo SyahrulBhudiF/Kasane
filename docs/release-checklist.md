@@ -60,6 +60,12 @@ the downloaded apps can sign in.
 - [ ] Put UTF-8, binary, and nested files into the folder; verify exact bytes on
       both sides and a plain-language up-to-date status.
 - [ ] Confirm an ignored file and an untouched file have zero transfers.
+- [ ] Add a folder with **Skip some files or folders**, confirm the skipped
+      file has zero transfers, then change the filters in **Folder settings**.
+- [ ] Search by name and use the **Kind**, **Extension**, **Size**, and
+      **Modified** filters; confirm the live count and grid/list views.
+- [ ] Click a text file, an image, and a PDF; confirm the side preview, the
+      image/PDF grid thumbnails, and **Open in default app**.
 - [ ] Open **Check files** and confirm the advanced preview is read-only and
       still reports conflicts and skipped paths.
 - [ ] Pause, stop, resume, and close; verify status text and pending counts

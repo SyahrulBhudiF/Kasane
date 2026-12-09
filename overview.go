@@ -49,13 +49,6 @@ func (a *app) view() {
 			a.restoreModal()
 		})
 	})
-	ui.Dialog(a.ui.previewOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
-			a.ui.page.Get()
-			a.filePreviewModal(tokens())
-		})
-	})
-
 	a.watchDialogs()
 	ui.Watch(a.ui.theme.Get, func(theme, prev string) {
 		if theme == prev || theme == a.theme {
@@ -97,11 +90,6 @@ func (a *app) watchDialogs() {
 	ui.Watch(a.ui.restoreOpen.Get, func(open, prev bool) {
 		if prev && !open && a.hist.restoreOpen {
 			a.cancelRestore()
-		}
-	})
-	ui.Watch(a.ui.previewOpen.Get, func(open, prev bool) {
-		if prev && !open && a.preview.open {
-			a.closeFilePreview()
 		}
 	})
 }

@@ -16,6 +16,11 @@ file dialogs on a real macOS or Windows machine; those checks remain release
 gates. The packaged Linux run and the remaining gates are recorded in
 [release evidence](release-evidence.md).
 
+PDF preview uses a bundled PDFium shared library: Linux x86_64/arm64, macOS
+universal, and Windows x86_64/arm64. It is loaded with `purego`, so builds stay
+`CGO_ENABLED=0`; the library is embedded per platform and extracted to the
+user cache on first use.
+
 ## Platform behavior
 
 ### Linux

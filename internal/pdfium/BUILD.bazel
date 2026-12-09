@@ -1,0 +1,53 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "pdfium",
+    srcs = [
+        "library_darwin.go",
+        "library_linux_amd64.go",
+        "library_linux_arm64.go",
+        "library_other.go",
+        "library_unsupported_arch.go",
+        "library_windows_amd64.go",
+        "library_windows_arm64.go",
+        "pdfium.go",
+    ],
+    embedsrcs = select({
+        "@rules_go//go/platform:darwin": [
+            "libs/darwin-universal/libpdfium.dylib",
+        ],
+        "@rules_go//go/platform:ios": [
+            "libs/darwin-universal/libpdfium.dylib",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        "@rules_go//go/platform:android_amd64": [
+            "libs/linux-amd64/libpdfium.so",
+        ],
+        "@rules_go//go/platform:android_arm64": [
+            "libs/linux-arm64/libpdfium.so",
+        ],
+        "@rules_go//go/platform:linux_amd64": [
+            "libs/linux-amd64/libpdfium.so",
+        ],
+        "@rules_go//go/platform:linux_arm64": [
+            "libs/linux-arm64/libpdfium.so",
+        ],
+        "@rules_go//go/platform:windows_amd64": [
+            "libs/windows-amd64/pdfium.dll",
+        ],
+        "@rules_go//go/platform:windows_arm64": [
+            "libs/windows-arm64/pdfium.dll",
+        ],
+        "//conditions:default": [],
+    }),
+    importpath = "github.com/syahrulbhudif/kasane/internal/pdfium",
+    visibility = ["//:__subpackages__"],
+    deps = ["@com_github_ebitengine_purego//:purego"],
+)
+
+go_test(
+    name = "pdfium_test",
+    srcs = ["pdfium_test.go"],
+    embed = [":pdfium"],
+)

@@ -85,6 +85,9 @@ type app struct {
 	theme         string
 	themeErr      string
 	preview       filePreview
+	thumbs        map[string]*ui.Bitmap
+	thumbBusy     map[string]bool
+	thumbTried    map[string]bool
 	syncErr       string
 	events        *eventLog
 	logErr        string
@@ -128,6 +131,9 @@ func newApp(opts appOptions) *app {
 		manualPreview: opts.ManualPreview,
 		oauth:         opts.OAuth,
 		folderName:    "Kasane",
+		thumbs:        make(map[string]*ui.Bitmap),
+		thumbBusy:     make(map[string]bool),
+		thumbTried:    make(map[string]bool),
 		startupDone:   make(chan struct{}),
 	}
 	if a.store == nil {

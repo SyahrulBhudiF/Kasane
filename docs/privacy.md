@@ -25,6 +25,12 @@ macOS, and `%AppData%` on Windows. Kasane never writes tokens, authorization
 codes, upload session URLs, or file contents into `connection.json`, logs, or a
 diagnostic report.
 
+PDF preview uses the bundled PDFium library. Kasane reads the PDF bytes from
+the local file and renders them in the app; it does not upload the PDF for
+preview. The library is extracted to
+`os.UserCacheDir()/kasane/pdfium/<version>/` on first use and loaded without
+cgo.
+
 The OS keyring is macOS Keychain, Windows Credential Manager, or Linux Secret
 Service (GNOME Keyring or KWallet). If it is unavailable, Kasane shows a blocked
 state and does not fall back to a plaintext credential file.

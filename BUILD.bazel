@@ -25,6 +25,7 @@ go_library(
         "folder_pairs_view.go",
         "folder_preview_view.go",
         "folder_setup.go",
+        "folder_thumbnails.go",
         "history_actions.go",
         "history_diff.go",
         "history_view.go",
@@ -50,6 +51,7 @@ go_library(
     deps = [
         "//internal/drive",
         "//internal/history",
+        "//internal/pdfium",
         "//internal/storage",
         "//internal/sync",
         "@com_github_egoist_mygo//:mygo",
