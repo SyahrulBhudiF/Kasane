@@ -124,8 +124,11 @@ func (a *app) filePreviewModal(t palette) {
 
 func (a *app) filePreviewPanel(t palette) {
 	p := &a.preview
-	ui.Column().Style(s.Width(360), s.NoShrink(true), s.Gap(t.gapM), s.Padding(t.gapM),
-		s.Background(t.card), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border)).Children(func() {
+	c := ui.Current()
+	panelHeight := max(float32(160), c.Size().Peek().Height-410)
+	ui.ScrollView().Style(s.Width(360), s.NoShrink(true), s.MaxHeight(panelHeight), s.Gap(t.gapM), s.Padding(t.gapM),
+		s.Background(t.card), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border)).
+		KeepScrollbars(true).ScrollbarStyle(ui.ScrollbarStyle{Track: t.border, Thumb: t.muted}).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
 			ui.Text(p.name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(t.sectionSize), s.FontWeight(s.Bold),
 				s.TextColor(t.ink), s.Ellipsis("…"))
@@ -163,15 +166,15 @@ func (a *app) filePreviewPanel(t palette) {
 		}
 		switch p.kind {
 		case previewText:
-			ui.TextArea(p.draftSig).Label("File contents").Style(s.Width(s.Fill), s.Height(240)).Disabled(p.saving)
+			ui.TextArea(p.draftSig).Label("File contents").Style(s.Width(s.Fill), s.Height(180)).Disabled(p.saving)
 			helperText(t, "Saving changes writes the local file. Kasane won’t replace an existing Drive copy automatically.")
 		case previewImage:
 			if p.image != nil {
-				ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.MaxHeight(280), s.Radius(t.radius))
+				ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.MaxHeight(220), s.Radius(t.radius))
 			}
 		case previewPDF:
 			if p.image != nil {
-				ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.MaxHeight(280), s.Radius(t.radius))
+				ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.MaxHeight(220), s.Radius(t.radius))
 				helperText(t, "First page")
 			}
 		default:

@@ -56,19 +56,14 @@ func driveFolderLabel(local, remote string) string {
 }
 
 func (a *app) folderContents(t palette) {
-	if !a.preview.open {
-		a.folderContentsMain(t)
+	visible, ok := a.folderContentsHeader(t)
+	if !ok {
 		return
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(t.gapL)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			a.folderContentsMain(t)
-		})
-		a.filePreviewPanel(t)
-	})
+	a.folderContentsBody(t, visible, a.preview.open)
 }
 
-func (a *app) folderContentsMain(t palette) {
+func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
 	b := &a.browser
 	actionRow(t, func() {
 		ui.Button("All folders").OnClick(func() {
@@ -82,7 +77,7 @@ func (a *app) folderContentsMain(t palette) {
 		}
 	})
 	if b.root == "" {
-		return
+		return nil, false
 	}
 	name := folderDisplayName(b.root)
 	title, location := name, "Files on this device"
@@ -109,7 +104,7 @@ func (a *app) folderContentsMain(t palette) {
 	}
 	if b.err != "" {
 		errorBanner(t, b.err)
-		return
+		return nil, false
 	}
 	if b.adding {
 		progressRow(t, "Adding files…")
@@ -123,7 +118,16 @@ func (a *app) folderContentsMain(t palette) {
 		label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
 	}
 	a.browserToolbar(t, label)
-	a.folderDropZone(t, func() {
+	return visible, true
+}
+
+func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview bool) {
+	b := &a.browser
+	showHint := len(b.entries) > 0 && len(visible) > 0
+	if showHint {
+		helperText(t, "Drop files here to add them to this folder.")
+	}
+	content := func() {
 		if len(b.entries) == 0 {
 			a.dropCard(t)
 			return
@@ -136,35 +140,44 @@ func (a *app) folderContentsMain(t palette) {
 			})
 			return
 		}
-		helperText(t, "Drop files here to add them to this folder.")
-		ui.Show(a.ui.dragOver, func() { a.dropCard(t) })
 		start := b.page * folderPageSize
 		end := min(start+folderPageSize, len(visible))
-		a.browserItems(t, false, func() {
-			for _, entry := range visible[start:end] {
-				entry := entry
-				a.browserItem(t, entry, func() {
-					if entry.dir {
-						a.readFolder(filepath.Join(b.rel, entry.name))
-					} else {
-						a.openFilePreview(entry.name)
-					}
+		a.folderDropZone(t, func() {
+			ui.Show(a.ui.dragOver, func() { a.dropCard(t) })
+			a.browserItems(t, false, func() {
+				for _, entry := range visible[start:end] {
+					entry := entry
+					a.browserItem(t, entry, func() {
+						if entry.dir {
+							a.readFolder(filepath.Join(b.rel, entry.name))
+						} else {
+							a.openFilePreview(entry.name)
+						}
+					})
+				}
+			})
+			if len(visible) > folderPageSize {
+				actionRow(t, func() {
+					ui.Button("Previous").Disabled(start == 0).OnClick(func() {
+						b.page--
+						a.postSyncUI()
+					})
+					helperText(t, fmt.Sprintf("%d–%d of %d", start+1, end, len(visible)))
+					ui.Button("Next").Disabled(end == len(visible)).OnClick(func() {
+						b.page++
+						a.postSyncUI()
+					})
 				})
 			}
 		})
-		if len(visible) > folderPageSize {
-			actionRow(t, func() {
-				ui.Button("Previous").Disabled(start == 0).OnClick(func() {
-					b.page--
-					a.postSyncUI()
-				})
-				helperText(t, fmt.Sprintf("%d–%d of %d", start+1, end, len(visible)))
-				ui.Button("Next").Disabled(end == len(visible)).OnClick(func() {
-					b.page++
-					a.postSyncUI()
-				})
-			})
-		}
+	}
+	if !withPreview {
+		content()
+		return
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(t.gapL)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(content)
+		a.filePreviewPanel(t)
 	})
 }
 
