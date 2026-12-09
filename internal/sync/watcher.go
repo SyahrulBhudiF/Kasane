@@ -273,7 +273,9 @@ func stateRelative(rootPath, stateDir string) (string, error) {
 	}
 	rel, err := filepath.Rel(rootPath, abs)
 	if err != nil {
-		return "", err
+		// Windows cannot make a relative path across volumes. A state
+		// directory on another drive is outside the root by definition.
+		return "", nil
 	}
 	if rel == "." {
 		return "", ErrInvalidStateDir

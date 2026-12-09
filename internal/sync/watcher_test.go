@@ -13,6 +13,19 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+func TestStateRelativeAcrossWindowsVolumes(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("different-volume paths are a Windows behavior")
+	}
+	rel, err := stateRelative(`D:\project`, `C:\Users\user\AppData\Roaming\kasane\sync`)
+	if err != nil {
+		t.Fatalf("stateRelative across volumes: %v", err)
+	}
+	if rel != "" {
+		t.Fatalf("stateRelative across volumes = %q, want outside the root", rel)
+	}
+}
+
 func newTestWatcher(t *testing.T, root string, opts Options) *Watcher {
 	t.Helper()
 	if opts.RootID == "" {
