@@ -123,13 +123,23 @@ func (a *app) filePreviewModal(t palette) {
 	})
 }
 
-func (a *app) filePreviewPanel(t palette) {
+func (a *app) filePreviewPanel(t palette, wide bool) {
 	p := &a.preview
-	ui.Column().Style(s.Width(s.Percent(32)), s.MinWidth(220), s.MaxWidth(280), s.MinHeight(0), s.Gap(t.gapS)).Children(func() {
+	panelStyle := []s.Attr{s.Height(s.Fill), s.MinHeight(0), s.Gap(t.gapS)}
+	if wide {
+		panelStyle = append(panelStyle, s.Width(s.Percent(32)), s.MinWidth(220), s.MaxWidth(280))
+	} else {
+		panelStyle = append(panelStyle, s.Width(s.Fill), s.MinWidth(0))
+	}
+	ui.Column().Style(panelStyle...).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
 			ui.Text(p.name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(t.sectionSize), s.FontWeight(s.Bold),
 				s.TextColor(t.ink), s.SingleLine(true), s.Ellipsis("…")).Tooltip(p.name)
-			ui.Button("Close").OnClick(func() {
+			closeLabel := "Close"
+			if !wide {
+				closeLabel = "Back to files"
+			}
+			ui.Button(closeLabel).OnClick(func() {
 				a.closeFilePreview()
 				a.postSyncUI()
 			})
@@ -138,90 +148,94 @@ func (a *app) filePreviewPanel(t palette) {
 			progressRow(t, "Reading file…")
 			return
 		}
-		if p.err != "" {
-			errorBanner(t, p.err)
-		}
-		if p.notice != "" {
-			helperText(t, p.notice)
-		}
-		if p.renaming {
-			ui.TextInput(p.nameSig).Label("File name").Style(s.Width(s.Fill)).Disabled(p.renamingBusy)
-			ui.Row().Style(s.Gap(t.gapS)).Children(func() {
-				ui.PrimaryButton("Save name").Disabled(func() bool {
-					return p.renamingBusy || p.saving || p.deleting || strings.TrimSpace(p.nameSig.Get()) == ""
-				}).OnClick(func() {
-					a.renameFilePreview()
-					a.postSyncUI()
-				})
-				ui.Button("Cancel").Disabled(p.renamingBusy).OnClick(func() {
-					p.renaming = false
-					a.postSyncUI()
-				})
-			})
-			if p.renamingBusy {
-				progressRow(t, "Renaming the file and its Drive copy…")
-			}
-			return
-		}
-		if p.confirmDelete {
-			sectionTitle(t, "Move this file to Trash?")
-			helperText(t, "The Drive copy stays where it is. You can restore the local file from the system Trash.")
-			actionRow(t, func() {
-				ui.PrimaryButton("Move to Trash").Disabled(p.deleting).OnClick(a.deleteFilePreview)
-				ui.Button("Cancel").Disabled(p.deleting).OnClick(func() {
-					p.confirmDelete = false
-					a.postSyncUI()
-				})
-			})
-			return
-		}
-		helperText(t, fileTypeLabel(p.name)+" · "+formatBytes(p.size))
-		switch p.kind {
-		case previewText:
-			ui.TextArea(p.draftSig).Label("File contents").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(130)).Disabled(p.saving)
-			actionRow(t, func() {
-				unchanged := func() bool { return p.saving || p.draftSig.Get() == p.content }
-				ui.PrimaryButton("Save changes").Disabled(unchanged).OnClick(func() {
-					a.saveFilePreview()
-					a.postSyncUI()
-				})
-				ui.Button("Revert").Disabled(unchanged).OnClick(func() { p.draftSig.Set(p.content) })
-			})
-		case previewImage, previewPDF:
-			if p.image != nil {
-				ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MaxHeight(144), s.Radius(t.radius))
-				if p.kind == previewPDF {
-					helperText(t, "First page")
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(t.gapS)).Children(func() {
+				if p.err != "" {
+					errorBanner(t, p.err)
 				}
-			} else {
-				helperText(t, "Preview isn’t available for this file.")
-			}
-		default:
-			helperText(t, "Preview isn’t available for this file type.")
-		}
-		actionRow(t, func() {
-			ui.Button("Open").Tooltip("Open in default app").OnClick(a.openPreviewFile)
-			ui.PopoverMenuButton("More", func(m *ui.Menu) {
-				m.Item("Edit name").OnClick(func() {
-					a.beginRenamePreview()
-					a.postSyncUI()
+				if p.notice != "" {
+					helperText(t, p.notice)
+				}
+				if p.renaming {
+					ui.TextInput(p.nameSig).Label("File name").Style(s.Width(s.Fill)).Disabled(p.renamingBusy)
+					ui.Row().Style(s.Gap(t.gapS)).Children(func() {
+						ui.PrimaryButton("Save name").Disabled(func() bool {
+							return p.renamingBusy || p.saving || p.deleting || strings.TrimSpace(p.nameSig.Get()) == ""
+						}).OnClick(func() {
+							a.renameFilePreview()
+							a.postSyncUI()
+						})
+						ui.Button("Cancel").Disabled(p.renamingBusy).OnClick(func() {
+							p.renaming = false
+							a.postSyncUI()
+						})
+					})
+					if p.renamingBusy {
+						progressRow(t, "Renaming the file and its Drive copy…")
+					}
+					return
+				}
+				if p.confirmDelete {
+					sectionTitle(t, "Move this file to Trash?")
+					helperText(t, "The Drive copy stays where it is. You can restore the local file from the system Trash.")
+					actionRow(t, func() {
+						ui.PrimaryButton("Move to Trash").Disabled(p.deleting).OnClick(a.deleteFilePreview)
+						ui.Button("Cancel").Disabled(p.deleting).OnClick(func() {
+							p.confirmDelete = false
+							a.postSyncUI()
+						})
+					})
+					return
+				}
+				helperText(t, fileTypeLabel(p.name)+" · "+formatBytes(p.size))
+				switch p.kind {
+				case previewText:
+					ui.TextArea(p.draftSig).Label("File contents").Style(s.Width(s.Fill), s.Height(120), s.MinHeight(0)).Disabled(p.saving)
+					actionRow(t, func() {
+						unchanged := func() bool { return p.saving || p.draftSig.Get() == p.content }
+						ui.PrimaryButton("Save changes").Disabled(unchanged).OnClick(func() {
+							a.saveFilePreview()
+							a.postSyncUI()
+						})
+						ui.Button("Revert").Disabled(unchanged).OnClick(func() { p.draftSig.Set(p.content) })
+					})
+				case previewImage, previewPDF:
+					if p.image != nil {
+						ui.Image(p.image).Fit(ui.Contain).Style(s.Width(s.Fill), s.MaxHeight(144), s.NoShrink(true), s.Radius(t.radius))
+						if p.kind == previewPDF {
+							helperText(t, "First page")
+						}
+					} else {
+						helperText(t, "Preview isn’t available for this file.")
+					}
+				default:
+					helperText(t, "Preview isn’t available for this file type.")
+				}
+				actionRow(t, func() {
+					ui.Button("Open").Tooltip("Open in default app").OnClick(a.openPreviewFile)
+					ui.PopoverMenuButton("More", func(m *ui.Menu) {
+						m.Item("Edit name").OnClick(func() {
+							a.beginRenamePreview()
+							a.postSyncUI()
+						})
+						m.Item("Move to Trash").OnClick(func() {
+							p.confirmDelete = true
+							a.postSyncUI()
+						})
+					}).Disabled(p.saving || p.deleting)
 				})
-				m.Item("Move to Trash").OnClick(func() {
-					p.confirmDelete = true
-					a.postSyncUI()
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					if !p.modTime.IsZero() {
+						helperText(t, "Modified "+p.modTime.Local().Format("2 Jan 2006, 15:04"))
+					}
+					location := folderDisplayName(p.root)
+					if p.rel != "." {
+						location += " / " + filepath.ToSlash(p.rel)
+					}
+					ui.Text(location).Style(s.Width(s.Fill), s.FontSize(t.small), s.TextColor(t.muted), s.SingleLine(true), s.Ellipsis("…")).Tooltip(location)
+					helperText(t, a.previewSyncLabel(p.root))
 				})
-			}).Disabled(p.saving || p.deleting)
-		})
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			if !p.modTime.IsZero() {
-				helperText(t, "Modified "+p.modTime.Local().Format("2 Jan 2006, 15:04"))
-			}
-			location := folderDisplayName(p.root)
-			if p.rel != "." {
-				location += " / " + filepath.ToSlash(p.rel)
-			}
-			ui.Text(location).Style(s.Width(s.Fill), s.FontSize(t.small), s.TextColor(t.muted), s.SingleLine(true), s.Ellipsis("…")).Tooltip(location)
-			helperText(t, a.previewSyncLabel(p.root))
+			})
 		})
 	})
 }

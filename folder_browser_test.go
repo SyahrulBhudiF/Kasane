@@ -49,7 +49,7 @@ func TestFolderBrowserScrollsOnlyFiles(t *testing.T) {
 		if err := view.Click("Cancel"); err != nil {
 			t.Fatal(err)
 		}
-		if err := view.Click("Close"); err != nil {
+		if err := view.Click("Back to files"); err != nil {
 			t.Fatal(err)
 		}
 		view.Frame()
@@ -274,6 +274,51 @@ func TestFolderBrowserPreviewUsesSidePanel(t *testing.T) {
 	if !a.preview.open {
 		t.Fatal("preview state is not open")
 	}
+	click("Close")
+	waitUntil(t, "closed preview", func() bool { view.Frame(); return !a.preview.open })
+}
+
+func TestFolderBrowserPreviewRespondsToWindowWidth(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Family Photos")
+	writeJourneyFile(t, root, "beach.jpg", []byte("photo"))
+	writeJourneyFile(t, root, "notes.txt", []byte("notes"))
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Photos in Drive",
+	})
+	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
+	a.status = statusConnected
+	view := newTestView(a.view, 1000, 650)
+	click := func(label string) {
+		t.Helper()
+		view.Frame()
+		if err := view.Click(label); err != nil {
+			t.Fatalf("click %s: %v; shows %q", label, err, view.Texts())
+		}
+	}
+	click("Folders")
+	click("Family Photos")
+	waitUntil(t, "files", func() bool { view.Frame(); return view.HasText("notes.txt") })
+	click("notes.txt")
+	waitUntil(t, "side preview", func() bool {
+		view.Frame()
+		return view.HasText("File contents") && view.HasText("Close") && view.HasText("beach.jpg")
+	})
+	view.Resize(760, 580)
+	waitUntil(t, "narrow preview", func() bool {
+		view.Frame()
+		return view.HasText("Back to files") && !view.HasText("beach.jpg")
+	})
+	if view.HasText("beach.jpg") {
+		t.Fatalf("file list stayed beside the narrow preview: %q", view.Texts())
+	}
+	if rect, ok := view.Find("Back to files"); !ok || rect.X+rect.W > 736 {
+		t.Fatalf("preview control is clipped: %v", rect)
+	}
+	view.Resize(1000, 650)
+	waitUntil(t, "side preview after resize", func() bool {
+		view.Frame()
+		return view.HasText("Close") && view.HasText("beach.jpg")
+	})
 	click("Close")
 	waitUntil(t, "closed preview", func() bool { view.Frame(); return !a.preview.open })
 }

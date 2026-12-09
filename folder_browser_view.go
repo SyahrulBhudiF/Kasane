@@ -60,34 +60,44 @@ func driveFolderLabel(local, remote string) string {
 }
 
 func (a *app) folderContents(t palette) {
-	ui.Dynamic(func() {
+	c := ui.Current()
+	ui.DynamicOn(func() bool {
 		a.ui.page.Get()
-		a.folderContentsHeader(t)
-	})
-	a.browserSearchBar(t)
-	ui.Dynamic(func() {
-		a.ui.page.Get()
-		b := &a.browser
-		if b.loading {
-			helperText(t, "Reading folder…")
+		return a.preview.open && c.Size().Get().Width < 900
+	}, func(immersive bool) {
+		if !immersive {
+			ui.Dynamic(func() {
+				a.ui.page.Get()
+				a.folderContentsHeader(t)
+			})
+			a.browserSearchBar(t)
 		}
-		if b.err != "" {
-			errorBanner(t, b.err)
-			return
-		}
-		if b.adding {
-			progressRow(t, "Adding files…")
-		}
-		if b.addErr != "" {
-			errorBanner(t, b.addErr)
-		}
-		visible := a.visibleEntries()
-		label := fmt.Sprintf("%d %s", len(visible), plural(len(visible), "item", "items"))
-		if len(visible) != len(b.entries) {
-			label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
-		}
-		a.browserToolbar(t, label)
-		a.folderContentsBody(t, visible, a.preview.open)
+		ui.Dynamic(func() {
+			a.ui.page.Get()
+			b := &a.browser
+			if b.loading {
+				helperText(t, "Reading folder…")
+			}
+			if b.err != "" {
+				errorBanner(t, b.err)
+				return
+			}
+			if b.adding {
+				progressRow(t, "Adding files…")
+			}
+			if b.addErr != "" {
+				errorBanner(t, b.addErr)
+			}
+			visible := a.visibleEntries()
+			label := fmt.Sprintf("%d %s", len(visible), plural(len(visible), "item", "items"))
+			if len(visible) != len(b.entries) {
+				label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
+			}
+			if !immersive {
+				a.browserToolbar(t, label)
+			}
+			a.folderContentsBody(t, visible, a.preview.open)
+		})
 	})
 }
 
@@ -122,27 +132,34 @@ func (a *app) folderContentsHeader(t palette) {
 
 func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview bool) {
 	b := &a.browser
-	ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Gap(t.gapM)).Children(func() {
-		a.folderDropZone(t, func() {
-			switch {
-			case len(b.entries) == 0:
-				a.dropCard(t)
-			case len(visible) == 0:
-				helperText(t, "No files match your search or filters.")
-			default:
-				a.browserVirtualItems(t, visible, false, func(entry folderEntry) {
-					if entry.dir {
-						a.readFolder(filepath.Join(b.rel, entry.name))
-					} else {
-						a.openFilePreview(entry.name)
-					}
-				})
+	c := ui.Current()
+	ui.DynamicOn(func() bool { return c.Size().Get().Width >= 900 }, func(wide bool) {
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Gap(t.gapM)).Children(func() {
+			if !wide && withPreview {
+				a.filePreviewPanel(t, false)
+				return
+			}
+			a.folderDropZone(t, func() {
+				switch {
+				case len(b.entries) == 0:
+					a.dropCard(t)
+				case len(visible) == 0:
+					helperText(t, "No files match your search or filters.")
+				default:
+					a.browserVirtualItems(t, visible, false, func(entry folderEntry) {
+						if entry.dir {
+							a.readFolder(filepath.Join(b.rel, entry.name))
+						} else {
+							a.openFilePreview(entry.name)
+						}
+					})
+				}
+			})
+			if wide && withPreview {
+				ui.Box().Style(s.Width(1), s.NoShrink(true), s.Background(t.border))
+				a.filePreviewPanel(t, true)
 			}
 		})
-		if withPreview {
-			ui.Box().Style(s.Width(1), s.NoShrink(true), s.Background(t.border))
-			a.filePreviewPanel(t)
-		}
 	})
 }
 
