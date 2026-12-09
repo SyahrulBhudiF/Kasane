@@ -23,6 +23,13 @@ type Provider interface {
 	Delete(ctx context.Context, req DeleteRequest) error
 }
 
+// FolderCreator creates folders with a provider-reserved ID. Reusing an ID
+// must never create a second object, including after an uncertain response.
+type FolderCreator interface {
+	ReserveFolderID(ctx context.Context) (ObjectID, error)
+	CreateFolder(ctx context.Context, parent, id ObjectID, name string) (Object, error)
+}
+
 // ChangeFeed is the optional interface for providers that advertise
 // Capabilities.ChangeFeed.
 type ChangeFeed interface {

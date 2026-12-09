@@ -249,6 +249,36 @@ func newFilePlan(input Input, direction Direction, pending []Item) Plan {
 		return plan
 	}
 	reserved := pendingPaths(input, pending)
+	if input.Capabilities.FolderCreate && direction.Allows(ActionCreateRemoteFolder) {
+		locals, remotes := localMap(input), remoteMap(input)
+		folders := remoteFolderIDs(remotes)
+		planned := make(map[string]string)
+		skipped := plan.Skipped[:0]
+		for _, skip := range plan.Skipped {
+			local, exists := locals[skip.Path]
+			parentPath := path.Dir(skip.Path)
+			parent := parentForMaps(input.Remote.RootID, folders, skip.Path)
+			dependency := planned[parentPath]
+			if !exists || reserved(skip.Path) || (parent == "" && dependency == "") {
+				skipped = append(skipped, skip)
+				continue
+			}
+			switch {
+			case local.Kind == EntryDir && len(remotes[skip.Path]) == 0 && skip.Reason == SkipUnchanged && skip.Detail == "directory is structural":
+				version := localVersion(local)
+				action := Action{Kind: ActionCreateRemoteFolder, Path: skip.Path, Name: path.Base(skip.Path), Parent: parent,
+					Local: &local, ExpectedLocal: &version, DependsOn: dependency, Create: true, Reason: ReasonLocalCreated}
+				plan.Actions = append(plan.Actions, action)
+				planned[skip.Path] = itemID(action)
+			case local.Kind == EntryFile && dependency != "" && skip.Reason == SkipUnsupported && skip.Detail == "remote parent folder is missing":
+				plan.upload(skip.Path, local, nil, "", ReasonLocalCreated)
+				plan.Actions[len(plan.Actions)-1].DependsOn = dependency
+			default:
+				skipped = append(skipped, skip)
+			}
+		}
+		plan.Skipped = skipped
+	}
 	plan.Conflicts = slices.DeleteFunc(plan.Conflicts, func(c Conflict) bool { return reserved(c.Path) })
 	plan.Skipped = slices.DeleteFunc(plan.Skipped, func(s Skip) bool { return reserved(s.Path) })
 	for _, item := range pending {
@@ -264,13 +294,13 @@ func newFilePlan(input Input, direction Direction, pending []Item) Plan {
 			// The local copy still matches the baseline, and the executor
 			// rechecks that precondition before replacing it.
 			creates = append(creates, action)
-		case !action.Create || (action.Kind != ActionUpload && action.Kind != ActionDownload):
+		case !action.Create || (action.Kind != ActionUpload && action.Kind != ActionDownload && action.Kind != ActionCreateRemoteFolder):
 			detail := "this file changed on this computer"
 			if action.Kind == ActionDeleteLocal || action.Kind == ActionDeleteRemote {
 				detail = "deleting files automatically is off"
 			}
 			plan.skip(action.Path, SkipUnsupported, detail)
-		case action.Kind == ActionUpload && action.Parent == "":
+		case action.Kind == ActionUpload && action.Parent == "" && action.DependsOn == "":
 			plan.skip(action.Path, SkipUnsupported, "the Drive parent folder is missing")
 		default:
 			creates = append(creates, action)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"sort"
 	stdsync "sync"
 	"time"
@@ -189,9 +190,9 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 	}
 
 	replace := make(map[string]struct{}, len(plan.Actions))
-	ids := make(map[string]struct{}, len(plan.Actions))
+	ids := make(map[string]Action, len(plan.Actions))
 	for _, action := range plan.Actions {
-		ids[itemID(action)] = struct{}{}
+		ids[itemID(action)] = action
 		if _, ok := replace[action.Path]; ok {
 			return fmt.Errorf("%w: duplicate action for %s", ErrPathBusy, action.Path)
 		}
@@ -204,6 +205,12 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 		if dep := action.DependsOn; dep != "" {
 			if _, ok := ids[dep]; !ok && !e.state.Completed[dep] {
 				return fmt.Errorf("%w: missing dependency %s", ErrUnsupportedConflict, dep)
+			}
+		}
+		if (action.Kind == ActionUpload || action.Kind == ActionCreateRemoteFolder) && action.Parent == "" {
+			parent, ok := ids[action.DependsOn]
+			if !ok || parent.Kind != ActionCreateRemoteFolder || parent.Path != path.Dir(action.Path) {
+				return fmt.Errorf("%w: remote parent folder is missing", ErrUnsupportedConflict)
 			}
 		}
 	}
@@ -233,10 +240,6 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 				item.LastError = ErrDestructiveDisabled.Error()
 				item.BlockedAt = e.clock()
 			}
-		case action.Kind == ActionUpload && action.Parent == "":
-			item.State = ItemBlocked
-			item.LastError = "remote parent folder is missing"
-			item.BlockedAt = e.clock()
 		}
 		next = append(next, item)
 		added = append(added, item)
@@ -555,10 +558,22 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	} else if result.removeBaseline {
 		delete(e.state.Baseline, action.Path)
 	}
+	dependencyFailure := "the conflict copy did not complete"
+	if action.Kind == ActionCreateRemoteFolder {
+		dependencyFailure = "the parent folder could not be created"
+	}
 	switch {
 	case result.err == nil:
 		update := itemUpdate(*current)
 		update.State = ItemCommitted
+		if result.createdFolder != "" {
+			for i := range e.state.Items {
+				child := &e.state.Items[i]
+				if child.Action.DependsOn == id && child.Action.Parent == "" {
+					child.Action.Parent = result.createdFolder
+				}
+			}
+		}
 		if e.state.Completed == nil {
 			e.state.Completed = make(map[string]bool)
 		}
@@ -570,7 +585,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
 		current.BlockedAt = e.clock()
-		e.blockDependentsLocked(id, "the conflict copy did not complete")
+		e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
 	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
 		current.State = ItemQueued
@@ -586,7 +601,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
 		current.BlockedAt = e.clock()
-		e.blockDependentsLocked(id, "the conflict copy did not complete")
+		e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
 	}
 	if err := e.saveLocked(); err != nil {
@@ -630,15 +645,23 @@ func (e *Executor) pruneCompletedLocked() {
 }
 
 func (e *Executor) blockDependentsLocked(id, reason string) {
-	for i := range e.state.Items {
-		item := &e.state.Items[i]
-		if item.Action.DependsOn != id || item.State == ItemBlocked || item.State == ItemCommitted {
-			continue
+	blocked := map[string]bool{id: true}
+	for changed := true; changed; {
+		changed = false
+		for i := range e.state.Items {
+			item := &e.state.Items[i]
+			if !blocked[item.Action.DependsOn] || blocked[item.ID] || item.State == ItemCommitted {
+				continue
+			}
+			blocked[item.ID] = true
+			changed = true
+			if item.State != ItemBlocked {
+				item.State = ItemBlocked
+				item.LastError = reason
+				item.BlockedAt = e.clock()
+				e.emitLocked(itemUpdate(*item))
+			}
 		}
-		item.State = ItemBlocked
-		item.LastError = reason
-		item.BlockedAt = e.clock()
-		e.emitLocked(itemUpdate(*item))
 	}
 }
 
@@ -646,6 +669,9 @@ func (e *Executor) nextWaitLocked(now time.Time) time.Duration {
 	var next time.Time
 	for _, item := range e.state.Items {
 		if item.State != ItemQueued && item.State != ItemRetryable {
+			continue
+		}
+		if dep := item.Action.DependsOn; dep != "" && !e.state.Completed[dep] {
 			continue
 		}
 		if _, busy := e.runningPaths[item.Action.Path]; busy {

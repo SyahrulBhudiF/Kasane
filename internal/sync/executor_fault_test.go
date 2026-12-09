@@ -22,6 +22,96 @@ type interruptedWriteProvider struct {
 	writes int
 }
 
+type interruptedFolderProvider struct {
+	*fixture.Adapter
+	created chan struct{}
+	once    stdsync.Once
+}
+
+func (p *interruptedFolderProvider) CreateFolder(ctx context.Context, parent, id storage.ObjectID, name string) (storage.Object, error) {
+	obj, err := p.Adapter.CreateFolder(ctx, parent, id, name)
+	if err != nil {
+		return obj, err
+	}
+	interrupted := false
+	p.once.Do(func() {
+		interrupted = true
+		close(p.created)
+	})
+	if interrupted {
+		<-ctx.Done()
+		return storage.Object{}, storage.ErrUnknownOutcome
+	}
+	return obj, nil
+}
+
+func TestExecutorResumesFolderCreateAfterLostResponse(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "art/2026/photo.jpg", []byte("photo"))
+	p := &interruptedFolderProvider{Adapter: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()}), created: make(chan struct{})}
+	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
+	preview, err := PreviewNewFiles(context.Background(), RootConfig{ID: "root", Path: localRoot}, p, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestExecutor(t, localRoot, p, store)
+	if err := e.Submit(preview.Plan, Input{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.created:
+	case <-time.After(5 * time.Second):
+		t.Fatal("folder creation did not start")
+	}
+	if err := e.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items) == 0 || state.Items[0].FolderID == "" {
+		t.Fatalf("reserved folder ID not saved: %+v, %v", state, err)
+	}
+	resumed := newTestExecutor(t, localRoot, p, store)
+	if status := waitExecutor(t, resumed, 5*time.Second); status.Blocked != 0 {
+		t.Fatalf("resumed queue = %+v", status)
+	}
+	root, err := p.List(context.Background(), storage.ListRequest{Parent: "root"})
+	if err != nil || len(root.Objects) != 1 || root.Objects[0].ID != state.Items[0].FolderID {
+		t.Fatalf("expected one folder with reserved ID: %+v, %v", root, err)
+	}
+	art, err := p.List(context.Background(), storage.ListRequest{Parent: root.Objects[0].ID})
+	if err != nil || len(art.Objects) != 1 || art.Objects[0].Name != "2026" {
+		t.Fatalf("nested folder = %+v, %v", art, err)
+	}
+	files, err := p.List(context.Background(), storage.ListRequest{Parent: art.Objects[0].ID})
+	if err != nil || len(files.Objects) != 1 || files.Objects[0].Name != "photo.jpg" {
+		t.Fatalf("nested files = %+v, %v", files, err)
+	}
+}
+
+type deniedFolderProvider struct{ *fixture.Adapter }
+
+func (p deniedFolderProvider) CreateFolder(context.Context, storage.ObjectID, storage.ObjectID, string) (storage.Object, error) {
+	return storage.Object{}, storage.ErrAuthRequired
+}
+
+func TestExecutorBlocksAllChildrenWhenFolderFails(t *testing.T) {
+	localRoot := t.TempDir()
+	writeLocal(t, localRoot, "art/2026/photo.jpg", []byte("photo"))
+	p := deniedFolderProvider{fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})}
+	store := NewFileStore(filepath.Join(t.TempDir(), "state.json"))
+	preview, err := PreviewNewFiles(context.Background(), RootConfig{ID: "root", Path: localRoot}, p, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newTestExecutor(t, localRoot, p, store)
+	if err := e.Submit(preview.Plan, Input{}); err != nil {
+		t.Fatal(err)
+	}
+	if status := waitExecutor(t, e, 5*time.Second); status.Blocked != 3 {
+		t.Fatalf("folder and all children should be blocked: %+v", status)
+	}
+}
+
 func (p *interruptedWriteProvider) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
 	p.mu.Lock()
 	p.writes++

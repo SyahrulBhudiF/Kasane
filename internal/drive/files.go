@@ -235,6 +235,72 @@ func (a *Adapter) CreateManagedFolder(ctx context.Context, name string) (storage
 	return storage.Root{ID: storage.ObjectID(file.ID), Name: file.Name}, nil
 }
 
+// ReserveFolderID obtains a Drive-generated ID to journal before creation.
+func (a *Adapter) ReserveFolderID(ctx context.Context) (storage.ObjectID, error) {
+	var result struct {
+		IDs []string `json:"ids"`
+	}
+	if err := a.getJSON(ctx, a.apiBase+"/files/generateIds?count=1&space=drive&type=files", &result); err != nil {
+		return "", err
+	}
+	if len(result.IDs) != 1 || result.IDs[0] == "" {
+		return "", fmt.Errorf("%w: Drive returned no folder ID", storage.ErrRetryable)
+	}
+	return storage.ObjectID(result.IDs[0]), nil
+}
+
+// CreateFolder can be retried with the same reserved ID without creating a
+// second object. A 409 or an uncertain response is checked by that exact ID.
+func (a *Adapter) CreateFolder(ctx context.Context, parent, id storage.ObjectID, name string) (storage.Object, error) {
+	if parent == "" || id == "" || !storage.ValidName(name) {
+		return storage.Object{}, storage.ErrInvalidRequest
+	}
+	folder, err := a.Stat(ctx, parent)
+	if err != nil {
+		return storage.Object{}, err
+	}
+	if folder.Kind != storage.KindFolder {
+		return storage.Object{}, storage.ErrInvalidRequest
+	}
+	body, err := json.Marshal(map[string]any{
+		"id": string(id), "name": name, "parents": []string{string(parent)}, "mimeType": FolderMimeType,
+	})
+	if err != nil {
+		return storage.Object{}, err
+	}
+	q := url.Values{}
+	q.Set("supportsAllDrives", "true")
+	q.Set("fields", fileFields)
+	resp, err := a.do(ctx, http.MethodPost, a.apiBase+"/files?"+q.Encode(), bytes.NewReader(body), "application/json; charset=UTF-8", true)
+	if err == nil {
+		var file fileResource
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file)
+		resp.Body.Close()
+		if decodeErr == nil {
+			obj, mapErr := a.mapVisible(ctx, &file)
+			if mapErr == nil && obj.ID == id && obj.Parent == parent && obj.Name == name && obj.Kind == storage.KindFolder {
+				a.remember(obj)
+				return obj, nil
+			}
+		}
+		err = storage.ErrUnknownOutcome
+	}
+	if !errors.Is(err, storage.ErrUnknownOutcome) {
+		return storage.Object{}, err
+	}
+	obj, statErr := a.Stat(ctx, id)
+	if statErr != nil {
+		if errors.Is(statErr, storage.ErrNotFound) || errors.Is(statErr, storage.ErrRetryable) {
+			return storage.Object{}, fmt.Errorf("%w: folder create not confirmed", storage.ErrRetryable)
+		}
+		return storage.Object{}, statErr
+	}
+	if obj.ID != id || obj.Parent != parent || obj.Name != name || obj.Kind != storage.KindFolder {
+		return storage.Object{}, storage.ErrStaleRevision
+	}
+	return obj, nil
+}
+
 // Write creates a file with a bounded in-memory multipart request. Drive v3
 // has no documented conditional update, so updates are blocked rather than
 // raced.

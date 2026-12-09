@@ -43,7 +43,7 @@ const (
 )
 
 func (d Direction) Allows(kind ActionKind) bool {
-	return d == TwoWay || d == UploadOnly && kind == ActionUpload ||
+	return d == TwoWay || d == UploadOnly && (kind == ActionUpload || kind == ActionCreateRemoteFolder) ||
 		d == DownloadOnly && (kind == ActionDownload || kind == ActionCopyLocal)
 }
 

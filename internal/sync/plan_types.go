@@ -141,6 +141,8 @@ const (
 	// source. It preserves the local version before a conflict resolution
 	// replaces it.
 	ActionCopyLocal
+	// ActionCreateRemoteFolder creates one local directory on the provider.
+	ActionCreateRemoteFolder
 )
 
 // ActionReason explains why the planner emitted an action.

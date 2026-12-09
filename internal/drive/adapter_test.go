@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
@@ -398,5 +399,179 @@ func TestSharedDriveRequiresDriveID(t *testing.T) {
 	}
 	if root.ID != storage.ObjectID(f.rootID) {
 		t.Fatalf("root = %+v", root)
+	}
+}
+
+func TestReserveFolderID(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+		want           storage.ObjectID
+		wantErr        error
+	}{
+		{name: "one ID", response: `{"ids":["reserved"]}`, want: "reserved"},
+		{name: "no IDs", response: `{"ids":[]}`, wantErr: storage.ErrRetryable},
+		{name: "empty ID", response: `{"ids":[""]}`, wantErr: storage.ErrRetryable},
+		{name: "multiple IDs", response: `{"ids":["a","b"]}`, wantErr: storage.ErrRetryable},
+		{name: "malformed response", response: `{"ids":`, wantErr: storage.ErrRetryable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/files/generateIds" ||
+					r.URL.Query().Get("count") != "1" || r.URL.Query().Get("space") != "drive" || r.URL.Query().Get("type") != "files" {
+					t.Errorf("unexpected ID request: %s %s", r.Method, r.URL.String())
+				}
+				io.WriteString(w, tc.response)
+			}))
+			defer server.Close()
+			a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := a.ReserveFolderID(context.Background())
+			if id != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("ReserveFolderID = %q, %v; want %q, %v", id, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+// folderCreateServer checks every request, including the exact-ID recovery
+// lookup. The selected parent is itself nested below the root.
+type folderCreateServer struct {
+	mu           sync.Mutex
+	posts        int
+	lookups      int
+	postStatus   int
+	postBody     string
+	lookupStatus int
+	lookupBody   string
+}
+
+const folderResource = `{"id":"reserved","name":"child","mimeType":"application/vnd.google-apps.folder","parents":["parent"],"version":"1"}`
+
+func (f *folderCreateServer) serve(t *testing.T) *Adapter {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/files/root":
+			io.WriteString(w, `{"id":"root","name":"Root","mimeType":"application/vnd.google-apps.folder"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/parent":
+			io.WriteString(w, `{"id":"parent","name":"Parent","mimeType":"application/vnd.google-apps.folder","parents":["root"]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/other-parent":
+			io.WriteString(w, `{"id":"other-parent","name":"Other","mimeType":"application/vnd.google-apps.folder","parents":["root"]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/reserved":
+			f.lookups++
+			if f.lookupStatus != 0 {
+				w.WriteHeader(f.lookupStatus)
+			}
+			io.WriteString(w, f.lookupBody)
+		case r.Method == http.MethodPost && r.URL.Path == "/files":
+			f.posts++
+			var body struct {
+				ID       string   `json:"id"`
+				Name     string   `json:"name"`
+				MimeType string   `json:"mimeType"`
+				Parents  []string `json:"parents"`
+			}
+			err := json.NewDecoder(r.Body).Decode(&body)
+			if err != nil || body.ID != "reserved" || body.Name != "child" || body.MimeType != FolderMimeType ||
+				len(body.Parents) != 1 || body.Parents[0] != "parent" ||
+				r.URL.Query().Get("supportsAllDrives") != "true" || r.URL.Query().Get("fields") != fileFields {
+				t.Errorf("bad folder request: %+v, query=%s, err=%v", body, r.URL.RawQuery, err)
+			}
+			if f.postStatus != 0 {
+				w.WriteHeader(f.postStatus)
+			}
+			io.WriteString(w, f.postBody)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestCreateFolderAndRepeat(t *testing.T) {
+	f := &folderCreateServer{postBody: folderResource, lookupBody: folderResource}
+	a := f.serve(t)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			f.mu.Lock()
+			f.postStatus = http.StatusConflict
+			f.mu.Unlock()
+		}
+		obj, err := a.CreateFolder(ctx, "parent", "reserved", "child")
+		if err != nil || obj.ID != "reserved" || obj.Parent != "parent" || obj.Name != "child" || obj.Kind != storage.KindFolder {
+			t.Fatalf("create %d = %+v, %v", i+1, obj, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.posts != 2 || f.lookups != 1 {
+		t.Fatalf("posts=%d exact-ID lookups=%d, want 2 and 1", f.posts, f.lookups)
+	}
+}
+
+func TestCreateFolderRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		postStatus   int
+		postBody     string
+		lookupStatus int
+		lookupBody   string
+		wantErr      error
+	}{
+		{name: "server failure after create", postStatus: http.StatusServiceUnavailable, lookupBody: folderResource},
+		{name: "malformed success", postBody: `{"id":`, lookupBody: folderResource},
+		{name: "mismatched success recovered by ID", postBody: strings.Replace(folderResource, `"child"`, `"wrong"`, 1), lookupBody: folderResource},
+		{name: "not yet found", postStatus: http.StatusConflict, lookupStatus: http.StatusNotFound, wantErr: storage.ErrRetryable},
+		{name: "lookup unavailable", postStatus: http.StatusConflict, lookupStatus: http.StatusServiceUnavailable, wantErr: storage.ErrRetryable},
+		{name: "malformed lookup", postStatus: http.StatusConflict, lookupBody: `{"id":`, wantErr: storage.ErrRetryable},
+		{name: "wrong ID", postStatus: http.StatusConflict, lookupBody: strings.Replace(folderResource, `"reserved"`, `"wrong"`, 1), wantErr: storage.ErrStaleRevision},
+		{name: "wrong name", postStatus: http.StatusConflict, lookupBody: strings.Replace(folderResource, `"child"`, `"wrong"`, 1), wantErr: storage.ErrStaleRevision},
+		{name: "wrong parent", postStatus: http.StatusConflict, lookupBody: strings.Replace(folderResource, `"parent"`, `"other-parent"`, 1), wantErr: storage.ErrStaleRevision},
+		{name: "not a folder", postStatus: http.StatusConflict, lookupBody: strings.Replace(folderResource, FolderMimeType, "text/plain", 1), wantErr: storage.ErrStaleRevision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &folderCreateServer{postStatus: tc.postStatus, postBody: tc.postBody, lookupStatus: tc.lookupStatus, lookupBody: tc.lookupBody}
+			a := f.serve(t)
+			obj, err := a.CreateFolder(context.Background(), "parent", "reserved", "child")
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("CreateFolder = %+v, %v; want error %v", obj, err, tc.wantErr)
+			}
+			if tc.wantErr == nil && (obj.ID != "reserved" || obj.Parent != "parent" || obj.Name != "child" || obj.Kind != storage.KindFolder) {
+				t.Fatalf("recovered wrong object: %+v", obj)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.posts != 1 || f.lookups != 1 {
+				t.Fatalf("posts=%d exact-ID lookups=%d, want 1 each", f.posts, f.lookups)
+			}
+		})
+	}
+}
+
+func TestCreateFolderRejectsInvalidRequest(t *testing.T) {
+	f := &folderCreateServer{}
+	a := f.serve(t)
+	for _, tc := range []struct{ parent, id, name string }{
+		{"", "reserved", "child"}, {"parent", "", "child"}, {"parent", "reserved", "../child"},
+	} {
+		if _, err := a.CreateFolder(context.Background(), storage.ObjectID(tc.parent), storage.ObjectID(tc.id), tc.name); !errors.Is(err, storage.ErrInvalidRequest) {
+			t.Errorf("CreateFolder(%q, %q, %q) = %v", tc.parent, tc.id, tc.name, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.posts != 0 || f.lookups != 0 {
+		t.Fatalf("invalid requests sent: posts=%d lookups=%d", f.posts, f.lookups)
 	}
 }

@@ -34,6 +34,8 @@ type Capabilities struct {
 	ChangeFeed bool
 	// ResumableUpload reports whether the adapter implements ResumableUpload.
 	ResumableUpload bool
+	// FolderCreate reports whether the adapter implements FolderCreator.
+	FolderCreate bool
 	// ConditionalUpdate reports whether Write can enforce MustMatchRevision.
 	// When false, updates return ErrUnsupported.
 	ConditionalUpdate bool

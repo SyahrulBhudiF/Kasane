@@ -28,6 +28,7 @@ func FullCapabilities() storage.Capabilities {
 	return storage.Capabilities{
 		ChangeFeed:        true,
 		ResumableUpload:   true,
+		FolderCreate:      true,
 		ConditionalUpdate: true,
 		ConditionalDelete: true,
 	}

@@ -31,6 +31,54 @@ func (a *Adapter) InterruptRead(after int, err error) {
 	a.readFault = &readFault{after: after, err: err}
 }
 
+// ReserveFolderID returns an unused ID for an idempotent folder create.
+func (a *Adapter) ReserveFolderID(ctx context.Context) (storage.ObjectID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.caps.FolderCreate {
+		return "", storage.ErrUnsupported
+	}
+	a.nextID++
+	return storage.ObjectID(fmt.Sprintf("obj-%d", a.nextID)), nil
+}
+
+// CreateFolder uses the reserved ID and validates a repeated create.
+func (a *Adapter) CreateFolder(ctx context.Context, parent, id storage.ObjectID, name string) (storage.Object, error) {
+	if err := ctx.Err(); err != nil {
+		return storage.Object{}, err
+	}
+	if parent == "" || id == "" || !storage.ValidName(name) {
+		return storage.Object{}, storage.ErrInvalidRequest
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.caps.FolderCreate {
+		return storage.Object{}, storage.ErrUnsupported
+	}
+	if _, err := a.folderLocked(parent); err != nil {
+		return storage.Object{}, err
+	}
+	if rec, ok := a.objects[id]; ok {
+		if rec.object.Parent != parent || rec.object.Name != name || rec.object.Kind != storage.KindFolder {
+			return storage.Object{}, storage.ErrStaleRevision
+		}
+		return rec.object, nil
+	}
+	if _, hidden := a.hidden[id]; hidden {
+		return storage.Object{}, storage.ErrNotVisible
+	}
+	a.nextRev++
+	obj := storage.Object{ID: id, Parent: parent, Name: name, Kind: storage.KindFolder,
+		Revision: storage.Revision(fmt.Sprintf("rev-%d", a.nextRev)), ModTime: a.clock()}
+	a.objects[id] = record{object: obj}
+	a.order = append(a.order, id)
+	a.appendChangeLocked(storage.Change{Kind: storage.ChangeUpsert, Object: obj})
+	return obj, nil
+}
+
 // Create adds an object and records an upsert change. It bypasses write
 // preconditions and is intended for test setup. An empty name is generated.
 func (a *Adapter) Create(ctx context.Context, parent storage.ObjectID, name string, kind storage.ObjectKind, content []byte) (storage.Object, error) {

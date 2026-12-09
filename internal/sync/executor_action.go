@@ -20,13 +20,14 @@ type executionResult struct {
 	baseline       *BaselineEntry
 	removeBaseline bool
 	effectApplied  bool
+	createdFolder  storage.ObjectID
 	err            error
 }
 
 func failure(err error) executionResult { return executionResult{err: err} }
 
 func (e *Executor) execute(ctx context.Context, item Item) executionResult {
-	if err := e.checkTransferPath(item.Action.Path); err != nil {
+	if err := e.checkTransferPathKind(item.Action.Path, item.Action.Kind == ActionCreateRemoteFolder); err != nil {
 		return failure(err)
 	}
 	if action := item.Action; action.Reason == ReasonResolutionKeepBoth && action.DependsOn == "" && !action.Create {
@@ -45,6 +46,8 @@ func (e *Executor) execute(ctx context.Context, item Item) executionResult {
 		return e.executeDeleteLocal(ctx, item)
 	case ActionCopyLocal:
 		return e.executeCopyLocal(ctx, item)
+	case ActionCreateRemoteFolder:
+		return e.executeCreateRemoteFolder(ctx, item)
 	default:
 		return failure(fmt.Errorf("%w: unknown action", ErrUnsupportedConflict))
 	}
@@ -53,6 +56,10 @@ func (e *Executor) execute(ctx context.Context, item Item) executionResult {
 // Check again at the effect boundary: a queued path can outlive the scan that
 // observed it. os.Root separately enforces containment during the actual I/O.
 func (e *Executor) checkTransferPath(rel string) error {
+	return e.checkTransferPathKind(rel, false)
+}
+
+func (e *Executor) checkTransferPathKind(rel string, directory bool) error {
 	if !validTransferPath(rel) {
 		return ErrInvalidPath
 	}
@@ -66,11 +73,77 @@ func (e *Executor) checkTransferPath(rel string) error {
 		if err != nil {
 			return err
 		}
-		if (prefix != rel && !info.IsDir()) || (prefix == rel && !info.Mode().IsRegular()) {
+		if (prefix != rel || directory) && !info.IsDir() || prefix == rel && !directory && !info.Mode().IsRegular() {
 			return ErrLocalChanged
 		}
 	}
 	return nil
+}
+
+func (e *Executor) executeCreateRemoteFolder(ctx context.Context, item Item) executionResult {
+	action := item.Action
+	creator, ok := e.opts.Provider.(storage.FolderCreator)
+	if !ok || !e.remote.Capabilities.FolderCreate {
+		return failure(storage.ErrUnsupported)
+	}
+	if action.Parent == "" || action.Local == nil || action.ExpectedLocal == nil || action.ExpectedLocal.Kind != EntryDir {
+		return failure(ErrUnsupportedConflict)
+	}
+	check := func() error {
+		if err := e.checkTransferPathKind(action.Path, true); err != nil {
+			return err
+		}
+		info, err := e.root.Lstat(action.Path)
+		if err != nil {
+			return err
+		}
+		id := fileIdentity(info)
+		if !info.IsDir() || action.ExpectedLocal.FileID != "" && id != "" && action.ExpectedLocal.FileID != id {
+			return ErrLocalChanged
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return failure(err)
+	}
+	id := item.FolderID
+	if id == "" {
+		var err error
+		id, err = creator.ReserveFolderID(ctx)
+		if err != nil {
+			return failure(err)
+		}
+		if id == "" {
+			return failure(storage.ErrInvalidRequest)
+		}
+		e.mu.Lock()
+		current, found := e.itemLocked(item.ID)
+		if !found {
+			e.mu.Unlock()
+			return failure(ErrClosed)
+		}
+		current.FolderID = id
+		err = e.saveLocked()
+		e.mu.Unlock()
+		if err != nil {
+			return failure(err)
+		}
+	}
+	if err := check(); err != nil {
+		return failure(err)
+	}
+	obj, err := creator.CreateFolder(ctx, action.Parent, id, action.Name)
+	if err != nil {
+		// Reusing the journaled ID is safe even if the response was lost.
+		if errors.Is(err, storage.ErrUnknownOutcome) {
+			return failure(fmt.Errorf("%w: folder creation not confirmed", storage.ErrRetryable))
+		}
+		return failure(err)
+	}
+	if obj.ID != id || obj.Parent != action.Parent || obj.Name != action.Name || obj.Kind != storage.KindFolder {
+		return failure(storage.ErrStaleRevision)
+	}
+	return executionResult{createdFolder: id}
 }
 
 func (e *Executor) executeUpload(ctx context.Context, item Item) executionResult {

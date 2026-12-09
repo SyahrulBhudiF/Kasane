@@ -86,7 +86,7 @@ func (a *Adapter) getJSON(ctx context.Context, rawURL string, out any) error {
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out); err != nil {
-		return fmt.Errorf("drive: decode response: %w", err)
+		return fmt.Errorf("%w: drive response could not be decoded: %v", storage.ErrRetryable, err)
 	}
 	return nil
 }

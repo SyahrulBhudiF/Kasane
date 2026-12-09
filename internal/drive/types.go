@@ -128,6 +128,7 @@ func New(opts Options) (*Adapter, error) {
 		caps: storage.Capabilities{
 			ChangeFeed:      true,
 			ResumableUpload: true,
+			FolderCreate:    true,
 			// Drive v3 does not document a server-enforced If-Match for
 			// content updates or deletes. Never blind-overwrite.
 			ConditionalUpdate: false,

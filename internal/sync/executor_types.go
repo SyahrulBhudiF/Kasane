@@ -82,19 +82,20 @@ func (s ItemState) String() string {
 
 // Item is one durable action.
 type Item struct {
-	ID           string    `json:"id"`
-	Action       Action    `json:"action"`
-	State        ItemState `json:"state"`
-	Attempts     int       `json:"attempts,omitempty"`
-	NextAttempt  time.Time `json:"nextAttempt,omitempty"`
-	BytesDone    int64     `json:"bytesDone,omitempty"`
-	BytesTotal   int64     `json:"bytesTotal,omitempty"`
-	UploadToken  string    `json:"uploadToken,omitempty"`
-	UploadOffset int64     `json:"uploadOffset,omitempty"`
-	TempPath     string    `json:"tempPath,omitempty"`
-	LastError    string    `json:"lastError,omitempty"`
-	Recovered    bool      `json:"recovered,omitempty"`
-	BlockedAt    time.Time `json:"blockedAt,omitempty"`
+	ID           string           `json:"id"`
+	Action       Action           `json:"action"`
+	State        ItemState        `json:"state"`
+	Attempts     int              `json:"attempts,omitempty"`
+	NextAttempt  time.Time        `json:"nextAttempt,omitempty"`
+	BytesDone    int64            `json:"bytesDone,omitempty"`
+	BytesTotal   int64            `json:"bytesTotal,omitempty"`
+	UploadToken  string           `json:"uploadToken,omitempty"`
+	UploadOffset int64            `json:"uploadOffset,omitempty"`
+	FolderID     storage.ObjectID `json:"folderID,omitempty"`
+	TempPath     string           `json:"tempPath,omitempty"`
+	LastError    string           `json:"lastError,omitempty"`
+	Recovered    bool             `json:"recovered,omitempty"`
+	BlockedAt    time.Time        `json:"blockedAt,omitempty"`
 }
 
 // Update is one progress notification. A slow consumer may miss updates;

@@ -104,6 +104,77 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 	requireRemoteContent(t, p, upID, string(wantUp))
 }
 
+func TestSyncNewFilesCreatesNestedFolders(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	local := RootConfig{ID: "pair", Path: t.TempDir(), Rules: Rules{Exclude: []string{"art/private"}}}
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+	writeLocal(t, local.Path, "art/2026/photo.jpg", []byte("photo"))
+	writeLocal(t, local.Path, "art/2026/sketch.png", []byte("sketch"))
+	writeLocal(t, local.Path, "art/private/secret.txt", []byte("excluded"))
+	if err := os.MkdirAll(filepath.Join(local.Path, "art", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	result, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil || result.Transfers.Blocked != 0 {
+		t.Fatalf("sync = %+v, %v", result, err)
+	}
+	for _, rel := range []string{"art", "art/2026", "art/empty"} {
+		requireAction(t, result.Plan, ActionCreateRemoteFolder, rel)
+	}
+	for _, rel := range []string{"art/2026/photo.jpg", "art/2026/sketch.png"} {
+		requireAction(t, result.Plan, ActionUpload, rel)
+	}
+	art, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+	if err != nil || len(art.Objects) != 1 || art.Objects[0].Name != "art" {
+		t.Fatalf("root = %+v, %v", art, err)
+	}
+	children, err := p.List(ctx, storage.ListRequest{Parent: art.Objects[0].ID})
+	if err != nil || len(children.Objects) != 2 {
+		t.Fatalf("art = %+v, %v", children, err)
+	}
+	for _, child := range children.Objects {
+		if child.Name != "2026" && child.Name != "empty" {
+			t.Fatalf("unexpected child: %+v", child)
+		}
+		files, err := p.List(ctx, storage.ListRequest{Parent: child.ID})
+		if err != nil || child.Name == "2026" && len(files.Objects) != 2 || child.Name == "empty" && len(files.Objects) != 0 {
+			t.Fatalf("folder %s = %+v, %v", child.Name, files, err)
+		}
+	}
+	result, err = SyncNewFiles(ctx, local, p, store)
+	if err != nil || len(result.Plan.Actions) != 0 {
+		t.Fatalf("repeat sync = %+v, %v", result, err)
+	}
+}
+
+func TestSyncNewFilesDoesNotCreateAmbiguousOrDownloadOnlyFolders(t *testing.T) {
+	for _, direction := range []Direction{TwoWay, DownloadOnly} {
+		t.Run(string(direction), func(t *testing.T) {
+			ctx := context.Background()
+			p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+			local := RootConfig{ID: "pair", Path: t.TempDir(), Direction: direction}
+			writeLocal(t, local.Path, "art/nested/photo.jpg", []byte("photo"))
+			if direction == TwoWay {
+				for range 2 {
+					if _, err := p.Create(ctx, "root", "art", storage.KindFolder, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+			result, err := SyncNewFiles(ctx, local, p, store)
+			if err != nil || len(result.Plan.Actions) != 0 {
+				t.Fatalf("unsafe actions: %+v, %v", result.Plan, err)
+			}
+			if direction == TwoWay {
+				requireConflict(t, result.Plan, ConflictDuplicateRemote, "art")
+			}
+		})
+	}
+}
+
 func TestSyncNewFilesReportsProgress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
