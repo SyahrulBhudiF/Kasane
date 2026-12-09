@@ -410,6 +410,12 @@ func (a *app) showFolderPreview(t palette, preview ksync.NewFilePreview) {
 		}
 		if count > 0 {
 			sectionTitle(t, fmt.Sprintf("Copy %d %s to %s", count, plural(count, "file", "files"), group.destination))
+			switch remaining := 30 - shown; {
+			case remaining <= 0:
+				helperText(t, "The rest of this list is not shown here. All files will still be copied.")
+			case count > remaining:
+				helperText(t, fmt.Sprintf("Showing the first %d. All %d will be copied.", remaining, count))
+			}
 			for _, action := range plan.Actions {
 				if action.Kind == group.kind {
 					row(action.Path, t.ink)
