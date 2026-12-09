@@ -266,7 +266,14 @@ func (a *app) restoreModal() {
 		return
 	}
 	t := tokens()
-	ui.Column().Style(style.Width(560), style.Gap(12)).Children(func() {
+	c := ui.Current()
+	modalWidth := min(float32(560), c.Size().Get().Width*0.92)
+	if modalWidth <= 0 {
+		modalWidth = 560
+	}
+	listHeight := min(float32(300), max(float32(168), c.Size().Get().Height-380))
+	listHeight = float32(int(listHeight/42) * 42)
+	ui.Column().Style(style.Width(modalWidth), style.Gap(12)).Children(func() {
 		modalHeader(t, "Restore "+a.hist.restoreLabel,
 			"Kasane saves a safety snapshot first. Files added after this snapshot are left unchanged; a confirmed conflict is replaced with the snapshot version.")
 		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
@@ -309,7 +316,7 @@ func (a *app) restoreModal() {
 			return fmt.Sprintf("Showing %d of %d paths", shown, total)
 		}).Style(style.FontSize(t.small), style.TextColor(t.muted))
 		helperText(t, "Search and filters only narrow this list. Restore still applies to every path.")
-		ui.Box().Style(style.Width(style.Fill), style.Height(300), style.BorderWidth(1), style.BorderColor(t.border), style.Radius(t.radius)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(listHeight), style.BorderWidth(1), style.BorderColor(t.border), style.Radius(t.radius)).Children(func() {
 			ui.Show(func() bool { return len(rows()) > 0 }, func() {
 				ui.List(rows, func(change history.RestoreChange) string { return change.Path }, func(change history.RestoreChange, _ ui.ListRow) {
 					reason := change.Reason
