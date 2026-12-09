@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.6
+
+- Browse folders with search and kind, extension, size, and modified filters.
+- Open file details in a side panel; text, images, and the first page of PDFs
+  preview inline, and grid view shows image/PDF thumbnails.
+- Choose Start syncing for all files or skip files and folders before the
+  first sync; change the filters later in Folder settings.
+- Bundle PDFium (BSD-3-Clause) for consistent PDF rendering on Linux, macOS,
+  and Windows without cgo.
+
 ## 0.2.5
 
 - Confirm unchanged files with Drive's MD5 checksum instead of downloading

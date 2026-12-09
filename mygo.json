@@ -1,7 +1,7 @@
 {
   "name": "Kasane",
   "identifier": "com.syahrulbhudif.kasane",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "out": "build",
   "updates": {
     "publicKey": "iW4ZkcXqrZjITxRHh7zYuTDeOu4IjALyUKQrG6J9EHA=",
