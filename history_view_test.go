@@ -210,7 +210,7 @@ func TestRestorePreviewSearchAndVirtualization(t *testing.T) {
 	}
 	a.hist.restoreQuery.Set("")
 	view.Frame()
-	if err := view.Click("Show"); err != nil {
+	if err := view.Click("Filter"); err != nil {
 		t.Fatal(err)
 	}
 	if err := view.Click("Unchanged"); err != nil {

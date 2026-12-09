@@ -267,15 +267,16 @@ func (a *app) restoreModal() {
 	}
 	t := tokens()
 	c := ui.Current()
-	modalWidth := min(float32(560), c.Size().Get().Width*0.92)
+	const modalPadding = float32(12)
+	modalWidth := min(float32(560), c.Size().Get().Width*0.92) - modalPadding*2
 	if modalWidth <= 0 {
-		modalWidth = 560
+		modalWidth = 520
 	}
-	listHeight := min(float32(300), max(float32(168), c.Size().Get().Height-380))
+	listHeight := min(float32(300), max(float32(126), c.Size().Get().Height-470))
 	listHeight = float32(int(listHeight/42) * 42)
-	ui.Column().Style(style.Width(modalWidth), style.Gap(12)).Children(func() {
+	ui.Column().Style(style.Width(modalWidth), style.Padding(modalPadding), style.Gap(16)).Children(func() {
 		modalHeader(t, "Restore "+a.hist.restoreLabel,
-			"Kasane saves a safety snapshot first. Files added after this snapshot are left unchanged; a confirmed conflict is replaced with the snapshot version.")
+			"Kasane saves a safety snapshot first. Files added later stay unchanged; conflicts are replaced.")
 		// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 		ui.Textf("%d to create · %d to replace · %d left unchanged", plan.Creates, plan.Conflicts, plan.Extras).
@@ -304,9 +305,8 @@ func (a *app) restoreModal() {
 		ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
 			ui.TextInput(a.hist.restoreQuery).Placeholder("Search files or folders").Label("Search files").
 				Style(style.Grow(1)).Disabled(a.hist.restoreBusy)
-			ui.Text("Show").Style(style.FontSize(t.small), style.TextColor(t.muted))
 			ui.Select(a.hist.restoreFilter, []string{"Changes", "Replace", "Create", "Unchanged", "All"}).
-				Label("Show").Style(style.Width(150)).Disabled(a.hist.restoreBusy)
+				Label("Filter").Style(style.Width(150)).Disabled(a.hist.restoreBusy)
 		})
 		ui.Text(func() string {
 			shown, total := len(rows()), len(plan.Changes)
@@ -318,7 +318,7 @@ func (a *app) restoreModal() {
 			}
 			return fmt.Sprintf("Showing %d of %d paths", shown, total)
 		}).Style(style.FontSize(t.small), style.TextColor(t.muted))
-		helperText(t, "Search and filters only narrow this list. Restore still applies to every path.")
+		helperText(t, "Filters only narrow the list; restore applies to every path.")
 		ui.Box().Style(style.Width(style.Fill), style.Height(listHeight), style.BorderWidth(1), style.BorderColor(t.border), style.Radius(t.radius)).Children(func() {
 			ui.Show(func() bool { return len(rows()) > 0 }, func() {
 				ui.List(rows, func(change history.RestoreChange) string { return change.Path }, func(change history.RestoreChange, _ ui.ListRow) {
@@ -330,10 +330,10 @@ func (a *app) restoreModal() {
 						ui.Row().Style(style.Width(style.Fill), style.Gap(t.gapS), style.Align(style.Center)).Children(func() {
 							ui.Text(restoreActionLabel(change.Action)).
 								Style(style.Width(76), style.FontSize(t.micro), style.FontWeight(style.Bold), style.TextColor(restoreActionColor(t, change.Action)))
-							ui.Text(change.Path).Style(style.Grow(1), style.FontSize(t.body), style.TextColor(t.ink), style.Ellipsis("…"))
+							ui.Text(change.Path).Style(style.Grow(1), style.FontSize(t.body), style.TextColor(t.ink), style.SingleLine(true), style.Ellipsis("…"))
 						})
 						if reason != "" {
-							ui.Text(reason).Style(style.FontSize(t.micro), style.TextColor(t.muted), style.Ellipsis("…"))
+							ui.Text(reason).Style(style.FontSize(t.micro), style.TextColor(t.muted), style.SingleLine(true), style.Ellipsis("…"))
 						}
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill)).RowHeight(42).KeepScrollbars(true).
