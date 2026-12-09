@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.7
+
+- Search, filter, and scroll large restore previews without building every
+  row at once; the restore button now shows progress immediately.
+- Fit restore and preview panels into small windows, and align the file
+  preview beside the first file instead of above the page.
+- Replace the ambiguous include/exclude pattern fields with a clear picker
+  for files and folders to leave out.
+- Summarize long sync previews instead of rendering every path.
+- Load the bundled PDFium library correctly on Windows.
+- Keep sync working on Windows when the app data folder and the synced
+  folder are on different drives.
+- Include the folder search, side preview, PDF rendering, and optional sync
+  skip picker planned for 0.2.6.
+
 ## 0.2.6
 
 - Browse folders with search and kind, extension, size, and modified filters.

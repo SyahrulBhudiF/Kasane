@@ -1,6 +1,6 @@
 # Kasane
 
-Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The v0.2.6 native UI uses MyGO 1.0 signal-backed state: the view runs once, and an idle frame updates bindings in about 5 µs without allocating. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. On desktops with a system tray, closing the window keeps sync running. Choose **Quit Kasane** from the tray to exit. **Check files** shows conflicts and files left untouched without blocking sync for unrelated files.
+Kasane is a local-first desktop app in development for syncing ordinary folders with storage you control and keeping a recoverable file history. The v0.2.7 native UI uses MyGO 1.0 signal-backed state: the view runs once, and an idle frame updates bindings in about 5 µs without allocating. The native MyGO app connects Google Drive through the system browser and keeps the token in the OS keyring. Pair each folder on your computer with its own Drive folder, then add photos and other files as usual. On desktops with a system tray, closing the window keeps sync running. Choose **Quit Kasane** from the tray to exit. **Check files** shows conflicts and files left untouched without blocking sync for unrelated files.
 
 ## What it looks like
 
