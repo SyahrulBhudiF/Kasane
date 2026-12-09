@@ -60,18 +60,39 @@ func driveFolderLabel(local, remote string) string {
 }
 
 func (a *app) folderContents(t palette) {
-	visible, ok := a.folderContentsHeader(t)
-	if !ok {
-		return
-	}
-	a.folderContentsBody(t, visible, a.preview.open)
+	ui.Dynamic(func() {
+		a.ui.page.Get()
+		a.folderContentsHeader(t)
+	})
+	a.browserSearchBar(t)
+	ui.Dynamic(func() {
+		a.ui.page.Get()
+		b := &a.browser
+		if b.loading {
+			helperText(t, "Reading folder…")
+		}
+		if b.err != "" {
+			errorBanner(t, b.err)
+			return
+		}
+		if b.adding {
+			progressRow(t, "Adding files…")
+		}
+		if b.addErr != "" {
+			errorBanner(t, b.addErr)
+		}
+		visible := a.visibleEntries()
+		label := fmt.Sprintf("%d %s", len(visible), plural(len(visible), "item", "items"))
+		if len(visible) != len(b.entries) {
+			label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
+		}
+		a.browserToolbar(t, label)
+		a.folderContentsBody(t, visible, a.preview.open)
+	})
 }
 
-func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
+func (a *app) folderContentsHeader(t palette) {
 	b := &a.browser
-	if b.root == "" {
-		return nil, false
-	}
 	ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 		ui.Button("All folders").OnClick(func() {
 			a.closeBrowser()
@@ -97,27 +118,6 @@ func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
 		location = name + "  ›  " + strings.Join(strings.Split(filepath.ToSlash(b.rel), "/"), "  ›  ")
 	}
 	pageHeader(t, title, location)
-	a.browserSearchBar(t)
-	if b.loading {
-		helperText(t, "Reading folder…")
-	}
-	if b.err != "" {
-		errorBanner(t, b.err)
-		return nil, false
-	}
-	if b.adding {
-		progressRow(t, "Adding files…")
-	}
-	if b.addErr != "" {
-		errorBanner(t, b.addErr)
-	}
-	visible := a.visibleEntries()
-	label := fmt.Sprintf("%d %s", len(visible), plural(len(visible), "item", "items"))
-	if len(visible) != len(b.entries) {
-		label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
-	}
-	a.browserToolbar(t, label)
-	return visible, true
 }
 
 func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview bool) {
@@ -157,70 +157,83 @@ func (a *app) browserSearchBar(t palette) {
 			b.resetScroll()
 			a.postSyncUI()
 		})
-		ui.PopoverMenuButton(filterName("Kind", b.kind != "", kindLabel(b.kind)), func(m *ui.Menu) {
-			m.Item("Any kind").Checked(b.kind == "").OnClick(func() {
-				b.kind = ""
-				b.resetScroll()
-				a.postSyncUI()
+		ui.DynamicOn(func() string { a.ui.page.Get(); return filterName("Kind", b.kind != "", kindLabel(b.kind)) }, func(label string) {
+			ui.PopoverMenuButton(label, func(m *ui.Menu) {
+				m.Item("Any kind").Checked(b.kind == "").OnClick(func() {
+					b.kind = ""
+					b.resetScroll()
+					a.postSyncUI()
+				})
+				for _, kind := range []string{"image", "video", "audio", "document", "archive", "other"} {
+					kind := kind
+					m.Item(kindLabel(kind)).Checked(b.kind == kind).OnClick(func() {
+						b.kind = kind
+						b.resetScroll()
+						a.postSyncUI()
+					})
+				}
 			})
-			for _, kind := range []string{"image", "video", "audio", "document", "archive", "other"} {
-				kind := kind
-				m.Item(kindLabel(kind)).Checked(b.kind == kind).OnClick(func() {
-					b.kind = kind
+		})
+		ui.DynamicOn(func() string {
+			a.ui.page.Get()
+			extLabel := ""
+			if len(b.exts) == 1 {
+				extLabel = "." + b.exts[0]
+			} else if len(b.exts) > 1 {
+				extLabel = fmt.Sprintf("%d types", len(b.exts))
+			}
+			return filterName("Extension", len(b.exts) > 0, extLabel)
+		}, func(label string) {
+			ui.PopoverMenuButton(label, func(m *ui.Menu) {
+				m.Item("Any extension").Checked(len(b.exts) == 0).OnClick(func() {
+					b.exts = nil
 					b.resetScroll()
 					a.postSyncUI()
 				})
-			}
-		})
-		extensions := folderExtensions(b.entries)
-		extLabel := ""
-		if len(b.exts) == 1 {
-			extLabel = "." + b.exts[0]
-		} else if len(b.exts) > 1 {
-			extLabel = fmt.Sprintf("%d types", len(b.exts))
-		}
-		ui.PopoverMenuButton(filterName("Extension", len(b.exts) > 0, extLabel), func(m *ui.Menu) {
-			m.Item("Any extension").Checked(len(b.exts) == 0).OnClick(func() {
-				b.exts = nil
-				b.resetScroll()
-				a.postSyncUI()
+				for _, ext := range folderExtensions(b.entries) {
+					ext := ext
+					m.Item("." + ext).Checked(slices.Contains(b.exts, ext)).OnClick(func() {
+						if slices.Contains(b.exts, ext) {
+							b.exts = slices.DeleteFunc(b.exts, func(value string) bool { return value == ext })
+						} else {
+							b.exts = append(b.exts, ext)
+						}
+						b.resetScroll()
+						a.postSyncUI()
+					})
+				}
 			})
-			for _, ext := range extensions {
-				ext := ext
-				m.Item("." + ext).Checked(slices.Contains(b.exts, ext)).OnClick(func() {
-					if slices.Contains(b.exts, ext) {
-						b.exts = slices.DeleteFunc(b.exts, func(value string) bool { return value == ext })
-					} else {
-						b.exts = append(b.exts, ext)
-					}
-					b.resetScroll()
-					a.postSyncUI()
-				})
-			}
 		})
-		ui.PopoverMenuButton(filterName("Size", b.size != "", sizeLabel(b.size)), func(m *ui.Menu) {
-			for _, option := range []struct{ value, label string }{
-				{"", "Any size"}, {"small", "Under 1 MB"}, {"medium", "1–100 MB"}, {"large", "Over 100 MB"},
-			} {
-				option := option
-				m.Item(option.label).Checked(b.size == option.value).OnClick(func() {
-					b.size = option.value
-					b.resetScroll()
-					a.postSyncUI()
-				})
-			}
+		ui.DynamicOn(func() string { a.ui.page.Get(); return filterName("Size", b.size != "", sizeLabel(b.size)) }, func(label string) {
+			ui.PopoverMenuButton(label, func(m *ui.Menu) {
+				for _, option := range []struct{ value, label string }{
+					{"", "Any size"}, {"small", "Under 1 MB"}, {"medium", "1–100 MB"}, {"large", "Over 100 MB"},
+				} {
+					option := option
+					m.Item(option.label).Checked(b.size == option.value).OnClick(func() {
+						b.size = option.value
+						b.resetScroll()
+						a.postSyncUI()
+					})
+				}
+			})
 		})
-		ui.PopoverMenuButton(filterName("Modified", b.modified != "", modifiedLabel(b.modified)), func(m *ui.Menu) {
-			for _, option := range []struct{ value, label string }{
-				{"", "Any time"}, {"today", "Today"}, {"week", "Last 7 days"}, {"month", "Last 30 days"}, {"year", "This year"},
-			} {
-				option := option
-				m.Item(option.label).Checked(b.modified == option.value).OnClick(func() {
-					b.modified = option.value
-					b.resetScroll()
-					a.postSyncUI()
-				})
-			}
+		ui.DynamicOn(func() string {
+			a.ui.page.Get()
+			return filterName("Modified", b.modified != "", modifiedLabel(b.modified))
+		}, func(label string) {
+			ui.PopoverMenuButton(label, func(m *ui.Menu) {
+				for _, option := range []struct{ value, label string }{
+					{"", "Any time"}, {"today", "Today"}, {"week", "Last 7 days"}, {"month", "Last 30 days"}, {"year", "This year"},
+				} {
+					option := option
+					m.Item(option.label).Checked(b.modified == option.value).OnClick(func() {
+						b.modified = option.value
+						b.resetScroll()
+						a.postSyncUI()
+					})
+				}
+			})
 		})
 	})
 }

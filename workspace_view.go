@@ -39,18 +39,34 @@ func (a *app) workspace() {
 			page.Children(func() {
 				ui.Dynamic(func() {
 					screen := a.ui.nav.Get()
+					if screen == screenFolders {
+						type folderPageKey struct {
+							root string
+							dark bool
+						}
+						// Keep the search controls mounted across ordinary page updates.
+						ui.DynamicOn(func() folderPageKey {
+							a.ui.page.Get()
+							return folderPageKey{a.browser.root, tokens().dark}
+						}, func(key folderPageKey) {
+							t := tokens()
+							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(t.gapM, t.gapL), s.Gap(t.gapS)).Children(func() {
+								if key.root == "" {
+									ui.Dynamic(func() { a.ui.page.Get(); a.folderLibrary(t) })
+								} else {
+									a.folderContents(t)
+								}
+							})
+						})
+						return
+					}
 					content := func() {
 						ui.Dynamic(func() {
 							a.ui.page.Get()
 							t := tokens()
 							contentStyle := []s.Attr{s.Width(s.Fill), s.Padding(t.pagePaddingY, t.pagePaddingX), s.Gap(t.gapL)}
-							if screen == screenFolders {
-								contentStyle = append(contentStyle, s.Grow(1), s.MinHeight(0), s.Padding(t.gapM, t.gapL), s.Gap(t.gapS))
-							}
 							ui.Column().Style(contentStyle...).Children(func() {
 								switch screen {
-								case screenFolders:
-									a.foldersScreen(t)
 								case screenActivity:
 									pageHeader(t, "Activity", "Transfers and changes in this Kasane session.")
 									a.pendingCard(t)
@@ -64,10 +80,6 @@ func (a *app) workspace() {
 								}
 							})
 						})
-					}
-					if screen == screenFolders {
-						content()
-						return
 					}
 					scroll := ui.ScrollView().Style(s.Grow(1), s.MinWidth(0))
 					if screen == screenHistory {
@@ -200,14 +212,6 @@ func (a *app) folderStatus() (statusTone, string) {
 		return toneNeutral, "Checking files…"
 	default:
 		return toneNeutral, "Idle"
-	}
-}
-
-func (a *app) foldersScreen(t palette) {
-	if a.browser.root != "" {
-		a.folderContents(t)
-	} else {
-		a.folderLibrary(t)
 	}
 }
 

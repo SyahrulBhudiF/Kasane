@@ -73,9 +73,16 @@ func TestFolderBrowserSubfolderControlsAtMinimumSize(t *testing.T) {
 	if rect, ok := view.Find("Add file here"); !ok || rect.X+rect.W > 736 {
 		t.Fatalf("add button is clipped: %v", rect)
 	}
-	for _, label := range []string{"Kind", "Images", "Extension", ".txt", "Size", "Under 1 MB", "Modified", "Last 30 days"} {
-		if err := view.Click(label); err != nil {
-			t.Fatalf("filter control %s is inaccessible: %v", label, err)
+	for _, filter := range []struct{ button, option string }{
+		{"Kind", "Images"}, {"Extension", ".txt"}, {"Size", "Under 1 MB"}, {"Modified", "Last 30 days"},
+	} {
+		if err := view.Click(filter.button); err != nil {
+			t.Fatalf("filter control %s is inaccessible: %v", filter.button, err)
+		}
+		a.postSyncUI()
+		view.Frame()
+		if err := view.Click(filter.option); err != nil {
+			t.Fatalf("filter option %s is inaccessible after a page update: %v", filter.option, err)
 		}
 	}
 	if rect, ok := view.Find("Search files"); !ok || rect.W < 80 {
@@ -83,6 +90,20 @@ func TestFolderBrowserSubfolderControlsAtMinimumSize(t *testing.T) {
 	}
 	if rect, ok := view.Find("Clear"); !ok || rect.X+rect.W > 736 {
 		t.Fatalf("clear button is clipped: %v", rect)
+	}
+	if err := view.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	writeJourneyFile(t, root, "Summer/new.log", []byte("new"))
+	if err := view.Click("Refresh"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "refreshed file", func() bool { view.Frame(); return view.HasText("new.log") })
+	if err := view.Click("Extension"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click(".log"); err != nil {
+		t.Fatalf("extension menu did not use refreshed entries: %v", err)
 	}
 	if err := view.Click("Clear"); err != nil {
 		t.Fatal(err)
@@ -188,6 +209,19 @@ func TestFolderBrowserSearchAndFilters(t *testing.T) {
 	see("beach.jpg")
 
 	click("Kind")
+	// Background work publishes a page update while the menu is open.
+	a.postSyncUI()
+	view.Frame()
+	if !view.HasText("Images") {
+		t.Fatal("kind menu closed on a page update")
+	}
+	view.Key(0, ui.KeyEscape)
+	a.postSyncUI()
+	view.Frame()
+	if view.HasText("Images") {
+		t.Fatal("dismissed kind menu reopened on a page update")
+	}
+	click("Kind")
 	click("Images")
 	waitUntil(t, "kind filter", func() bool {
 		view.Frame()
@@ -197,6 +231,11 @@ func TestFolderBrowserSearchAndFilters(t *testing.T) {
 	see("notes.txt")
 
 	click("Extension")
+	a.postSyncUI()
+	view.Frame()
+	if !view.HasText(".txt") {
+		t.Fatal("extension menu closed on a page update")
+	}
 	click(".txt")
 	waitUntil(t, "extension filter", func() bool {
 		view.Frame()
