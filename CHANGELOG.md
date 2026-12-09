@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+- Make the folder preview responsive: keep the side panel on wide windows,
+  use a full-width preview with a Back button on narrow windows, and scroll
+  long preview details inside the panel.
+
 ## 0.2.9
 
 - Create nested folders in Google Drive before uploading their files, including
