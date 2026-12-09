@@ -298,6 +298,10 @@ func (a *app) previewRestore(snapshotID string, paths []string, label string) {
 	a.hist.restore = nil
 	a.hist.restoreErr = ""
 	a.hist.restoreLabel = label
+	if a.hist.restoreQuery != nil {
+		a.hist.restoreQuery.Set("")
+		a.hist.restoreFilter.Set("Changes")
+	}
 	done := make(chan struct{})
 	a.hist.done = done
 	go func() {
@@ -332,10 +336,12 @@ func (a *app) beginRestore() {
 	opts, err := a.localHistoryOptions(a.synced.path, a.synced.include, a.synced.exclude)
 	if err != nil {
 		a.hist.restoreErr = historyError(err)
+		a.postSyncUI()
 		return
 	}
 	a.hist.restoreBusy = true
 	a.hist.restoreErr = ""
+	a.postSyncUI()
 	done := make(chan struct{})
 	a.hist.done = done
 	go func() {

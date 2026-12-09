@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +148,77 @@ func TestHistoryCompareAndDeletedFileRestore(t *testing.T) {
 	view.Frame()
 	if !view.HasText("before release") {
 		t.Fatalf("missing named snapshot: %q", view.Texts())
+	}
+}
+
+func TestRestoreFilterMatch(t *testing.T) {
+	cases := []struct {
+		action history.RestoreAction
+		filter string
+		want   bool
+	}{
+		{history.RestoreConflict, "Changes", true},
+		{history.RestoreCreate, "Changes", true},
+		{history.RestoreSkip, "Changes", false},
+		{history.RestoreExtra, "Changes", false},
+		{history.RestoreConflict, "Replace", true},
+		{history.RestoreCreate, "Replace", false},
+		{history.RestoreMkdir, "Create", true},
+		{history.RestoreConflict, "Create", false},
+		{history.RestoreSkip, "Unchanged", true},
+		{history.RestoreExtra, "Unchanged", true},
+		{history.RestoreConflict, "All", true},
+	}
+	for _, tc := range cases {
+		if got := restoreFilterMatch(tc.action, tc.filter); got != tc.want {
+			t.Errorf("restoreFilterMatch(%v, %q) = %v, want %v", tc.action, tc.filter, got, tc.want)
+		}
+	}
+}
+
+func TestRestorePreviewSearchAndVirtualization(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	changes := make([]history.RestoreChange, 1000)
+	for i := range changes {
+		changes[i] = history.RestoreChange{
+			Path:   fmt.Sprintf("folder/file-%04d.txt", i),
+			Action: history.RestoreConflict,
+			Reason: "current content differs from the snapshot",
+		}
+	}
+	a.hist.restore = &history.RestorePlan{Changes: changes, Conflicts: len(changes)}
+	a.hist.restoreLabel = "the whole snapshot"
+	a.hist.restoreOpen = true
+	a.ui.restoreOpen.Set(true)
+	view := newTestView(a.view, 1000, 800)
+	view.Frame()
+	if !view.HasText("0 to create · 1000 to replace · 0 left unchanged") || !view.HasText("1000 paths") {
+		t.Fatalf("missing restore summary: %q", view.Texts())
+	}
+	if view.HasText("folder/file-0999.txt") {
+		t.Fatal("restore list built a row outside the viewport")
+	}
+	if err := view.Click("Search files"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("file-0999")
+	view.Frame()
+	if !view.HasText("folder/file-0999.txt") || !view.HasText("Showing 1 of 1000 paths") {
+		t.Fatalf("search did not narrow the restore list: %q", view.Texts())
+	}
+	a.hist.restoreQuery.Set("")
+	view.Frame()
+	if err := view.Click("Show"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("Unchanged"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("No files match this search.") || !view.HasText("Showing 0 of 1000 paths") {
+		t.Fatalf("action filter did not narrow the restore list: %q", view.Texts())
 	}
 }
 
