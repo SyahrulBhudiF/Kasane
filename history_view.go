@@ -311,6 +311,9 @@ func (a *app) restoreModal() {
 		ui.Text(func() string {
 			shown, total := len(rows()), len(plan.Changes)
 			if shown == total {
+				if total > int(listHeight/42) {
+					return fmt.Sprintf("%d paths · scroll to see more", total)
+				}
 				return fmt.Sprintf("%d paths", total)
 			}
 			return fmt.Sprintf("Showing %d of %d paths", shown, total)
@@ -333,7 +336,8 @@ func (a *app) restoreModal() {
 							ui.Text(reason).Style(style.FontSize(t.micro), style.TextColor(t.muted), style.Ellipsis("…"))
 						}
 					})
-				}).Style(style.Width(style.Fill), style.Height(style.Fill)).RowHeight(42)
+				}).Style(style.Width(style.Fill), style.Height(style.Fill)).RowHeight(42).KeepScrollbars(true).
+					ScrollbarStyle(ui.ScrollbarStyle{Track: t.border, Thumb: t.muted})
 			})
 			ui.Show(func() bool { return len(rows()) == 0 }, func() {
 				ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Gap(t.gapS)).Children(func() {
