@@ -122,11 +122,20 @@ func (a *app) filePreviewModal(t palette) {
 	})
 }
 
+func sidePreviewWidth() float32 {
+	c := ui.Current()
+	return min(float32(360), max(float32(300), c.Size().Peek().Width*0.34))
+}
+
+func sidePreviewHeight() float32 {
+	c := ui.Current()
+	return max(float32(160), c.Size().Peek().Height-410)
+}
+
 func (a *app) filePreviewPanel(t palette) {
 	p := &a.preview
-	c := ui.Current()
-	panelHeight := max(float32(160), c.Size().Peek().Height-410)
-	ui.ScrollView().Style(s.Width(360), s.NoShrink(true), s.MaxHeight(panelHeight), s.Gap(t.gapM), s.Padding(t.gapM),
+	panelHeight := sidePreviewHeight()
+	ui.ScrollView().Style(s.Width(sidePreviewWidth()), s.NoShrink(true), s.MaxHeight(panelHeight), s.Gap(t.gapM), s.Padding(t.gapM),
 		s.Background(t.card), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border)).
 		KeepScrollbars(true).ScrollbarStyle(ui.ScrollbarStyle{Track: t.border, Thumb: t.muted}).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {

@@ -176,7 +176,10 @@ func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview b
 		return
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(t.gapL)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(content)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(sidePreviewHeight()), s.Padding(t.gapM),
+			s.Background(t.card), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(t.gapM)).Children(content)
+		})
 		a.filePreviewPanel(t)
 	})
 }
@@ -369,7 +372,10 @@ func (a *app) browserItems(t palette, library bool, children func()) {
 	}
 	grid := ui.Box().Key("grid-items").Style(
 		s.Columns(func() s.TrackList {
-			w := c.Size().Get().Width
+			w := c.Size().Peek().Width
+			if a.preview.open {
+				w -= sidePreviewWidth() + 32
+			}
 			columns := max(2, min(6, int((w-244)/tileWidth)))
 			return s.Repeat(columns, s.Fr(1))
 		}),
