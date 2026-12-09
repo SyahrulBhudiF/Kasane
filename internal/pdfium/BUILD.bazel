@@ -10,6 +10,9 @@ go_library(
         "library_unsupported_arch.go",
         "library_windows_amd64.go",
         "library_windows_arm64.go",
+        "open_other.go",
+        "open_unix.go",
+        "open_windows.go",
         "pdfium.go",
     ],
     embedsrcs = select({
