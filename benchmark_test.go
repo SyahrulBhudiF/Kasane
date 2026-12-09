@@ -33,8 +33,8 @@ func BenchmarkFolderFrame(b *testing.B) {
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.screen = screenFolders
 	a.browser = folderBrowser{root: root, rel: "."}
-	for i := 0; i < folderPageSize; i++ {
-		a.browser.entries = append(a.browser.entries, folderEntry{name: fmt.Sprintf("photo-%02d.jpg", i)})
+	for i := 0; i < 1000; i++ {
+		a.browser.entries = append(a.browser.entries, folderEntry{name: fmt.Sprintf("photo-%04d.jpg", i)})
 	}
 	view := newTestView(a.view, 1000, 650)
 	b.ResetTimer()

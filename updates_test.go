@@ -30,7 +30,7 @@ func TestUpdateBannerAndSettings(t *testing.T) {
 	}
 	view.Scroll(ui.Point{X: 500, Y: 400}, 0, 700)
 	view.Frame()
-	if !view.HasText("Version 0.2.0 is ready to install") || !view.HasText("Install and restart") {
+	if !view.HasText("Update to 0.2.0") || !view.HasText("Install and restart") {
 		t.Fatalf("settings did not offer the update: %q", view.Texts())
 	}
 }

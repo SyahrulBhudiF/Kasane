@@ -31,38 +31,53 @@ var navigation = [...]struct {
 	{screenSettings, "Settings", settingsIcon},
 }
 
-func (a *app) workspace(t palette) {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(t.bg)).Children(func() {
+func (a *app) workspace() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return tokens().bg })).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-			a.sidebar(t)
-			page := ui.ScrollView().Key(a.screen).Style(s.Grow(1), s.MinWidth(0))
-			if a.screen == screenHistory {
-				a.trackHistory(page)
-			}
+			ui.Dynamic(func() { a.sidebar(tokens()) })
+			page := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 			page.Children(func() {
 				ui.Dynamic(func() {
-					a.ui.page.Get()
-					t := tokens()
-					ui.Column().Style(s.Width(s.Fill), s.Padding(t.pagePaddingY, t.pagePaddingX), s.Gap(t.gapL)).Children(func() {
-						switch a.screen {
-						case screenFolders:
-							a.foldersScreen(t)
-						case screenActivity:
-							pageHeader(t, "Activity", "Transfers and changes in this Kasane session.")
-							a.pendingCard(t)
-							a.activityList(t, len(a.activities))
-						case screenHistory:
-							a.historyScreen(t)
-						case screenSettings:
-							a.settingsScreen(t)
-						default:
-							a.overview(t)
-						}
-					})
+					screen := a.ui.nav.Get()
+					content := func() {
+						ui.Dynamic(func() {
+							a.ui.page.Get()
+							t := tokens()
+							contentStyle := []s.Attr{s.Width(s.Fill), s.Padding(t.pagePaddingY, t.pagePaddingX), s.Gap(t.gapL)}
+							if screen == screenFolders {
+								contentStyle = append(contentStyle, s.Grow(1), s.MinHeight(0), s.Padding(t.gapM, t.gapL), s.Gap(t.gapS))
+							}
+							ui.Column().Style(contentStyle...).Children(func() {
+								switch screen {
+								case screenFolders:
+									a.foldersScreen(t)
+								case screenActivity:
+									pageHeader(t, "Activity", "Transfers and changes in this Kasane session.")
+									a.pendingCard(t)
+									a.activityList(t, len(a.activities))
+								case screenHistory:
+									a.historyScreen(t)
+								case screenSettings:
+									a.settingsScreen(t)
+								default:
+									a.overview(t)
+								}
+							})
+						})
+					}
+					if screen == screenFolders {
+						content()
+						return
+					}
+					scroll := ui.ScrollView().Style(s.Grow(1), s.MinWidth(0))
+					if screen == screenHistory {
+						a.trackHistory(scroll)
+					}
+					scroll.Children(content)
 				})
 			})
 		})
-		divider(t)
+		ui.Row().Style(s.Width(s.Fill), s.Height(1), s.Background(func() s.Color { return tokens().border }))
 		ui.Dynamic(func() {
 			a.ui.footer.Get()
 			t := tokens()

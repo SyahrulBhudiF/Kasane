@@ -59,7 +59,6 @@ type app struct {
 	configPath    string
 	drivePair     pairIDCache
 	driveConn     pairIDCache
-	themeFrame    ui.Theme
 	ui            *uiSignals
 	uiCtx         atomic.Pointer[ui.Context]
 	store         drive.TokenStore

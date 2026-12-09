@@ -10,13 +10,12 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/history"
 )
 
-// TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // historyView is the History screen's draft state. Snapshot content lives in
 // internal/history; this holds only the current view, selection, and operation.
 type historyView struct {
 	busy      bool
 	err       string
-	scroll    ui.ScrollState
+	scroll    *ui.ScrollState
 	scrollEnd bool
 	scrollTop bool
 
@@ -45,6 +44,13 @@ type historyView struct {
 }
 
 func (a *app) trackHistory(page ui.Element) {
+	if a.hist.scroll == nil {
+		a.hist.scroll = ui.NewScrollState()
+	}
+	page.TrackScroll(a.hist.scroll)
+}
+
+func (a *app) historyScreen(t palette) {
 	if a.hist.scrollTop {
 		a.hist.scroll.ScrollTo(0, 0)
 		a.hist.scrollTop = false
@@ -53,10 +59,6 @@ func (a *app) trackHistory(page ui.Element) {
 		a.hist.scroll.ScrollTo(0, math.MaxFloat32)
 		a.hist.scrollEnd = false
 	}
-	page.TrackScroll(&a.hist.scroll)
-}
-
-func (a *app) historyScreen(t palette) {
 	pageHeader(t, "History", "Compare saved versions or bring back earlier files.")
 	if a.synced.path == "" {
 		a.historyEmpty(t)

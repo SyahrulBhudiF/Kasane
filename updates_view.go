@@ -37,7 +37,11 @@ func (a *app) updateSettings(t palette) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
 				// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 				// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("Kasane "+version).Style(s.Grow(1), s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink))
+				title := "Kasane " + version
+				if up := a.update.available; up != nil {
+					title = "Update to " + up.Version
+				}
+				ui.Text(title).Style(s.Grow(1), s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink))
 				if a.update.available != nil {
 					statusPill(t, toneNeutral, "Update ready")
 				}
@@ -55,7 +59,7 @@ func (a *app) updateSettings(t palette) {
 				progressRow(t, "Checking GitHub Releases…")
 			case a.update.available != nil:
 				up := a.update.available
-				helperText(t, fmt.Sprintf("Version %s is ready to install. Kasane restarts after it replaces the current version.", up.Version))
+				helperText(t, fmt.Sprintf("Installed version %s. Kasane restarts after installing %s.", version, up.Version))
 				if up.Notes != "" {
 					// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

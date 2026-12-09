@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,6 +116,39 @@ func TestPreferencesPersistTheme(t *testing.T) {
 	}
 	if normalizeTheme("unexpected") != "system" {
 		t.Fatal("an unknown theme did not fall back to system")
+	}
+}
+
+func TestAppearanceSwitchRepaintsWorkspace(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	view := newTestView(a.view, 1000, 650)
+	if err := view.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(choice string, want color.RGBA) {
+		t.Helper()
+		if got := view.Image().RGBAAt(8, 400); got != want {
+			t.Fatalf("%s sidebar pixel = %v, want %v", choice, got, want)
+		}
+	}
+	light, dark := color.RGBA{0xef, 0xec, 0xe8, 255}, color.RGBA{0x1f, 0x1c, 0x1a, 255}
+	for _, choice := range []string{"Dark", "Light", "System"} {
+		if err := view.Click(choice); err != nil {
+			t.Fatal(err)
+		}
+		switch choice {
+		case "Dark":
+			view.SetDark(false)
+			check(choice, dark)
+		case "Light":
+			view.SetDark(true)
+			check(choice, light)
+		case "System":
+			view.SetDark(true)
+			check(choice, dark)
+			view.SetDark(false)
+			check(choice, light)
+		}
 	}
 }
 

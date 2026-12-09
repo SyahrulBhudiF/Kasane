@@ -60,11 +60,10 @@ func (a *app) openFilePreview(name string) {
 	}
 	path := filepath.Join(b.root, b.rel, name)
 	p := &a.preview
-	*p = filePreview{open: true, loading: true, root: b.root, rel: b.rel, name: name, path: path,
+	request := p.request + 1
+	*p = filePreview{open: true, loading: true, root: b.root, rel: b.rel, name: name, path: path, request: request,
 		nameSig: ui.NewSignal(""), draftSig: ui.NewSignal("")}
 	a.postSyncUI()
-	p.request++
-	request := p.request
 	go func() {
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
@@ -127,8 +126,7 @@ func (a *app) openFilePreview(name string) {
 
 func (a *app) closeFilePreview() {
 	p := &a.preview
-	p.request++
-	*p = filePreview{}
+	*p = filePreview{request: p.request + 1}
 }
 
 func (a *app) beginRenamePreview() {

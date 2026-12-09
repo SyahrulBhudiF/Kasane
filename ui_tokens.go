@@ -47,25 +47,27 @@ var (
 	darkDangerInk  = s.Hex("#f0a89f")
 )
 
-// applyTheme keeps native controls on the same warm accent as the screens.
-// It copies the system theme so its dark/light and platform metrics remain.
-// The app owns the destination so a frame installs its theme without
-// allocating a new one each time.
+var kasaneLightTheme = kasaneTheme(ui.LightTheme(), lightPalette)
+var kasaneDarkTheme = kasaneTheme(ui.DarkTheme(), darkPalette)
+
+// Use distinct, immutable themes so MyGO invalidates theme bindings on a switch.
 func (a *app) applyTheme() {
 	c := ui.Current()
-	dark := a.theme == "dark" || a.theme != "light" && c.Theme().Dark
-	applyThemeTo(&a.themeFrame, dark)
+	switch a.theme {
+	case "light":
+		c.SetTheme(kasaneLightTheme)
+	case "dark":
+		c.SetTheme(kasaneDarkTheme)
+	default:
+		c.SetThemes(kasaneLightTheme, kasaneDarkTheme)
+	}
 }
 
-func applyThemeTo(next *ui.Theme, dark bool) {
-	c := ui.Current()
-	base := c.Theme()
-	t := tokens()
+func kasaneTheme(next *ui.Theme, t palette) *ui.Theme {
 	accent, hover, pressed, accentText := lightAccent, lightAccentHover, lightAccentPressed, lightAccentText
-	if dark {
+	if next.Dark {
 		accent, hover, pressed, accentText = darkAccent, darkAccentHover, darkAccentPressed, darkAccentText
 	}
-	*next = *base
 	next.Background, next.Surface, next.Border = t.bg, t.card, t.border
 	next.SurfaceHover, next.SurfacePressed = t.sidebar, t.accentSoft
 	next.Text, next.TextMuted = t.ink, t.muted
@@ -74,7 +76,7 @@ func applyThemeTo(next *ui.Theme, dark bool) {
 	next.Accent, next.AccentHover, next.AccentPressed = accent, hover, pressed
 	next.AccentText, next.InactiveAccent = accentText, accent
 	next.Focus = accent
-	c.SetTheme(next)
+	return next
 }
 
 // palette is the presentation data every screen reads. It follows the system

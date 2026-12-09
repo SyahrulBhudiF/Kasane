@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8
+
+- Simplify folder browsing with a fixed toolbar, virtualized grid and list,
+  and a compact side preview for images, PDFs, and text.
+- Fix Light, Dark, and System theme changes so the interface updates.
+- Keep the correct file preview when switching quickly between files.
+
 ## 0.2.7
 
 - Search, filter, and scroll large restore previews without building every

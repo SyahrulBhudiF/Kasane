@@ -12,7 +12,7 @@ import (
 func (a *app) view() {
 	a.uiCtx.Store(ui.Current())
 	a.applyTheme()
-	a.workspace(tokens())
+	a.workspace()
 
 	ui.Dialog(a.ui.connectOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
@@ -51,10 +51,9 @@ func (a *app) view() {
 	})
 	a.watchDialogs()
 	ui.Watch(a.ui.theme.Get, func(theme, prev string) {
-		if theme == prev || theme == a.theme {
-			return
+		if theme != prev && theme != a.theme {
+			a.setTheme(theme)
 		}
-		a.setTheme(theme)
 	})
 	ui.Current().Post(a.syncUI)
 }

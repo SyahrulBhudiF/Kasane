@@ -14,6 +14,7 @@ import (
 type folderEntry struct {
 	name    string
 	sortKey string
+	path    string
 	detail  string
 	dir     bool
 	size    int64
@@ -23,35 +24,36 @@ type folderEntry struct {
 }
 
 type folderBrowser struct {
-	root, rel string
-	pair      *folderPair
-	entries   []folderEntry
-	query     string
-	querySig  *ui.Signal[string]
-	kind      string
-	exts      []string
-	size      string
-	modified  string
-	loading   bool
-	err       string
-	request   uint64
-	page      int
-	list      bool
-	settings  bool
-	adding    bool
-	addErr    string
+	root, rel  string
+	pair       *folderPair
+	entries    []folderEntry
+	query      string
+	querySig   *ui.Signal[string]
+	kind       string
+	exts       []string
+	size       string
+	modified   string
+	loading    bool
+	err        string
+	request    uint64
+	list       bool
+	gridScroll *ui.ScrollState
+	listScroll *ui.ScrollState
+	settings   bool
+	adding     bool
+	addErr     string
 }
 
 func (a *app) browseFolder(path string, pair *folderPair) {
 	a.screen = screenFolders
-	a.browser.root, a.browser.pair = path, pair
-	a.browser.resetFilters()
+	a.browser.root, a.browser.pair, a.browser.rel = path, pair, ""
 	a.readFolder(".")
 }
 
 func (a *app) closeBrowser() {
 	b := &a.browser
 	*b = folderBrowser{list: b.list, request: b.request + 1}
+	a.closeFilePreview()
 	a.postSyncUI()
 }
 
@@ -59,11 +61,12 @@ func (a *app) readFolder(rel string) {
 	b := &a.browser
 	changed := b.rel != rel
 	b.request++
-	b.rel, b.page, b.loading, b.entries, b.err = rel, 0, true, nil, ""
+	b.rel, b.loading, b.err = rel, true, ""
 	if b.querySig == nil {
 		b.querySig = ui.NewSignal("")
 	}
 	if changed {
+		b.entries = nil
 		b.resetFilters()
 		if a.preview.open {
 			a.closeFilePreview()
@@ -128,12 +131,24 @@ func (b *folderBrowser) resetFilters() {
 	if b.querySig != nil {
 		b.querySig.Set("")
 	}
-	b.page = 0
+	b.resetScroll()
+}
+
+func (b *folderBrowser) resetScroll() {
+	if b.gridScroll != nil {
+		b.gridScroll.ScrollTo(0, 0)
+	}
+	if b.listScroll != nil {
+		b.listScroll.ScrollTo(0, 0)
+	}
 }
 
 func (a *app) visibleEntries() []folderEntry {
 	b := &a.browser
 	query := strings.ToLower(strings.TrimSpace(b.query))
+	if query == "" && b.kind == "" && len(b.exts) == 0 && b.size == "" && b.modified == "" {
+		return b.entries
+	}
 	out := make([]folderEntry, 0, len(b.entries))
 	for _, entry := range b.entries {
 		if query != "" && !strings.Contains(strings.ToLower(entry.name), query) {

@@ -156,7 +156,7 @@ func (a *app) showPairHistory(pair *folderPair) {
 		return
 	}
 	if a.historyPair != pair {
-		a.historyPair, a.hist = pair, historyView{}
+		a.historyPair, a.hist = pair, historyView{scroll: a.hist.scroll, scrollTop: true}
 	}
 	a.screen = screenHistory
 	a.loadHistory()

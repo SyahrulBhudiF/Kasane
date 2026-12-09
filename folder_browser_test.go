@@ -1,12 +1,104 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
 )
+
+func TestFolderBrowserScrollsOnlyFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Photos")
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	a.screen = screenFolders
+	a.browser = folderBrowser{root: root, rel: "."}
+	for i := range 1000 {
+		name := fmt.Sprintf("File-%04d.txt", i)
+		a.browser.entries = append(a.browser.entries, folderEntry{name: name, detail: "TXT file"})
+		if i >= 970 {
+			writeJourneyFile(t, root, name, []byte("Preview from the end of the list"))
+		}
+	}
+	view := newTestView(a.view, 760, 580)
+	view.Frame()
+	for _, mode := range []string{"Grid view", "List view"} {
+		if err := view.Click(mode); err != nil {
+			t.Fatal(err)
+		}
+		before, ok := view.Find("Search files")
+		if !ok || view.HasText("File-0999.txt") {
+			t.Fatalf("%s did not start with a fixed toolbar and only nearby files mounted", mode)
+		}
+		view.Scroll(ui.Point{X: 320, Y: 340}, 0, 100000)
+		if after, ok := view.Find("Search files"); !ok || after != before {
+			t.Fatalf("%s moved the toolbar from %v to %v", mode, before, after)
+		}
+		if err := view.Click("File-0999.txt"); err != nil {
+			t.Fatalf("%s: last file isn't clickable: %v", mode, err)
+		}
+		waitUntil(t, "file preview", func() bool { view.Frame(); return view.HasText("File contents") })
+		if err := view.Click("More"); err != nil {
+			t.Fatalf("%s: preview menu is inaccessible: %v", mode, err)
+		}
+		if err := view.Click("Edit name"); err != nil {
+			t.Fatal(err)
+		}
+		if err := view.Click("Cancel"); err != nil {
+			t.Fatal(err)
+		}
+		if err := view.Click("Close"); err != nil {
+			t.Fatal(err)
+		}
+		view.Frame()
+		if !view.HasText("File-0999.txt") {
+			t.Fatalf("%s lost the scroll position after closing preview", mode)
+		}
+	}
+}
+
+func TestFolderBrowserSubfolderControlsAtMinimumSize(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Photos")
+	writeJourneyFile(t, root, "Summer/photo.txt", []byte("photo"))
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	view := newTestView(a.view, 760, 580)
+	a.browseFolder(root, nil)
+	waitUntil(t, "folder", func() bool { view.Frame(); return view.HasText("Summer") })
+	if err := view.Click("Summer"); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "subfolder", func() bool { view.Frame(); return view.HasText("photo.txt") })
+	if rect, ok := view.Find("Add file here"); !ok || rect.X+rect.W > 736 {
+		t.Fatalf("add button is clipped: %v", rect)
+	}
+	for _, label := range []string{"Kind", "Images", "Extension", ".txt", "Size", "Under 1 MB", "Modified", "Last 30 days"} {
+		if err := view.Click(label); err != nil {
+			t.Fatalf("filter control %s is inaccessible: %v", label, err)
+		}
+	}
+	if rect, ok := view.Find("Search files"); !ok || rect.W < 80 {
+		t.Fatalf("search field is too narrow: %v", rect)
+	}
+	if rect, ok := view.Find("Clear"); !ok || rect.X+rect.W > 736 {
+		t.Fatalf("clear button is clipped: %v", rect)
+	}
+	if err := view.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Refresh", "Folder settings", "Up one level"} {
+		if err := view.Click(label); err != nil {
+			t.Fatalf("%s is inaccessible: %v", label, err)
+		}
+		if label == "Folder settings" {
+			if err := view.Click("Done"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		view.Frame()
+	}
+}
 
 func TestFolderBrowserShowsLocalContentsInBothViews(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Family Photos")
@@ -135,7 +227,7 @@ func TestFolderBrowserPreviewUsesSidePanel(t *testing.T) {
 	click("notes.txt")
 	waitUntil(t, "side preview", func() bool {
 		view.Frame()
-		return view.HasText("Open in default app") && view.HasText("File contents")
+		return view.HasText("Open") && view.HasText("File contents")
 	})
 	if !view.HasText("beach.jpg") {
 		t.Fatalf("side panel replaced the file list: %q", view.Texts())

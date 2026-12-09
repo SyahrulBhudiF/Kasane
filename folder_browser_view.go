@@ -12,8 +12,6 @@ import (
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
-const folderPageSize = 48
-
 func (a *app) folderLibrary(t palette) {
 	pageHeader(t, "Folders", "Open a synced folder to see the files on this device.")
 	if a.matchesDriveFolder() {
@@ -27,23 +25,29 @@ func (a *app) folderLibrary(t palette) {
 		}
 		return
 	}
+	var entries []folderEntry
+	if path := a.synced.path; path != "" {
+		detail := "On this device"
+		if a.matchesDriveFolder() {
+			detail = driveFolderLabel(folderDisplayName(path), a.cfg.RootName)
+		}
+		entries = append(entries, folderEntry{name: folderDisplayName(path), path: path, detail: detail, dir: true})
+	}
+	for _, pair := range a.extraPairs {
+		name := folderDisplayName(pair.root.Path)
+		entries = append(entries, folderEntry{name: name, path: pair.root.Path, detail: driveFolderLabel(name, pair.root.RemoteName), dir: true})
+	}
 	a.browserToolbar(t, "Synced folders")
-	a.browserItems(t, true, func() {
-		if path := a.synced.path; path != "" {
-			detail := "On this device"
-			if a.matchesDriveFolder() {
-				detail = driveFolderLabel(folderDisplayName(path), a.cfg.RootName)
-			}
-			a.browserItem(t, folderEntry{name: folderDisplayName(path), detail: detail, dir: true}, func() {
-				a.browseFolder(path, nil)
-			})
+	a.browserVirtualItems(t, entries, true, func(entry folderEntry) {
+		if entry.path == a.synced.path {
+			a.browseFolder(entry.path, nil)
+			return
 		}
 		for _, pair := range a.extraPairs {
-			pair := pair
-			name := folderDisplayName(pair.root.Path)
-			a.browserItem(t, folderEntry{name: name, detail: driveFolderLabel(name, pair.root.RemoteName), dir: true}, func() {
-				a.browseFolder(pair.root.Path, pair)
-			})
+			if entry.path == pair.root.Path {
+				a.browseFolder(entry.path, pair)
+				return
+			}
 		}
 	})
 }
@@ -65,20 +69,27 @@ func (a *app) folderContents(t palette) {
 
 func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
 	b := &a.browser
-	actionRow(t, func() {
+	if b.root == "" {
+		return nil, false
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center)).Children(func() {
 		ui.Button("All folders").OnClick(func() {
 			a.closeBrowser()
 			a.postSyncUI()
 		})
 		if b.root != "" && b.rel != "." {
-			ui.Button("Up one level").OnClick(func() {
+			ui.Button("Up").Label("Up one level").Tooltip("Up one level").OnClick(func() {
 				a.readFolder(filepath.Dir(b.rel))
 			})
 		}
+		ui.Spacer()
+		ui.Button("Refresh").Disabled(b.loading).OnClick(func() { a.readFolder(b.rel) })
+		ui.Button("Folder settings").OnClick(func() {
+			b.settings = true
+			a.postSyncUI()
+		})
+		ui.PrimaryButton("Add file here").Disabled(b.adding).OnClick(func() { a.chooseFilesToAdd() })
 	})
-	if b.root == "" {
-		return nil, false
-	}
 	name := folderDisplayName(b.root)
 	title, location := name, "Files on this device"
 	if b.rel != "." {
@@ -87,20 +98,8 @@ func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
 	}
 	pageHeader(t, title, location)
 	a.browserSearchBar(t)
-	actionRow(t, func() {
-		ui.Button("Folder settings").OnClick(func() {
-			b.settings = true
-			a.postSyncUI()
-		})
-		ui.PrimaryButton("Add file here").Disabled(b.adding).OnClick(func() {
-			a.chooseFilesToAdd()
-		})
-		ui.Button("Refresh").Disabled(b.loading).OnClick(func() {
-			a.readFolder(b.rel)
-		})
-	})
 	if b.loading {
-		progressRow(t, "Reading folder…")
+		helperText(t, "Reading folder…")
 	}
 	if b.err != "" {
 		errorBanner(t, b.err)
@@ -123,64 +122,27 @@ func (a *app) folderContentsHeader(t palette) ([]folderEntry, bool) {
 
 func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview bool) {
 	b := &a.browser
-	showHint := len(b.entries) > 0 && len(visible) > 0
-	if showHint {
-		helperText(t, "Drop files here to add them to this folder.")
-	}
-	content := func() {
-		if len(b.entries) == 0 {
-			a.dropCard(t)
-			return
-		}
-		if len(visible) == 0 {
-			helperText(t, "No files match this search.")
-			ui.Button("Clear filters").OnClick(func() {
-				b.resetFilters()
-				a.postSyncUI()
-			})
-			return
-		}
-		start := b.page * folderPageSize
-		end := min(start+folderPageSize, len(visible))
+	ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Gap(t.gapM)).Children(func() {
 		a.folderDropZone(t, func() {
-			ui.Show(a.ui.dragOver, func() { a.dropCard(t) })
-			a.browserItems(t, false, func() {
-				for _, entry := range visible[start:end] {
-					entry := entry
-					a.browserItem(t, entry, func() {
-						if entry.dir {
-							a.readFolder(filepath.Join(b.rel, entry.name))
-						} else {
-							a.openFilePreview(entry.name)
-						}
-					})
-				}
-			})
-			if len(visible) > folderPageSize {
-				actionRow(t, func() {
-					ui.Button("Previous").Disabled(start == 0).OnClick(func() {
-						b.page--
-						a.postSyncUI()
-					})
-					helperText(t, fmt.Sprintf("%d–%d of %d", start+1, end, len(visible)))
-					ui.Button("Next").Disabled(end == len(visible)).OnClick(func() {
-						b.page++
-						a.postSyncUI()
-					})
+			switch {
+			case len(b.entries) == 0:
+				a.dropCard(t)
+			case len(visible) == 0:
+				helperText(t, "No files match your search or filters.")
+			default:
+				a.browserVirtualItems(t, visible, false, func(entry folderEntry) {
+					if entry.dir {
+						a.readFolder(filepath.Join(b.rel, entry.name))
+					} else {
+						a.openFilePreview(entry.name)
+					}
 				})
 			}
 		})
-	}
-	if !withPreview {
-		content()
-		return
-	}
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(t.gapL)).Children(func() {
-		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(sidePreviewHeight()), s.Padding(t.gapM),
-			s.Background(t.card), s.Radius(t.radius), s.BorderWidth(1), s.BorderColor(t.border)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(t.gapM)).Children(content)
-		})
-		a.filePreviewPanel(t)
+		if withPreview {
+			ui.Box().Style(s.Width(1), s.NoShrink(true), s.Background(t.border))
+			a.filePreviewPanel(t)
+		}
 	})
 }
 
@@ -190,28 +152,37 @@ func (a *app) browserSearchBar(t palette) {
 		b.querySig = ui.NewSignal("")
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
-		ui.TextInput(b.querySig).Label("Search files").Style(s.Grow(1)).OnChange(func() {
+		ui.TextInput(b.querySig).Placeholder("Search files").Label("Search files").Style(s.Grow(1), s.MinWidth(0)).OnChange(func() {
 			b.query = b.querySig.Get()
-			b.page = 0
+			b.resetScroll()
 			a.postSyncUI()
 		})
 		ui.PopoverMenuButton(filterName("Kind", b.kind != "", kindLabel(b.kind)), func(m *ui.Menu) {
 			m.Item("Any kind").Checked(b.kind == "").OnClick(func() {
-				b.kind, b.page = "", 0
+				b.kind = ""
+				b.resetScroll()
 				a.postSyncUI()
 			})
 			for _, kind := range []string{"image", "video", "audio", "document", "archive", "other"} {
 				kind := kind
 				m.Item(kindLabel(kind)).Checked(b.kind == kind).OnClick(func() {
-					b.kind, b.page = kind, 0
+					b.kind = kind
+					b.resetScroll()
 					a.postSyncUI()
 				})
 			}
 		})
 		extensions := folderExtensions(b.entries)
-		ui.PopoverMenuButton(filterName("Extension", len(b.exts) > 0, strings.Join(b.exts, ", ")), func(m *ui.Menu) {
+		extLabel := ""
+		if len(b.exts) == 1 {
+			extLabel = "." + b.exts[0]
+		} else if len(b.exts) > 1 {
+			extLabel = fmt.Sprintf("%d types", len(b.exts))
+		}
+		ui.PopoverMenuButton(filterName("Extension", len(b.exts) > 0, extLabel), func(m *ui.Menu) {
 			m.Item("Any extension").Checked(len(b.exts) == 0).OnClick(func() {
-				b.exts, b.page = nil, 0
+				b.exts = nil
+				b.resetScroll()
 				a.postSyncUI()
 			})
 			for _, ext := range extensions {
@@ -222,7 +193,7 @@ func (a *app) browserSearchBar(t palette) {
 					} else {
 						b.exts = append(b.exts, ext)
 					}
-					b.page = 0
+					b.resetScroll()
 					a.postSyncUI()
 				})
 			}
@@ -233,7 +204,8 @@ func (a *app) browserSearchBar(t palette) {
 			} {
 				option := option
 				m.Item(option.label).Checked(b.size == option.value).OnClick(func() {
-					b.size, b.page = option.value, 0
+					b.size = option.value
+					b.resetScroll()
 					a.postSyncUI()
 				})
 			}
@@ -244,23 +216,18 @@ func (a *app) browserSearchBar(t palette) {
 			} {
 				option := option
 				m.Item(option.label).Checked(b.modified == option.value).OnClick(func() {
-					b.modified, b.page = option.value, 0
+					b.modified = option.value
+					b.resetScroll()
 					a.postSyncUI()
 				})
 			}
 		})
-		if b.query != "" || b.kind != "" || len(b.exts) > 0 || b.size != "" || b.modified != "" {
-			ui.Button("Clear").OnClick(func() {
-				b.resetFilters()
-				a.postSyncUI()
-			})
-		}
 	})
 }
 
 func filterName(label string, active bool, detail string) string {
 	if active && detail != "" {
-		return label + ": " + detail
+		return detail
 	}
 	return label
 }
@@ -268,11 +235,11 @@ func filterName(label string, active bool, detail string) string {
 func sizeLabel(value string) string {
 	switch value {
 	case "small":
-		return "Under 1 MB"
+		return "< 1 MB"
 	case "medium":
 		return "1–100 MB"
 	case "large":
-		return "Over 100 MB"
+		return "> 100 MB"
 	default:
 		return ""
 	}
@@ -283,9 +250,9 @@ func modifiedLabel(value string) string {
 	case "today":
 		return "Today"
 	case "week":
-		return "Last 7 days"
+		return "7 days"
 	case "month":
-		return "Last 30 days"
+		return "30 days"
 	case "year":
 		return "This year"
 	default:
@@ -295,10 +262,10 @@ func modifiedLabel(value string) string {
 
 func (a *app) folderDropZone(t palette, children func()) {
 	zone := ui.Column().Key("folder-drop").Style(
-		s.Width(s.Fill), s.MinHeight(240), s.Gap(t.gapM),
+		s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(t.gapM),
 		s.Dynamic(func() s.Attr {
 			if a.ui.dragOver.Get() {
-				return s.Of(s.Background(t.accentSoft), s.BorderWidth(2), s.BorderColor(t.accent))
+				return s.Background(t.accentSoft)
 			}
 			return s.Attr{}
 		}))
@@ -314,13 +281,12 @@ func (a *app) dropCard(t palette) {
 	card := ui.ButtonBase().Role(ui.RoleButton).Label("Drop files here, or click to browse").
 		FocusRing(true).FocusRingColor(t.focus).
 		Style(
-			s.Width(s.Fill), s.MinHeight(200), s.Radius(t.radius),
-			s.BorderWidth(1), s.BorderColor(t.border), s.BorderStyle(s.Dashed),
+			s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Radius(t.radius),
 			s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(t.gapS),
-			s.Background(t.card), s.Hover(s.Background(t.card)),
+			s.Hover(s.Background(t.accentSoft)),
 			s.Dynamic(func() s.Attr {
 				if a.ui.dragOver.Get() {
-					return s.Of(s.Background(t.accentSoft), s.BorderWidth(2), s.BorderColor(t.accent))
+					return s.Background(t.accentSoft)
 				}
 				return s.Attr{}
 			}))
@@ -341,9 +307,16 @@ func (a *app) dropCard(t palette) {
 
 func (a *app) browserToolbar(t palette, label string) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
-		sectionTitle(t, label)
+		helperText(t, label)
 		ui.Spacer()
-		ui.Row().Style(s.Padding(3), s.Gap(3), s.BorderWidth(1), s.BorderColor(t.border), s.Radius(t.radius), s.Background(t.card)).Children(func() {
+		b := &a.browser
+		if b.root != "" && (b.query != "" || b.kind != "" || len(b.exts) > 0 || b.size != "" || b.modified != "") {
+			ui.Button("Clear").OnClick(func() {
+				b.resetFilters()
+				a.postSyncUI()
+			})
+		}
+		ui.Row().Style(s.Gap(3)).Children(func() {
 			grid := !a.browser.list
 			viewModeButton(t, gridIcon, "Grid view", grid, func() {
 				a.browser.list = false
@@ -357,30 +330,32 @@ func (a *app) browserToolbar(t palette, label string) {
 	})
 }
 
-func (a *app) browserItems(t palette, library bool, children func()) {
-	c := ui.Current()
+func (a *app) browserVirtualItems(t palette, entries []folderEntry, library bool, onOpen func(folderEntry)) {
+	key := func(entry folderEntry) string {
+		if library {
+			return entry.path
+		}
+		return entry.name
+	}
+	style := []s.Attr{s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(0, 12, 0, 0)}
+	cell := func(entry folderEntry, _ ui.ListRow) {
+		a.browserItem(t, entry, library, func() { onOpen(entry) })
+	}
 	if a.browser.list {
-		listCard(t, func() {
-			list := ui.Column().Key("list-items").Style(s.Width(s.Fill), s.Padding(4), s.Gap(2)).Children(children)
-			a.acceptFileDrops(list)
-		})
+		if a.browser.listScroll == nil {
+			a.browser.listScroll = ui.NewScrollState()
+		}
+		ui.List(entries, key, cell).Style(style...).RowHeight(44).Label("Files in list").KeepScrollbars(true).TrackScroll(a.browser.listScroll)
 		return
 	}
-	tileWidth := float32(170)
-	if library {
-		tileWidth = 220
+	if a.browser.gridScroll == nil {
+		a.browser.gridScroll = ui.NewScrollState()
 	}
-	grid := ui.Box().Key("grid-items").Style(
-		s.Columns(func() s.TrackList {
-			w := c.Size().Peek().Width
-			if a.preview.open {
-				w -= sidePreviewWidth() + 32
-			}
-			columns := max(2, min(6, int((w-244)/tileWidth)))
-			return s.Repeat(columns, s.Fr(1))
-		}),
-		s.Width(s.Fill), s.Gap(t.gapM)).Children(children)
-	a.acceptFileDrops(grid)
+	width := float32(126)
+	if library {
+		width = 168
+	}
+	ui.GridView(entries, key, cell).CellSize(width, 132).Style(append(style, s.Gap(t.gapS))...).Label("Files in grid").KeepScrollbars(true).TrackScroll(a.browser.gridScroll)
 }
 
 func (a *app) acceptFileDrops(el ui.Element) {
@@ -391,34 +366,26 @@ func (a *app) acceptFileDrops(el ui.Element) {
 	})
 }
 
-func (a *app) browserItem(t palette, entry folderEntry, onClick func()) {
+func (a *app) browserItem(t palette, entry folderEntry, library bool, onClick func()) {
 	name, detail, folder := entry.name, entry.detail, entry.dir
 	list := a.browser.list
-	var row ui.Element
-	if onClick != nil {
-		row = ui.ButtonBase().Role(ui.RoleButton).Label(name).FocusRing(true).FocusRingColor(t.focus)
-	} else {
-		row = ui.Box()
-	}
+	row := ui.ButtonBase().Role(ui.RoleButton).Label(name).FocusRing(true).FocusRingColor(t.focus)
 	style := []s.Attr{
-		s.Width(s.Fill), s.MinWidth(0), s.Radius(t.radius), s.Padding(12), s.Gap(t.gapS),
-		s.Background(t.card), s.Hover(s.Background(t.accentSoft)),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Radius(t.radius), s.Padding(6), s.Gap(4),
+		s.Hover(s.Background(t.accentSoft)),
 	}
 	if list {
-		style = append(style, s.Direction(s.Horizontal), s.Padding(8, 12), s.Align(s.Center), s.Justify(s.Start))
+		style = append(style, s.Direction(s.Horizontal), s.Padding(0, 8), s.Gap(t.gapS), s.Align(s.Center), s.Justify(s.Start))
 	} else {
-		style = append(style, s.Direction(s.Vertical), s.MinHeight(124), s.Align(s.Start), s.Justify(s.Center),
-			s.BorderWidth(1), s.BorderColor(t.border))
+		style = append(style, s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Start))
 	}
-	row.Style(style...).Tooltip(name)
-	if onClick != nil {
-		row.OnClick(onClick)
+	if !library && a.preview.open && a.preview.name == name {
+		style = append(style, s.Background(t.accentSoft))
 	}
-	row.OnFileDragOver(func(over bool) { a.ui.dragOver.Set(over) })
-	row.OnFileDrop(func(files []string) {
-		a.ui.dragOver.Set(false)
-		a.addFilesToFolder(files)
-	})
+	row.Style(style...).Tooltip(name).OnClick(onClick)
+	if !library {
+		a.acceptFileDrops(row)
+	}
 	row.Children(func() {
 		icon, size := fileGlyph, float32(40)
 		if folder {
@@ -431,21 +398,27 @@ func (a *app) browserItem(t palette, entry folderEntry, onClick func()) {
 		if !list && !folder {
 			path := filepath.Join(a.browser.root, a.browser.rel, name)
 			if bitmap := a.thumbnailFor(path, entry.ext, entry.modTime); bitmap != nil {
-				ui.Image(bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(96), s.Radius(t.radius))
+				ui.Image(bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(70), s.NoShrink(true), s.Radius(t.radius))
 				thumbnail = true
 			}
 		}
 		if !thumbnail {
-			ui.Image(icon).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+			height := float32(70)
+			if list {
+				height = size
+			}
+			ui.Row().Style(s.Height(height), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Image(icon).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+			})
 		}
 		labelStyle := []s.Attr{s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink), s.MinWidth(0), s.Ellipsis("…")}
 		metaStyle := []s.Attr{s.FontSize(t.micro), s.TextColor(t.muted), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…")}
 		if list {
 			labelStyle = append(labelStyle, s.Grow(1), s.SingleLine(true))
-			metaStyle = append(metaStyle, s.Width(160))
+			metaStyle = append(metaStyle, s.MaxWidth(s.Percent(40)))
 		} else {
-			labelStyle = append(labelStyle, s.Width(s.Fill), s.Wrap(true), s.MaxLines(2))
-			metaStyle = append(metaStyle, s.Width(s.Fill))
+			labelStyle = append(labelStyle, s.FontSize(t.small), s.Width(s.Fill), s.SingleLine(true), s.TextAlign(s.Center))
+			metaStyle = append(metaStyle, s.Width(s.Fill), s.TextAlign(s.Center))
 		}
 		ui.Text(name).Style(labelStyle...)
 		ui.Text(detail).Style(metaStyle...)

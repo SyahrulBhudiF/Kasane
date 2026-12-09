@@ -13,10 +13,10 @@ import (
 func componentPreview(dark bool, clicked *bool) {
 	c := ui.Current()
 	if dark {
-		c.SetTheme(ui.DarkTheme())
+		c.SetTheme(kasaneDarkTheme)
+	} else {
+		c.SetTheme(kasaneLightTheme)
 	}
-	var themeCache ui.Theme
-	applyThemeTo(&themeCache, dark)
 	t := tokens()
 	// TODO(mygo 1.0): .Background(t.bg) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.Background(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(t.bg)).Children(func() {
