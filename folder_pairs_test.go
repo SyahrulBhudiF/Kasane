@@ -37,6 +37,30 @@ func (f pairFixture) CreateFolder(_ context.Context, _ drive.OAuthConfig, _ driv
 	return storage.Root{ID: "new", Name: name}, nil
 }
 
+func TestFooterWarnsWhenAnotherFolderIsBlocked(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "primary", RootName: "Photos",
+	})
+	a.status = statusConnected
+	a.synced.path = t.TempDir()
+	a.synced.pairID = a.drivePairID()
+	a.auto.phase = autoSyncUpToDate
+	pair := &folderPair{root: ksync.RootConfig{RemoteID: "other", ConnectionID: a.connectionID()},
+		auto: autoSyncState{phase: autoSyncUnchangedFiles}}
+	a.extraPairs = []*folderPair{pair}
+	a.screen = screenActivity // Only the footer shows the sync status here.
+	view := newTestView(a.view, 1000, 650)
+	if !view.HasText("Some files weren’t copied") || view.HasText("Up to date") {
+		t.Fatalf("footer hid a blocked folder: %q", view.Texts())
+	}
+	pair.auto.phase = autoSyncUpToDate
+	a.syncUI()
+	view.Frame()
+	if !view.HasText("Up to date") || view.HasText("Some files weren’t copied") {
+		t.Fatalf("footer retained a resolved warning: %q", view.Texts())
+	}
+}
+
 func TestMultipleFoldersSyncIndependently(t *testing.T) {
 	photos, letters, receipts := t.TempDir(), t.TempDir(), t.TempDir()
 	p := pairFixture{fakeConnector: &fakeConnector{folders: []storage.Root{

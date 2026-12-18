@@ -31,15 +31,7 @@ func (a *app) refreshTrayIfAvailable() {
 
 func (a *app) refreshTray() {
 	a.mu.Lock()
-	_, label := a.folderStatus()
-	if a.matchesDriveFolder() && !a.paused {
-		for _, pair := range a.extraPairs {
-			if a.pairConnected(pair) && pair.auto.phase == autoSyncAttention {
-				label = "Couldn’t finish syncing"
-				break
-			}
-		}
-	}
+	_, label := a.syncStatus()
 	state := trayStatus{label: label, pause: a.pauseLabel(),
 		canSync:  a.matchesDriveFolder() && !a.paused && !a.shuttingDown,
 		canPause: a.matchesDriveFolder() && !a.folder.busy() && !a.shuttingDown}

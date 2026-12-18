@@ -100,7 +100,7 @@ func (a *app) workspace() {
 				statusPill(t, a.storageTone(), a.storageStatus())
 				if a.status == statusConnected && a.synced.path != "" {
 					ui.Spacer()
-					tone, label := a.folderStatus()
+					tone, label := a.syncStatus()
 					statusPill(t, tone, label)
 				}
 			})
@@ -181,6 +181,41 @@ func (a *app) showDriveQuota() bool {
 	return !a.manualPreview && a.status == statusConnected && !a.paused && !a.synced.disabled &&
 		!a.pending.Paused && !a.folder.applying && (a.auto.phase == autoSyncStorageFull ||
 		a.auto.progress.Phase != ksync.ProgressTransferring && a.pending.QuotaRetryAt.After(time.Now()))
+}
+
+func (a *app) syncStatus() (statusTone, string) {
+	tone, label := a.folderStatus()
+	if a.status != statusConnected || a.paused {
+		return tone, label
+	}
+	priority := func(label string) int {
+		switch label {
+		case driveQuotaTitle:
+			return 6
+		case "Couldn’t finish syncing", "Drive not connected", "Choose folder again":
+			return 5
+		case "Different copies found", "Some files weren’t copied", "Waiting to sync", "Transfers pending", "Paused":
+			return 4
+		case "Transferring":
+			return 3
+		case "Checking for changes", "Checking files…", "Idle":
+			return 2
+		case "Up to date":
+			return 1
+		default:
+			return 0
+		}
+	}
+	for _, pair := range a.extraPairs {
+		if pair.root.Disabled {
+			continue
+		}
+		pairTone, pairLabel := a.extraPairStatus(pair)
+		if priority(pairLabel) > priority(label) {
+			tone, label = pairTone, pairLabel
+		}
+	}
+	return tone, label
 }
 
 func (a *app) folderStatus() (statusTone, string) {
