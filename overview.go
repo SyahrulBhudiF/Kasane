@@ -24,20 +24,26 @@ func (a *app) view() {
 		})
 	})
 	ui.Dialog(a.ui.folderOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() string {
 			a.ui.page.Get()
+			return a.folderSetupKey()
+		}, func(_ string) {
 			a.folderSetupModal()
 		})
 	})
 	ui.Dialog(a.ui.addPairOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() string {
 			a.ui.page.Get()
+			return a.addPairKey()
+		}, func(_ string) {
 			a.addPairModal(tokens())
 		})
 	})
 	ui.Dialog(a.ui.settingsOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() string {
 			a.ui.page.Get()
+			return a.folderSettingsKey()
+		}, func(_ string) {
 			a.folderSettings(tokens())
 		})
 	})
@@ -48,8 +54,10 @@ func (a *app) view() {
 		})
 	})
 	ui.Dialog(a.ui.restoreOpen, func(panel ui.Element) {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() string {
 			a.ui.page.Get()
+			return a.restoreModalKey()
+		}, func(_ string) {
 			a.restoreModal()
 		})
 	})

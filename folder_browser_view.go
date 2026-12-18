@@ -274,16 +274,17 @@ func (a *app) folderContents(t palette) {
 			if b.addErr != "" {
 				errorBanner(t, b.addErr)
 			}
+			if immersive {
+				return
+			}
 			visible := a.visibleEntries()
 			label := fmt.Sprintf("%d %s", len(visible), plural(len(visible), "item", "items"))
 			if len(visible) != len(b.entries) {
 				label = fmt.Sprintf("%d of %d items", len(visible), len(b.entries))
 			}
-			if !immersive {
-				a.browserToolbar(t, label)
-			}
-			a.folderContentsBody(t, visible, a.preview.open)
+			a.browserToolbar(t, label)
 		})
+		a.folderContentsBody(t)
 	})
 }
 
@@ -316,34 +317,47 @@ func (a *app) folderContentsHeader(t palette) {
 	pageHeader(t, title, location)
 }
 
-func (a *app) folderContentsBody(t palette, visible []folderEntry, withPreview bool) {
+func (a *app) folderContentsBody(t palette) {
 	b := &a.browser
 	c := ui.Current()
-	ui.DynamicOn(func() bool { return c.Size().Get().Width >= 900 }, func(wide bool) {
+	type folderBodyKey struct {
+		wide, preview bool
+	}
+	ui.DynamicOn(func() folderBodyKey {
+		a.ui.page.Get()
+		return folderBodyKey{wide: c.Size().Get().Width >= 900, preview: a.preview.open}
+	}, func(key folderBodyKey) {
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Gap(t.gapM)).Children(func() {
-			if !wide && withPreview {
-				a.filePreviewPanel(t, false)
+			if !key.wide && key.preview {
+				a.filePreviewPanelDynamic(t, false)
 				return
 			}
-			a.folderDropZone(t, func() {
-				switch {
-				case len(b.entries) == 0:
-					a.dropCard(t)
-				case len(visible) == 0:
-					helperText(t, "No files match your search or filters.")
-				default:
-					a.browserVirtualItems(t, visible, false, func(entry folderEntry) {
-						if entry.dir {
-							a.readFolder(filepath.Join(b.rel, entry.name))
-						} else {
-							a.openFilePreview(entry.name)
-						}
-					})
+			ui.Dynamic(func() {
+				a.ui.page.Get()
+				if b.err != "" {
+					return
 				}
+				visible := a.visibleEntries()
+				a.folderDropZone(t, func() {
+					switch {
+					case len(b.entries) == 0:
+						a.dropCard(t)
+					case len(visible) == 0:
+						helperText(t, "No files match your search or filters.")
+					default:
+						a.browserVirtualItems(t, visible, false, func(entry folderEntry) {
+							if entry.dir {
+								a.readFolder(filepath.Join(b.rel, entry.name))
+							} else {
+								a.openFilePreview(entry.name)
+							}
+						})
+					}
+				})
 			})
-			if wide && withPreview {
+			if key.wide && key.preview {
 				ui.Box().Style(s.Width(1), s.NoShrink(true), s.Background(t.border))
-				a.filePreviewPanel(t, true)
+				a.filePreviewPanelDynamic(t, true)
 			}
 		})
 	})
@@ -641,12 +655,22 @@ func (a *app) browserItem(t palette, entry folderEntry, library bool, onClick fu
 	})
 }
 
-func (a *app) folderSettings(t palette) {
-	c := ui.Current()
+type folderSettingsState struct {
+	pair                          *folderPair
+	path                          string
+	linked                        bool
+	remoteID, remoteName, account string
+	direction                     ksync.Direction
+	disabled                      bool
+	include, exclude              string
+}
+
+func (a *app) folderSettingsState() folderSettingsState {
 	b := &a.browser
 	pair, path := b.pair, b.root
 	linked, remoteID, remoteName, accountID := false, "", "", ""
-	direction, tone, status := a.synced.direction, toneNeutral, "On this device"
+	direction := a.synced.direction
+	disabled := a.synced.disabled
 	if a.synced.path == path {
 		linked, remoteID, remoteName, accountID = a.matchesDriveFolder(), a.cfg.RootID, a.cfg.RootName, a.synced.accountID
 		if acct, ok := a.accountForPrimaryFolder(); ok {
@@ -657,21 +681,67 @@ func (a *app) folderSettings(t palette) {
 				remoteID = acct.cfg.RootID
 			}
 		}
-		tone, status = a.folderStatus()
 	}
 	if pair != nil {
 		linked, remoteID, remoteName, accountID = a.pairConnected(pair), pair.root.RemoteID, pair.root.RemoteName, pair.root.AccountID
 		direction = pair.root.Direction
-		tone, status = a.extraPairStatus(pair)
-	}
-	disabled := a.synced.disabled
-	if pair != nil {
 		disabled = pair.root.Disabled
 	}
+	include, exclude := a.synced.include, a.synced.exclude
+	if pair != nil {
+		include = strings.Join(pair.root.Rules.Include, "\n")
+		exclude = strings.Join(pair.root.Rules.Exclude, "\n")
+	}
+	return folderSettingsState{
+		pair: pair, path: path, linked: linked, remoteID: remoteID, remoteName: remoteName,
+		account: accountID, direction: direction, disabled: disabled, include: include, exclude: exclude,
+	}
+}
+
+func (a *app) folderSettingsStatus(s folderSettingsState) (statusTone, string) {
+	if s.pair != nil {
+		return a.extraPairStatus(s.pair)
+	}
+	if a.synced.path == s.path {
+		return a.folderStatus()
+	}
+	return toneNeutral, "On this device"
+}
+
+func (a *app) folderSettingsKey() string {
+	s := a.folderSettingsState()
+	account := ""
+	if s.linked {
+		account = a.folderAccountDetail(s.account, "", s.remoteName)
+	} else if s.account != "" && a.showAccountAttribution() {
+		account = a.accountLabel(s.account)
+	}
+	return fmt.Sprintf("%s|%t|%s|%s|%s|%v|%t|%s|%s|%s|%s|%t|%t|%t|%t|%s|%t|%t|%s",
+		s.path, s.linked, s.remoteID, s.remoteName, s.account, s.direction, s.disabled,
+		s.include, s.exclude, a.directionErr, a.openFolderErr, a.folder.busy(), a.folder.open,
+		a.manualPreview, a.browser.settings, account, a.status == statusConnected,
+		a.canReviewChanges(s.pair), a.syncErr)
+}
+
+func (a *app) folderSettings(t palette) {
+	c := ui.Current()
+	b := &a.browser
+	state := a.folderSettingsState()
+	pair, path := state.pair, state.path
+	linked, remoteID, remoteName, accountID := state.linked, state.remoteID, state.remoteName, state.account
+	direction, disabled := state.direction, state.disabled
+	include, exclude := state.include, state.exclude
 	ui.Column().Style(s.Width(460), s.Gap(t.gapM)).Children(func() {
 		modalHeader(t, "Folder settings", folderDisplayName(path))
 		ui.Row().Style(s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
-			statusPill(t, tone, status)
+			ui.DynamicOn(func() string {
+				a.ui.page.Get()
+				tone, status := a.folderSettingsStatus(state)
+				return fmt.Sprintf("%d|%s", tone, status)
+			}, func(_ string) {
+				tone, status := a.folderSettingsStatus(state)
+				statusPill(t, tone, status)
+			})
 			if linked {
 				helperText(t, a.folderAccountDetail(accountID, "", remoteName))
 			} else if accountID != "" && a.showAccountAttribution() {
@@ -689,11 +759,6 @@ func (a *app) folderSettings(t palette) {
 		}
 		if a.openFolderErr != "" {
 			errorBanner(t, a.openFolderErr)
-		}
-		include, exclude := a.synced.include, a.synced.exclude
-		if pair != nil {
-			include = strings.Join(pair.root.Rules.Include, "\n")
-			exclude = strings.Join(pair.root.Rules.Exclude, "\n")
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.Text("Files to sync").Style(s.FontSize(t.body), s.FontWeight(s.Bold), s.TextColor(t.ink))

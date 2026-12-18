@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -47,6 +48,19 @@ func (a *app) addFolderButtonFor(accountID string) {
 		Disabled(!ready || a.addPair.busy || a.addPair.open || a.folder.busy() || a.folder.open).OnClick(func() {
 		a.pickExtraFolderFor(accountID)
 	})
+}
+
+func (a *app) addPairKey() string {
+	d := &a.addPair
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%s|%s|%v|%t|%t|%t|%s;", d.path, d.name, d.accountID, d.direction, d.busy, d.open, d.uncertain, d.err)
+	for _, acct := range a.connectedAccounts() {
+		fmt.Fprintf(&b, "a:%s:%s:%d;", acct.cfg.ID, a.accountLabel(acct.cfg.ID), a.accountStatus(acct))
+	}
+	for _, folder := range d.folders {
+		fmt.Fprintf(&b, "f:%s:%s:%t;", folder.ID, folder.Name, a.remoteAlreadyPairedForAccount(d.accountID, folder.ID))
+	}
+	return b.String()
 }
 
 func (a *app) addPairModal(t palette) {

@@ -181,6 +181,16 @@ func (a *app) reviewSavedFolder() {
 	a.previewFolder()
 }
 
+func (a *app) folderSetupKey() string {
+	s := &a.folder
+	p := s.progress
+	return fmt.Sprintf("%t|%t|%p|%t|%t|%t|%s|%s|%p|%t|%t|%t|%s|%d|%d|%d|%d|%t|%d|%d|%s|%s|%t|%s",
+		s.setup, s.reviewConflicts, s.plan, s.applying, s.resolving, s.showFilters,
+		s.err, s.path, s.pair, s.picking, s.filterPicking, s.cancel != nil,
+		p.RootID, p.Running, p.Retryable, p.Blocked, len(p.Items), p.Paused,
+		s.total, a.status, s.include, s.exclude, a.showAccountAttribution(), a.cfg.RootName)
+}
+
 func (a *app) folderSetupModal() {
 	t := tokens()
 	s := &a.folder

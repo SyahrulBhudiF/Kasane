@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/syahrulbhudif/kasane/internal/drive"
+	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
 func TestFolderBrowserScrollsOnlyFiles(t *testing.T) {
@@ -43,6 +44,12 @@ func TestFolderBrowserScrollsOnlyFiles(t *testing.T) {
 		if err := view.Click("More"); err != nil {
 			t.Fatalf("%s: preview menu is inaccessible: %v", mode, err)
 		}
+		// Background sync publishes page updates while the menu is open.
+		a.postSyncUI()
+		view.Frame()
+		if !view.HasText("Edit name") {
+			t.Fatalf("%s: preview menu closed on a page update", mode)
+		}
 		if err := view.Click("Edit name"); err != nil {
 			t.Fatal(err)
 		}
@@ -57,6 +64,46 @@ func TestFolderBrowserScrollsOnlyFiles(t *testing.T) {
 			t.Fatalf("%s lost the scroll position after closing preview", mode)
 		}
 	}
+}
+
+func TestFolderSettingsDirectionMenuSurvivesPageUpdate(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Family Photos")
+	writeJourneyFile(t, root, "notes.txt", []byte("notes"))
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Photos in Drive",
+	})
+	a.manualPreview = false
+	for _, acct := range a.manager.list() {
+		acct.status = statusConnected
+	}
+	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
+	a.status = statusConnected
+	view := newTestView(a.view, 1000, 650)
+	click := func(label string) {
+		t.Helper()
+		view.Frame()
+		if err := view.Click(label); err != nil {
+			t.Fatalf("click %s: %v; shows %q", label, err, view.Texts())
+		}
+	}
+	click("Folders")
+	click("Family Photos")
+	waitUntil(t, "files", func() bool { view.Frame(); return view.HasText("notes.txt") })
+	click("Folder settings")
+	waitUntil(t, "folder settings", func() bool { view.Frame(); return view.HasText("Sync direction") })
+	click("Sync direction")
+	// Background sync publishes page updates while the select menu is open.
+	a.postSyncUI()
+	view.Frame()
+	if !view.HasText("Computer to Google Drive") {
+		t.Fatalf("sync direction menu closed on a page update: %q", view.Texts())
+	}
+	click("Computer to Google Drive")
+	waitUntil(t, "saved upload-only direction", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.synced.direction == ksync.UploadOnly
+	})
 }
 
 func TestFolderBrowserSubfolderControlsAtMinimumSize(t *testing.T) {

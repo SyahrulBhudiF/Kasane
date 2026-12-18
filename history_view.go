@@ -262,6 +262,16 @@ func (a *app) diffSection(t palette) {
 	})
 }
 
+func (a *app) restoreModalKey() string {
+	plan := a.hist.restore
+	if plan == nil {
+		return fmt.Sprintf("nil|%t|%s", a.hist.restoreBusy, a.hist.restoreErr)
+	}
+	return fmt.Sprintf("%p|%s|%d|%d|%d|%d|%t|%s",
+		plan, a.hist.restoreLabel, plan.Creates, plan.Conflicts, plan.Extras, len(plan.Changes),
+		a.hist.restoreBusy, a.hist.restoreErr)
+}
+
 func (a *app) restoreModal() {
 	plan := a.hist.restore
 	if plan == nil {

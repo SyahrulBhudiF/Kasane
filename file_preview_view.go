@@ -126,6 +126,23 @@ func (a *app) filePreviewModal(t palette) {
 	})
 }
 
+func (a *app) filePreviewPanelDynamic(t palette, wide bool) {
+	ui.DynamicOn(func() string {
+		a.ui.page.Get()
+		return a.filePreviewKey(wide)
+	}, func(_ string) {
+		a.filePreviewPanel(t, wide)
+	})
+}
+
+func (a *app) filePreviewKey(wide bool) string {
+	p := &a.preview
+	return fmt.Sprintf("%t|%t|%s|%s|%s|%d|%d|%t|%t|%t|%t|%t|%t|%t|%s|%s|%v",
+		wide, p.loading, p.name, p.root, p.rel, p.size, p.modTime.UnixNano(),
+		p.renaming, p.renamingBusy, p.saving, p.deleting, p.confirmDelete,
+		p.image != nil, p.kind == previewPDF, p.err, p.notice, p.kind)
+}
+
 func (a *app) filePreviewPanel(t palette, wide bool) {
 	p := &a.preview
 	panelStyle := []s.Attr{s.Height(s.Fill), s.MinHeight(0), s.Gap(t.gapS)}
@@ -236,7 +253,12 @@ func (a *app) filePreviewPanel(t palette, wide bool) {
 						location += " / " + filepath.ToSlash(p.rel)
 					}
 					ui.Text(location).Style(s.Width(s.Fill), s.FontSize(t.small), s.TextColor(t.muted), s.SingleLine(true), s.Ellipsis("…")).Tooltip(location)
-					helperText(t, a.previewSyncLabel(p.root))
+					ui.DynamicOn(func() string {
+						a.ui.page.Get()
+						return a.previewSyncLabel(p.root)
+					}, func(label string) {
+						helperText(t, label)
+					})
 					if account := a.previewAccountLabel(p.root); account != "" {
 						helperText(t, account)
 					}
