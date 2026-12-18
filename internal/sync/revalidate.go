@@ -143,9 +143,7 @@ func (e *Executor) RevalidateBlocked(ctx context.Context) (int, error) {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.state.Completed) != 0 {
-		e.pruneCompletedLocked()
-	}
+	pruneCompleted(&e.state)
 	return resolved, e.saveLocked()
 }
 

@@ -592,4 +592,27 @@ func TestExecutorProgressAndCheckpoint(t *testing.T) {
 	if state.Cursor != "cursor-1" {
 		t.Fatalf("cursor after upload = %q, want cursor-1", state.Cursor)
 	}
+	// Copy the live journal, then simulate a crash midway through an append.
+	// Completed effects must survive, without trusting the incomplete record.
+	data, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashedPath := filepath.Join(t.TempDir(), "crashed.json")
+	if err := os.WriteFile(crashedPath, append(data, `{"items":[`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	crashed := NewFileStore(crashedPath)
+	state, err = crashed.Load()
+	if err != nil || len(state.Items) != 0 || state.Baseline["a.txt"].Remote.ID == "" || state.Cursor != "cursor-1" {
+		t.Fatalf("torn append lost the last completed transfer: %+v, %v", state, err)
+	}
+	writeLocal(t, localRoot, "b.txt", []byte("next"))
+	if _, err := SyncNewFiles(context.Background(), RootConfig{ID: "root", Path: localRoot}, p, crashed); err != nil {
+		t.Fatal(err)
+	}
+	state, err = crashed.Load()
+	if err != nil || len(state.Items) != 0 || state.Baseline["b.txt"].Remote.ID == "" || state.Baseline["a.txt"].Remote.ID == "" {
+		t.Fatalf("could not append after recovery: %+v, %v", state, err)
+	}
 }

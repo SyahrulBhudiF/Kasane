@@ -38,6 +38,7 @@ type Executor struct {
 	started      bool
 	closed       bool
 	fatal        error
+	journalDirty bool
 	total        int
 	cancel       context.CancelFunc
 	clock        func() time.Time
@@ -297,9 +298,7 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 	}
 	e.state.Items = next
 	e.total = len(next)
-	if len(e.state.Completed) != 0 {
-		e.pruneCompletedLocked()
-	}
+	pruneCompleted(&e.state)
 	if err := e.saveLocked(); err != nil {
 		return err
 	}
@@ -459,6 +458,11 @@ func (e *Executor) Close(ctx context.Context) error {
 			}
 		}
 		e.mu.Lock()
+		if e.journalDirty && e.fatal == nil {
+			// All effects are already durable. Replacing the journal with a
+			// checkpoint here just keeps the file small between passes.
+			closeErr = e.store.Save(e.state)
+		}
 		close(e.updates)
 		_ = e.root.Close()
 		e.mu.Unlock()
@@ -501,6 +505,7 @@ func (e *Executor) schedule(ctx context.Context) time.Duration {
 	}
 	slots := e.opts.Workers - len(e.running)
 	var batch []*Item
+	var change journalUpdate
 	for i := 0; i < len(e.state.Items) && len(batch) < slots; i++ {
 		item := &e.state.Items[i]
 		if item.State != ItemQueued && item.State != ItemRetryable {
@@ -521,10 +526,11 @@ func (e *Executor) schedule(ctx context.Context) time.Duration {
 		item.LastError = ""
 		item.BytesDone = item.UploadOffset
 		batch = append(batch, item)
+		change.Items = append(change.Items, *item)
 	}
 	if len(batch) > 0 {
 		e.state.QuotaRetryAt = time.Time{}
-		if err := e.saveLocked(); err != nil {
+		if err := e.saveUpdateLocked(change); err != nil {
 			for _, item := range batch {
 				item.State, item.LastError = ItemQueued, err.Error()
 			}
@@ -568,10 +574,12 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		e.signal()
 		return
 	}
+	change := journalUpdate{Baseline: result.baseline}
 	if result.baseline != nil {
 		e.state.Baseline[action.Path] = *result.baseline
 	} else if result.removeBaseline {
 		delete(e.state.Baseline, action.Path)
+		change.RemoveBaseline = action.Path
 	}
 	dependencyFailure := "the conflict copy did not complete"
 	if action.Kind == ActionCreateRemoteFolder {
@@ -586,6 +594,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 				child := &e.state.Items[i]
 				if child.Action.DependsOn == id && child.Action.Parent == "" {
 					child.Action.Parent = result.createdFolder
+					change.Items = append(change.Items, *child)
 				}
 			}
 		}
@@ -594,13 +603,14 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		}
 		e.state.Completed[id] = true
 		e.removeItemLocked(id)
-		e.pruneCompletedLocked()
+		pruneCompleted(&e.state)
+		change.Committed = id
 		e.emitLocked(update)
 	case result.effectApplied || errors.Is(result.err, storage.ErrUnknownOutcome):
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
 		current.BlockedAt = e.clock()
-		e.blockDependentsLocked(id, dependencyFailure)
+		change.Items = e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
 	case errors.Is(result.err, storage.ErrInsufficientStorage):
 		// A definitive rejection is safe to retry. Stop dispatching new
@@ -623,10 +633,13 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		current.State = ItemBlocked
 		current.LastError = result.err.Error()
 		current.BlockedAt = e.clock()
-		e.blockDependentsLocked(id, dependencyFailure)
+		change.Items = e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
 	}
-	_ = e.saveLocked()
+	if change.Committed == "" {
+		change.Items = append(change.Items, *current)
+	}
+	_ = e.saveUpdateLocked(change)
 	e.mu.Unlock()
 	e.signal()
 }
@@ -650,21 +663,25 @@ func (e *Executor) removeItemLocked(id string) {
 	e.state.Items = out
 }
 
-func (e *Executor) pruneCompletedLocked() {
+func pruneCompleted(state *ExecutorState) {
+	if len(state.Completed) == 0 {
+		return
+	}
 	needed := make(map[string]struct{})
-	for _, item := range e.state.Items {
+	for _, item := range state.Items {
 		if dep := item.Action.DependsOn; dep != "" {
 			needed[dep] = struct{}{}
 		}
 	}
-	for id := range e.state.Completed {
+	for id := range state.Completed {
 		if _, ok := needed[id]; !ok {
-			delete(e.state.Completed, id)
+			delete(state.Completed, id)
 		}
 	}
 }
 
-func (e *Executor) blockDependentsLocked(id, reason string) {
+func (e *Executor) blockDependentsLocked(id, reason string) []Item {
+	var items []Item
 	blocked := map[string]bool{id: true}
 	for changed := true; changed; {
 		changed = false
@@ -680,9 +697,11 @@ func (e *Executor) blockDependentsLocked(id, reason string) {
 				item.LastError = reason
 				item.BlockedAt = e.clock()
 				e.emitLocked(itemUpdate(*item))
+				items = append(items, *item)
 			}
 		}
 	}
+	return items
 }
 
 func (e *Executor) nextWaitLocked(now time.Time) time.Duration {
@@ -718,6 +737,24 @@ func (e *Executor) saveLocked() error {
 		e.fatal = err
 		return err
 	}
+	e.journalDirty = false
+	return nil
+}
+
+func (e *Executor) saveUpdateLocked(update journalUpdate) error {
+	if e.fatal != nil {
+		return e.fatal
+	}
+	store, ok := e.store.(*FileStore)
+	if !ok {
+		return e.saveLocked()
+	}
+	update.QuotaRetryAt = e.state.QuotaRetryAt
+	if err := store.appendUpdate(update); err != nil {
+		e.fatal = err
+		return err
+	}
+	e.journalDirty = true
 	return nil
 }
 

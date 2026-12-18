@@ -9,7 +9,7 @@ This guide covers what Kasane stores, where it sends data, how to read an error,
 | Connection settings | `os.UserConfigDir()/kasane/connection.json` | Provider, OAuth client ID, root ID/name; no token or secret |
 | OAuth token | OS keyring `dev.kasane.drive` / `oauth` | Keychain, Credential Manager, or Secret Service; no plaintext fallback |
 | Folder and rules | `os.UserConfigDir()/kasane/sync/config.json` | Selected local path, pair ID, include/ignore rules |
-| Pending queue | `os.UserConfigDir()/kasane/sync/<pair-id>.json` | Durable actions, baseline, retry state, opaque upload-session token |
+| Pending queue | `os.UserConfigDir()/kasane/sync/<pair-id>.json` | JSON checkpoint plus transfer updates while sync runs; contains pending actions, last synced versions, retry state, and opaque upload-session tokens |
 | History | `os.UserConfigDir()/kasane/history/<pair-id>/` | Immutable manifests, index, content-addressed blobs |
 | Conflict copies | Beside the original inside the selected folder | Preserved local or remote bytes; never deleted automatically |
 | Activity list | Process memory only | Last five result lines; cleared on quit/disconnect |

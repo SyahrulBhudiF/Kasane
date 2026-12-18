@@ -133,7 +133,7 @@ func (e *Executor) executeCreateRemoteFolder(ctx context.Context, item Item) exe
 			return failure(ErrClosed)
 		}
 		current.FolderID = id
-		err = e.saveLocked()
+		err = e.saveUpdateLocked(journalUpdate{Items: []Item{*current}})
 		e.mu.Unlock()
 		if err != nil {
 			return failure(err)
@@ -755,7 +755,7 @@ func (e *Executor) updateUploadSession(id, token string, offset int64) error {
 	item.UploadToken = token
 	item.UploadOffset = offset
 	item.BytesDone = offset
-	if err := e.saveLocked(); err != nil {
+	if err := e.saveUpdateLocked(journalUpdate{Items: []Item{*item}}); err != nil {
 		return err
 	}
 	e.emitLocked(itemUpdate(*item))
@@ -788,7 +788,7 @@ func (e *Executor) setStage(id string, state ItemState, temp, hash string) error
 	item.State = state
 	item.TempPath, item.DownloadHash = temp, hash
 	e.emitLocked(itemUpdate(*item))
-	return e.saveLocked()
+	return e.saveUpdateLocked(journalUpdate{Items: []Item{*item}})
 }
 
 func (e *Executor) clearRecovered(id string) error {
@@ -799,7 +799,7 @@ func (e *Executor) clearRecovered(id string) error {
 		return ErrClosed
 	}
 	item.Recovered = false
-	return e.saveLocked()
+	return e.saveUpdateLocked(journalUpdate{Items: []Item{*item}})
 }
 
 func remoteID(action Action) storage.ObjectID {
