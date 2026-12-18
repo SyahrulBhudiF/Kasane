@@ -380,11 +380,11 @@ func (a *Adapter) Write(ctx context.Context, req storage.WriteRequest) (storage.
 	defer resp.Body.Close()
 	var file fileResource
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file); err != nil {
-		return storage.Object{}, fmt.Errorf("drive: decode create response: %w", err)
+		return storage.Object{}, fmt.Errorf("%w: could not confirm the created file", storage.ErrUnknownOutcome)
 	}
 	obj, err := a.mapFile(&file)
-	if err != nil {
-		return storage.Object{}, err
+	if err != nil || obj.ID == "" || obj.Parent != req.Parent || obj.Name != req.Name || obj.Kind != storage.KindFile {
+		return storage.Object{}, fmt.Errorf("%w: could not confirm the created file", storage.ErrUnknownOutcome)
 	}
 	a.remember(obj)
 	return obj, nil

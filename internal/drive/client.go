@@ -117,12 +117,19 @@ func responseError(resp *http.Response, write bool) error {
 	defer resp.Body.Close()
 	var body apiErrorBody
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
+	for _, detail := range body.Error.Errors {
+		if detail.Reason == "storageQuotaExceeded" {
+			return storage.ErrInsufficientStorage
+		}
+	}
 	reason := ""
 	if len(body.Error.Errors) > 0 {
 		reason = body.Error.Errors[0].Reason
 	}
 	status := resp.StatusCode
 	switch status {
+	case http.StatusInsufficientStorage:
+		return storage.ErrInsufficientStorage
 	case http.StatusUnauthorized:
 		return fmt.Errorf("%w: HTTP 401", storage.ErrAuthRequired)
 	case http.StatusForbidden:

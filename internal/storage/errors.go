@@ -58,6 +58,8 @@ var (
 	// ErrRetryable is a transient failure, including rate limits. Retry with
 	// backoff.
 	ErrRetryable = errors.New("storage: retryable failure")
+	// ErrInsufficientStorage means the provider rejected a write for lack of space.
+	ErrInsufficientStorage = errors.New("storage: insufficient storage quota")
 	// ErrAuthRequired means the user must reconnect or grant access.
 	ErrAuthRequired = errors.New("storage: authentication required")
 	// ErrNotVisible means the object may exist but this connection cannot see

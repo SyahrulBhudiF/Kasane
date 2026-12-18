@@ -15,6 +15,90 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
+func TestDriveCreateDistinguishesStorageQuotaFromRateLimit(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		want   error
+	}{
+		{"storageQuotaExceeded", storage.ErrInsufficientStorage},
+		{"quotaExceeded", storage.ErrRetryable},
+		{"userRateLimitExceeded", storage.ErrRetryable},
+		{"insufficientFilePermissions", storage.ErrNotVisible},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/files/root" {
+					_ = json.NewEncoder(w).Encode(fileResource{ID: "root", MimeType: FolderMimeType})
+					return
+				}
+				if r.Method != http.MethodPost || r.URL.Path != "/files" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":{"errors":[{"reason":"`+tc.reason+`"}]}}`)
+			}))
+			defer server.Close()
+			a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL, UploadBaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := storage.UploadRequest{Parent: "root", Name: "upload.txt", Size: 4, Precondition: storage.MustNotExist}
+			if _, err := a.Write(context.Background(), storage.WriteRequest{UploadRequest: req, Content: strings.NewReader("data")}); !errors.Is(err, tc.want) {
+				t.Fatalf("multipart create = %v, want %v", err, tc.want)
+			}
+			if _, err := a.BeginUpload(context.Background(), req); !errors.Is(err, tc.want) {
+				t.Fatalf("resumable create = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDriveResumableCreateValidatesResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"malformed JSON", `{`},
+		{"missing ID", `{"name":"upload.txt","mimeType":"application/octet-stream","parents":["root"]}`},
+		{"wrong name", `{"id":"f1","name":"other.txt","mimeType":"application/octet-stream","parents":["root"]}`},
+		{"wrong parent", `{"id":"f1","name":"upload.txt","mimeType":"application/octet-stream","parents":["elsewhere"]}`},
+		{"folder kind", `{"id":"f1","name":"upload.txt","mimeType":"` + FolderMimeType + `","parents":["root"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var server *httptest.Server
+			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/files/root":
+					_ = json.NewEncoder(w).Encode(fileResource{ID: "root", MimeType: FolderMimeType})
+				case r.Method == http.MethodPost && r.URL.Path == "/files":
+					w.Header().Set("Location", server.URL+"/session/1")
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodPut && r.URL.Path == "/session/1":
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, tc.body)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL, UploadBaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := a.BeginUpload(context.Background(), storage.UploadRequest{
+				Parent: "root", Name: "upload.txt", Size: 4, Precondition: storage.MustNotExist,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.UploadChunk(context.Background(), session, []byte("data")); !errors.Is(err, storage.ErrUnknownOutcome) {
+				t.Fatalf("UploadChunk = %v, want ErrUnknownOutcome", err)
+			}
+		})
+	}
+}
+
 func TestChangeCursorReplayAfterListingRace(t *testing.T) {
 	h := newFakeHarness(t)
 	ctx := context.Background()

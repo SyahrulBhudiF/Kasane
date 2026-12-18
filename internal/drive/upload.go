@@ -133,11 +133,12 @@ func (a *Adapter) UploadChunk(ctx context.Context, session storage.UploadSession
 		var file fileResource
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&file); err != nil {
 			return storage.UploadSession{Token: session.Token, Offset: s.offset},
-				fmt.Errorf("%w: decode upload response: %v", storage.ErrUnknownOutcome, err)
+				fmt.Errorf("%w: could not confirm the created file", storage.ErrUnknownOutcome)
 		}
 		obj, err := a.mapFile(&file)
-		if err != nil {
-			return storage.UploadSession{Token: session.Token, Offset: s.offset}, err
+		if err != nil || obj.ID == "" || obj.Parent != s.req.Parent || obj.Name != s.req.Name || obj.Kind != storage.KindFile {
+			return storage.UploadSession{Token: session.Token, Offset: s.offset},
+				fmt.Errorf("%w: could not confirm the created file", storage.ErrUnknownOutcome)
 		}
 		a.remember(obj)
 		s.object = obj
