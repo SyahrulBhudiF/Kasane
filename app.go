@@ -584,10 +584,12 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 
 			if acct := a.accountByID(savedAcct.ID); acct != nil {
 				prevRoot := acct.cfg.RootID
+				oldLabel := a.accountLabel(acct.cfg.ID)
 				acct.cfg = savedAcct
 				acct.token = session.token
 				acct.status = statusConnected
 				acct.err = ""
+				a.replaceFolderAccountSelection(oldLabel, a.accountLabel(acct.cfg.ID))
 				if acct == a.primaryAccount() && prevRoot != "" && prevRoot != savedAcct.RootID {
 					a.synced = syncedFolder{}
 				}

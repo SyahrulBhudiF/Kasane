@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -336,8 +338,21 @@ func TestMultiAccountIndependentSyncConflictsReconnectAndDisconnect(t *testing.T
 	}
 	click("Folders")
 	view.Frame()
+	if !view.HasText("Google Drive accounts") {
+		t.Fatalf("Folders screen missing account search input: %q", view.Texts())
+	}
 	if !view.HasText("personal@example.com / Personal Photos") || !view.HasText("work@example.com / Work Docs") {
-		t.Fatalf("Folders screen missing per-folder account attribution: %q", view.Texts())
+		t.Fatalf("default all-accounts view missing folders: %q", view.Texts())
+	}
+	selectFolderAccount(t, view, "work@example.com")
+	view.Frame()
+	if !view.HasText("work@example.com / Work Docs") || view.HasText("personal@example.com / Personal Photos") || !view.HasText("Synced folders · 1 of 2 accounts") {
+		t.Fatalf("single-account search filter did not work: %q", view.Texts())
+	}
+	selectFolderAccount(t, view, "personal@example.com")
+	view.Frame()
+	if !view.HasText("work@example.com / Work Docs") || !view.HasText("personal@example.com / Personal Photos") || !view.HasText("Synced folders · 2 of 2 accounts") {
+		t.Fatalf("multi-account search filter did not work: %q", view.Texts())
 	}
 
 	// 5. Auth failure on Account 2 isolates to Account 2; Account 1 keeps syncing.
@@ -376,8 +391,8 @@ func TestMultiAccountIndependentSyncConflictsReconnectAndDisconnect(t *testing.T
 	// Reconnect Account 2 with the RIGHT email -> work folder resumes syncing!
 	conn.mu.Lock()
 	conn.nextSignIn = driveSignIn{
-		token:        drive.Token{AccessToken: "work-token-2"},
-		account:      drive.AccountInfo{Email: "work@example.com"},
+		token:   drive.Token{AccessToken: "work-token-2"},
+		account: drive.AccountInfo{Email: "work@example.com"},
 	}
 	conn.nextOpenRoot = storage.Root{ID: "work-root", Name: "Work Docs"}
 	conn.mu.Unlock()
@@ -722,4 +737,449 @@ func TestLoadSyncedFolderKeepsNonPrimaryRootAsExtraPair(t *testing.T) {
 	if len(a.extraPairs) != 1 || a.extraPairs[0].root.Path != workDir || a.extraPairs[0].root.AccountID != "acct-work" {
 		t.Fatalf("extra pairs = %+v", a.extraPairs)
 	}
+}
+
+func TestFolderGroupTabsScopeAddFolderToActiveAccount(t *testing.T) {
+	personalDir, workDir, newDir := t.TempDir(), t.TempDir(), t.TempDir()
+	personalAcct := accountConfig{
+		ID: defaultAccountID, Provider: providerGoogleDrive, Email: "personal@example.com",
+		ClientID: "client", RootID: "personal-root", RootName: "Personal Photos",
+	}
+	workAcct := accountConfig{
+		ID: "acct-work", Provider: providerGoogleDrive, Email: "work@example.com",
+		ClientID: "client", RootID: "work-root", RootName: "Work Docs", KeyringKey: "oauth-acct-work",
+	}
+	storesMu := sync.Mutex{}
+	stores := map[string]*fakeTokenStore{
+		defaultAccountID: {token: drive.Token{
+			AccessToken: "personal-token",
+			Binding:     drive.TokenBinding{Provider: providerGoogleDrive, ClientID: "client", RootID: "personal-root"},
+		}},
+		"acct-work": {token: drive.Token{
+			AccessToken: "work-token",
+			Binding: drive.TokenBinding{
+				Provider: providerGoogleDrive, AccountID: "acct-work", ClientID: "client", RootID: "work-root",
+			},
+		}},
+	}
+	storeFor := func(id string) drive.TokenStore {
+		storesMu.Lock()
+		defer storesMu.Unlock()
+		return stores[id]
+	}
+	conn := &multiAccountConnector{
+		foldersByRoot: map[string][]storage.Root{
+			"personal-root": {{ID: "personal-root", Name: "Personal Photos"}},
+			"work-root":     {{ID: "work-root", Name: "Work Docs"}},
+		},
+		providers: map[string]*fixture.Adapter{
+			":personal-root":                      fixture.New(fixture.Options{}),
+			"acct-work:work-root":                 fixture.New(fixture.Options{}),
+			"acct-work:work-root-New Work Folder": fixture.New(fixture.Options{}),
+		},
+		authFail: map[string]bool{},
+	}
+	cfgPath := filepath.Join(t.TempDir(), "connection.json")
+	if err := saveConnectionConfig(cfgPath, connectionConfig{
+		Version: 1, Provider: providerGoogleDrive, Accounts: []accountConfig{personalAcct, workAcct},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ksync.SaveConfig(filepath.Join(filepath.Dir(cfgPath), "sync", "config.json"), ksync.Config{
+		Version: ksync.ConfigVersion,
+		Roots: []ksync.RootConfig{
+			{
+				ID:   ksync.RootID(syncPairIDForAccount(providerGoogleDrive, defaultAccountID, "personal-root", personalDir)),
+				Path: personalDir, AccountID: defaultAccountID, RemoteID: "personal-root", RemoteName: "Personal Photos",
+			},
+			{
+				ID:   ksync.RootID(syncPairIDForAccount(providerGoogleDrive, "acct-work", "work-root", workDir)),
+				Path: workDir, AccountID: "acct-work", RemoteID: "work-root", RemoteName: "Work Docs",
+				ConnectionID: workAcct.connectionID(),
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := func(a *app) {
+		t.Helper()
+		if a.beginShutdown(nil) {
+			waitUntil(t, "workers to checkpoint", func() bool {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				return a.shutdownFinished
+			})
+		}
+	}
+	a := newApp(appOptions{
+		ConfigPath:   cfgPath,
+		Store:        storeFor(defaultAccountID),
+		AccountStore: storeFor,
+		Connector:    conn,
+		OAuth:        drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
+		PickFolder:   func(*mygo.Window) (string, error) { return newDir, nil },
+	})
+	t.Cleanup(func() { stop(a) })
+	a.start()
+	waitDone(t, a.startupDone, "startup")
+	view := newTestView(a.view, 1000, 700)
+	defer view.Close()
+	click := func(label string) {
+		t.Helper()
+		view.Frame()
+		if err := view.Click(label); err != nil {
+			t.Fatalf("click %q: %v; visible %q", label, err, view.Texts())
+		}
+	}
+
+	click("Folders")
+	view.Frame()
+	if !view.HasText("Google Drive accounts") {
+		t.Fatalf("missing account search input: %q", view.Texts())
+	}
+	if !view.HasText("personal@example.com / Personal Photos") || !view.HasText("work@example.com / Work Docs") {
+		t.Fatalf("default all-accounts view missing folders: %q", view.Texts())
+	}
+	selectFolderAccount(t, view, "work@example.com")
+	view.Frame()
+	if !view.HasText("work@example.com / Work Docs") || view.HasText("personal@example.com / Personal Photos") {
+		t.Fatalf("work filter did not filter folders: %q", view.Texts())
+	}
+
+	// Add another folder from the active work tab must bind to the work account.
+	click("Add another folder")
+	waitUntil(t, "add folder modal", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.addPair.open && a.addPair.path == newDir && !a.addPair.busy
+	})
+	a.mu.Lock()
+	if a.addPair.accountID != "acct-work" {
+		accountID := a.addPair.accountID
+		a.mu.Unlock()
+		t.Fatalf("add folder draft used account %q, want active work account", accountID)
+	}
+	a.mu.Unlock()
+	view.Frame()
+	if !view.HasText("work@example.com") {
+		t.Fatalf("add folder modal did not show active account: %q", view.Texts())
+	}
+
+	a.publish(func() { a.createPairFolder("New Work Folder") })
+	waitUntil(t, "new work folder pair", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, pair := range a.extraPairs {
+			if pair.root.Path == newDir && pair.root.AccountID == "acct-work" {
+				return true
+			}
+		}
+		return false
+	})
+	waitUntil(t, "new folder visible under work filter", func() bool {
+		view.Frame()
+		return view.HasText("work@example.com / New Work Folder") && !view.HasText("personal@example.com / Personal Photos")
+	})
+	selectFolderAccount(t, view, "personal@example.com")
+	view.Frame()
+	if !view.HasText("personal@example.com / Personal Photos") || !view.HasText("work@example.com / New Work Folder") || !view.HasText("Synced folders · 2 of 2 accounts") {
+		t.Fatalf("multi-account selection did not show both folders: %q", view.Texts())
+	}
+}
+
+func TestTenAccountsSyncIndependently(t *testing.T) {
+	const count = 10
+	dirs := make([]string, count)
+	providers := make([]*fixture.Adapter, count)
+	foldersByRoot := make(map[string][]storage.Root, count)
+	providerMap := make(map[string]*fixture.Adapter, count)
+	accounts := make([]accountConfig, count)
+	stores := make(map[string]*fakeTokenStore, count)
+	roots := make([]ksync.RootConfig, count)
+	for i := 0; i < count; i++ {
+		dirs[i] = t.TempDir()
+		writeJourneyFile(t, dirs[i], fmt.Sprintf("file-%d.txt", i+1), []byte(fmt.Sprintf("payload-%d", i+1)))
+		providers[i] = fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+		id := defaultAccountID
+		keyring := ""
+		if i > 0 {
+			id = fmt.Sprintf("acct-%d", i+1)
+			keyring = "oauth-" + id
+		}
+		rootID := fmt.Sprintf("root-%d", i+1)
+		accounts[i] = accountConfig{
+			ID: id, Provider: providerGoogleDrive, Email: fmt.Sprintf("account%d@example.com", i+1),
+			ClientID: "client", RootID: rootID, RootName: fmt.Sprintf("Drive %d", i+1), KeyringKey: keyring,
+		}
+		foldersByRoot[rootID] = []storage.Root{{ID: storage.ObjectID(rootID), Name: fmt.Sprintf("Drive %d", i+1)}}
+		bindingAccount := ""
+		if i > 0 {
+			bindingAccount = id
+		}
+		stores[id] = &fakeTokenStore{token: drive.Token{
+			AccessToken: fmt.Sprintf("token-%d", i+1),
+			Binding: drive.TokenBinding{
+				Provider: providerGoogleDrive, AccountID: bindingAccount, ClientID: "client", RootID: rootID,
+			},
+		}}
+		providerMap[bindingAccount+":"+rootID] = providers[i]
+		roots[i] = ksync.RootConfig{
+			ID:           ksync.RootID(syncPairIDForAccount(providerGoogleDrive, id, rootID, dirs[i])),
+			Path:         dirs[i],
+			AccountID:    id,
+			RemoteID:     rootID,
+			RemoteName:   fmt.Sprintf("Drive %d", i+1),
+			ConnectionID: accounts[i].connectionID(),
+		}
+	}
+	storesMu := sync.Mutex{}
+	storeFor := func(id string) drive.TokenStore {
+		storesMu.Lock()
+		defer storesMu.Unlock()
+		return stores[id]
+	}
+	conn := &multiAccountConnector{
+		foldersByRoot: foldersByRoot,
+		providers:     providerMap,
+		authFail:      map[string]bool{},
+	}
+	cfgPath := filepath.Join(t.TempDir(), "connection.json")
+	if err := saveConnectionConfig(cfgPath, connectionConfig{
+		Version: 1, Provider: providerGoogleDrive, Accounts: accounts,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ksync.SaveConfig(filepath.Join(filepath.Dir(cfgPath), "sync", "config.json"), ksync.Config{
+		Version: ksync.ConfigVersion, Roots: roots,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := func(a *app) {
+		t.Helper()
+		if a.beginShutdown(nil) {
+			waitUntil(t, "workers to checkpoint", func() bool {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				return a.shutdownFinished
+			})
+		}
+	}
+	a := newApp(appOptions{
+		ConfigPath:   cfgPath,
+		Store:        storeFor(defaultAccountID),
+		AccountStore: storeFor,
+		Connector:    conn,
+		OAuth:        drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
+	})
+	t.Cleanup(func() { stop(a) })
+	a.start()
+	waitDone(t, a.startupDone, "startup ten accounts")
+
+	waitUntil(t, "all ten accounts synced independently", func() bool {
+		for i := range count {
+			if _, ok := findRemote(t, providers[i], fmt.Sprintf("file-%d.txt", i+1)); !ok {
+				return false
+			}
+		}
+		return true
+	})
+	for i := range count {
+		page, err := providers[i].List(context.Background(), storage.ListRequest{Parent: "root"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Objects) != 1 || page.Objects[0].Name != fmt.Sprintf("file-%d.txt", i+1) {
+			t.Fatalf("account %d received unexpected files: %+v", i+1, page.Objects)
+		}
+	}
+	a.mu.Lock()
+	if len(a.manager.order) != count || len(a.manager.mappings) != count {
+		a.mu.Unlock()
+		t.Fatalf("manager accounts=%d mappings=%d, want %d", len(a.manager.order), len(a.manager.mappings), count)
+	}
+	a.mu.Unlock()
+
+	view := newTestView(a.view, 1000, 650)
+	defer view.Close()
+	if err := view.Click("Folders"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if !view.HasText("Google Drive accounts") {
+		t.Fatalf("ten-account search input missing: %q", view.Texts())
+	}
+	if !view.HasText("account1@example.com / Drive 1") || !view.HasText("account10@example.com / Drive 10") {
+		t.Fatalf("all-account folders missing: %q", view.Texts())
+	}
+	// Search must keep focus and query across background page updates.
+	if err := view.Click("Google Drive accounts"); err != nil {
+		t.Fatal(err)
+	}
+	view.Type("account7")
+	waitUntil(t, "account7 search suggestion", func() bool {
+		view.Frame()
+		for _, text := range view.Texts() {
+			if text == "account7@example.com" {
+				return true
+			}
+		}
+		return false
+	})
+	a.publish(a.syncUI)
+	view.Frame()
+	if err := view.Click("account7@example.com"); err != nil {
+		t.Fatalf("search suggestion lost after page update: %v", err)
+	}
+	view.Frame()
+	if !view.HasText("account7@example.com / Drive 7") || view.HasText("account1@example.com / Drive 1") || !view.HasText("Synced folders · 1 of 10 accounts") {
+		t.Fatalf("account 7 filter did not filter folders: %q", view.Texts())
+	}
+}
+
+func TestFolderLibraryTenAccountsManyFoldersVirtualized(t *testing.T) {
+	const accountCount = 10
+	const foldersPerAccount = 10
+	base := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "connection.json")
+	accounts := make([]accountConfig, accountCount)
+	for i := range accountCount {
+		id := defaultAccountID
+		keyring := ""
+		if i > 0 {
+			id = fmt.Sprintf("acct-%d", i+1)
+			keyring = "oauth-" + id
+		}
+		accounts[i] = accountConfig{
+			ID: id, Provider: providerGoogleDrive, Email: fmt.Sprintf("account%d@example.com", i+1),
+			ClientID: "client", RootID: fmt.Sprintf("root-%d", i+1), RootName: fmt.Sprintf("Drive %d", i+1), KeyringKey: keyring,
+		}
+	}
+	if err := saveConnectionConfig(cfgPath, connectionConfig{
+		Version: 1, Provider: providerGoogleDrive, Accounts: accounts,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(appOptions{
+		ConfigPath: cfgPath,
+		Store:      &fakeTokenStore{},
+		Connector:  &fakeConnector{},
+		OAuth:      drive.OAuthConfig{ClientID: "client", ClientSecret: "desktop-value"},
+	})
+	for _, acct := range a.manager.list() {
+		acct.status = statusConnected
+	}
+	a.syncPrimaryFieldsLocked()
+	for i, acct := range accounts {
+		for f := range foldersPerAccount {
+			path := filepath.Join(base, fmt.Sprintf("acct%d-folder%d", i+1, f+1))
+			pairID := syncPairIDForAccount(providerGoogleDrive, acct.ID, fmt.Sprintf("root-%d", i+1), path)
+			if i == 0 && f == 0 {
+				a.synced = syncedFolder{
+					path: path, pairID: pairID, accountID: acct.ID, remoteID: acct.RootID,
+				}
+				continue
+			}
+			a.extraPairs = append(a.extraPairs, &folderPair{root: ksync.RootConfig{
+				ID:           ksync.RootID(pairID),
+				Path:         path,
+				AccountID:    acct.ID,
+				RemoteID:     acct.RootID,
+				RemoteName:   fmt.Sprintf("Folder %d-%d", i+1, f+1),
+				ConnectionID: acct.connectionID(),
+			}})
+		}
+	}
+	a.rebuildMappingsLocked()
+	view := newTestView(a.view, 1000, 650)
+	defer view.Close()
+	start := time.Now()
+	if err := view.Click("Folders"); err != nil {
+		t.Fatal(err)
+	}
+	view.Frame()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Folders frame with 10 accounts x 10 folders took %v", elapsed)
+	}
+	texts := view.Texts()
+	if !view.HasText("Google Drive accounts") {
+		t.Fatalf("ten-account search input missing: %q", texts)
+	}
+	visibleFolders := 0
+	for _, text := range texts {
+		if strings.HasPrefix(text, "acct") && strings.Contains(text, "-folder") {
+			visibleFolders++
+		}
+	}
+	if visibleFolders == 0 || visibleFolders > 60 {
+		t.Fatalf("folder grid is not virtualized: %d matching texts for 100 folders", visibleFolders)
+	}
+	if !view.HasText("acct1-folder1") || !view.HasText("acct2-folder1") {
+		t.Fatalf("initial view did not show folders in account order: %q", texts)
+	}
+	clickStart := time.Now()
+	selectFolderAccount(t, view, "account10@example.com")
+	view.Frame()
+	if elapsed := time.Since(clickStart); elapsed > 2*time.Second {
+		t.Fatalf("account search/switch frame took %v", elapsed)
+	}
+	if !view.HasText("acct10-folder1") || view.HasText("acct1-folder1") || !view.HasText("Synced folders · 1 of 10 accounts") {
+		t.Fatalf("account 10 filter did not show only its folders: %q", view.Texts())
+	}
+	selectFolderAccount(t, view, "account7@example.com")
+	view.Frame()
+	if !view.HasText("acct7-folder1") || !view.HasText("acct10-folder1") || view.HasText("acct1-folder1") || !view.HasText("Synced folders · 2 of 10 accounts") {
+		t.Fatalf("multi-select did not show both selected accounts: %q", view.Texts())
+	}
+	view.Resize(760, 580)
+	view.Frame()
+	inputRect, inputOK := view.Find("Google Drive accounts")
+	chipA, chipAOK := view.Find("account10@example.com")
+	chipB, chipBOK := view.Find("account7@example.com")
+	buttonRect, buttonOK := view.Find("Add another folder")
+	if !inputOK || !chipAOK || !chipBOK || !buttonOK || buttonRect.X+buttonRect.W > 760 || inputRect.X < 0 || inputRect.Y+inputRect.H > 580 {
+		t.Fatalf("narrow account controls overflowed: input=%+v (%v) chipA=%+v (%v) chipB=%+v (%v) button=%+v (%v)", inputRect, inputOK, chipA, chipAOK, chipB, chipBOK, buttonRect, buttonOK)
+	}
+	if chipA.Y != chipB.Y || inputRect.Y-chipA.Y > 2 || inputRect.Y-chipA.Y < -2 {
+		t.Fatalf("narrow account field wrapped onto extra lines: chipA=%+v chipB=%+v input=%+v", chipA, chipB, inputRect)
+	}
+	if buttonRect.Y <= inputRect.Y || buttonRect.W > 260 || buttonRect.X != 176 {
+		t.Fatalf("narrow layout should keep the add button w-fit below the wide field: input=%+v button=%+v", inputRect, buttonRect)
+	}
+	view.Resize(1000, 650)
+	view.Frame()
+	inputRect, inputOK = view.Find("Google Drive accounts")
+	chipA, chipAOK = view.Find("account10@example.com")
+	chipB, chipBOK = view.Find("account7@example.com")
+	buttonRect, buttonOK = view.Find("Add another folder")
+	if !inputOK || !chipAOK || !chipBOK || !buttonOK {
+		t.Fatalf("wide account controls missing: input=%v chipA=%v chipB=%v button=%v", inputOK, chipAOK, chipBOK, buttonOK)
+	}
+	if chipA.Y != chipB.Y || inputRect.Y-chipA.Y > 2 || inputRect.Y-chipA.Y < -2 {
+		t.Fatalf("wide account field wrapped onto extra lines: chipA=%+v chipB=%+v input=%+v", chipA, chipB, inputRect)
+	}
+	if inputRect.Y-buttonRect.Y < -6 || inputRect.Y-buttonRect.Y > 6 || buttonRect.W > 260 {
+		t.Fatalf("wide layout should keep the add button w-fit beside the field: input=%+v button=%+v", inputRect, buttonRect)
+	}
+}
+
+func selectFolderAccount(t *testing.T, view *ui.Tester, label string) {
+	t.Helper()
+	view.Frame()
+	if err := view.Click("Google Drive accounts"); err != nil {
+		t.Fatalf("focus account search: %v", err)
+	}
+	view.Type(label)
+	waitUntil(t, "account suggestion "+label, func() bool {
+		view.Frame()
+		for _, text := range view.Texts() {
+			if text == label {
+				return true
+			}
+		}
+		return false
+	})
+	if err := view.Click(label); err != nil {
+		t.Fatalf("select account %q: %v", label, err)
+	}
+	view.Frame()
 }

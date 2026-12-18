@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -382,14 +383,75 @@ func (a *app) accountForPair(pair *folderPair) (*driveAccount, bool) {
 
 func (a *app) accountLabel(accountID string) string {
 	if acct := a.accountByID(accountID); acct != nil {
-		return acct.cfg.label()
+		return a.uniqueAccountLabel(acct)
 	}
 	if accountID == "" {
 		if primary := a.primaryAccount(); primary != nil {
-			return primary.cfg.label()
+			return a.uniqueAccountLabel(primary)
 		}
 	}
 	return "Disconnected account"
+}
+
+func (a *app) uniqueAccountLabel(target *driveAccount) string {
+	base := target.cfg.label()
+	total, index := 0, 0
+	for _, acct := range a.manager.list() {
+		if acct.cfg.label() == base {
+			total++
+			if acct.cfg.ID == target.cfg.ID {
+				index = total
+			}
+		}
+	}
+	if total <= 1 {
+		return base
+	}
+	return fmt.Sprintf("%s (%d)", base, index)
+}
+
+func (a *app) removeFolderAccountSelection(label string) {
+	if a.ui == nil || a.ui.folderAccounts == nil {
+		return
+	}
+	selected := a.ui.folderAccounts.Peek()
+	out := slices.DeleteFunc(slices.Clone(selected), func(item string) bool { return item == label })
+	if len(out) != len(selected) {
+		a.ui.folderAccounts.Set(out)
+	}
+}
+
+func (a *app) replaceFolderAccountSelection(oldLabel, newLabel string) {
+	if a.ui == nil || a.ui.folderAccounts == nil || oldLabel == newLabel {
+		return
+	}
+	selected := a.ui.folderAccounts.Peek()
+	changed := false
+	out := slices.Clone(selected)
+	for i, item := range out {
+		if item == oldLabel {
+			out[i] = newLabel
+			changed = true
+		}
+	}
+	if changed {
+		a.ui.folderAccounts.Set(out)
+	}
+}
+
+func (a *app) ensureFolderAccountSelected(accountID string) {
+	if a.ui == nil || a.ui.folderAccounts == nil {
+		return
+	}
+	selected := a.ui.folderAccounts.Peek()
+	if len(selected) == 0 {
+		return
+	}
+	label := a.accountLabel(accountID)
+	if slices.Contains(selected, label) {
+		return
+	}
+	a.ui.folderAccounts.Set(append(slices.Clone(selected), label))
 }
 
 func (a *app) showAccountAttribution() bool {
@@ -754,7 +816,9 @@ func (a *app) beginDisconnectAccount(accountID string) {
 				return
 			}
 			a.removeAccountExtraPairs(accountID)
+			removedLabel := a.accountLabel(accountID)
 			a.manager.remove(accountID)
+			a.removeFolderAccountSelection(removedLabel)
 			a.storeMu.Lock()
 			delete(a.extraStores, accountID)
 			a.storeMu.Unlock()

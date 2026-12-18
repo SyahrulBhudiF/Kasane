@@ -280,7 +280,7 @@ func (a *app) accountsSection(t palette) {
 
 func (a *app) accountCard(t palette, acct *driveAccount) {
 	st := a.accountStatus(acct)
-	label := acct.cfg.label()
+	label := a.accountLabel(acct.cfg.ID)
 	detail := acct.cfg.RootName
 	if acct.cfg.Email != "" && acct.cfg.RootName != "" && acct.cfg.Email != acct.cfg.RootName {
 		detail = "Default folder: " + acct.cfg.RootName

@@ -129,14 +129,36 @@ func (a *app) toggleSyncPaused() {
 	}()
 }
 
+func (a *app) preferredExtraAccountID() string {
+	if list := a.connectedAccounts(); len(list) > 0 {
+		return list[0].cfg.ID
+	}
+	return ""
+}
+
 func (a *app) pickExtraFolder() {
+	a.pickExtraFolderFor(a.preferredExtraAccountID())
+}
+
+func (a *app) pickExtraFolderFor(accountID string) {
 	connector, ok := a.connector.(driveFolderConnector)
-	connected := a.connectedAccounts()
-	if !ok || len(connected) == 0 || a.addPair.busy || a.shuttingDown {
+	if !ok || a.addPair.busy || a.shuttingDown {
 		return
 	}
-	defaultAcct := connected[0]
-	a.addPair = pairDraft{busy: true, accountID: defaultAcct.cfg.ID}
+	acct := a.accountByID(accountID)
+	if accountID != "" && (acct == nil || a.accountStatus(acct) != statusConnected) {
+		return
+	}
+	if acct == nil {
+		if list := a.connectedAccounts(); len(list) > 0 {
+			acct = list[0]
+		}
+	}
+	if acct == nil {
+		return
+	}
+	chosenID := acct.cfg.ID
+	a.addPair = pairDraft{busy: true, accountID: chosenID}
 	profile := filepath.Dir(a.configPath)
 	go func() {
 		path, err := a.pickFolder(a.win)
@@ -145,7 +167,7 @@ func (a *app) pickExtraFolder() {
 		}
 		a.publish(func() {
 			a.addPair.busy = false
-			if a.shuttingDown || !a.hasConnectedAccount() {
+			if a.shuttingDown {
 				return
 			}
 			if err != nil {
@@ -164,18 +186,15 @@ func (a *app) pickExtraFolder() {
 				a.addPair.open, a.addPair.err = true, "Choose a folder that isn’t already synced or inside another synced folder."
 				return
 			}
-			acct := a.accountByID(defaultAcct.cfg.ID)
-			if acct == nil || a.accountStatus(acct) != statusConnected {
-				if list := a.connectedAccounts(); len(list) > 0 {
-					acct = list[0]
-				}
-			}
-			if acct == nil {
+			current := a.accountByID(chosenID)
+			if current == nil || a.accountStatus(current) != statusConnected {
+				a.addPair = pairDraft{open: true, path: path, name: folderDisplayName(path), accountID: chosenID,
+					err: "Reconnect this Google Drive account before adding a folder."}
 				return
 			}
-			a.addPair = pairDraft{path: path, name: folderDisplayName(path), accountID: acct.cfg.ID, open: true}
+			a.addPair = pairDraft{path: path, name: folderDisplayName(path), accountID: chosenID, open: true}
 			a.ui.addPairName.Set(a.addPair.name)
-			a.listPairFolders(connector, acct)
+			a.listPairFolders(connector, current)
 		})
 	}()
 }
@@ -341,6 +360,7 @@ func (a *app) savePair(remote storage.Root) {
 		return
 	}
 	a.extraPairs = append(a.extraPairs, &folderPair{root: root})
+	a.ensureFolderAccountSelected(acct.cfg.ID)
 	a.addPair = pairDraft{}
 	a.rebuildMappingsLocked()
 	a.recordActivity("Added folder: " + folderDisplayName(path))

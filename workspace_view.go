@@ -54,7 +54,12 @@ func (a *app) workspace() {
 							t := tokens()
 							ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(t.gapM, t.gapL), s.Gap(t.gapS)).Children(func() {
 								if key.root == "" {
-									ui.Dynamic(func() { a.ui.page.Get(); a.folderLibrary(t) })
+									ui.DynamicOn(func() string {
+										a.ui.page.Get()
+										return a.folderLibraryKey()
+									}, func(_ string) {
+										a.folderLibrary(t)
+									})
 								} else {
 									a.folderContents(t)
 								}

@@ -36,10 +36,16 @@ func directionPicker(t palette, direction *ui.Signal[ksync.Direction], disabled 
 }
 
 func (a *app) addFolderButton() {
+	a.addFolderButtonFor(a.preferredExtraAccountID())
+}
+
+func (a *app) addFolderButtonFor(accountID string) {
 	_, supported := a.connector.(driveFolderConnector)
-	ui.PrimaryButton("Add another folder").Style(s.AlignSelf(s.Start)).
-		Disabled(!supported || a.addPair.busy || a.addPair.open || a.folder.busy() || a.folder.open).OnClick(func() {
-		a.pickExtraFolder()
+	acct := a.accountByID(accountID)
+	ready := supported && acct != nil && a.accountStatus(acct) == statusConnected
+	ui.PrimaryButton("Add another folder").Style(s.NoShrink(true), s.AlignSelf(s.Start)).
+		Disabled(!ready || a.addPair.busy || a.addPair.open || a.folder.busy() || a.folder.open).OnClick(func() {
+		a.pickExtraFolderFor(accountID)
 	})
 }
 
@@ -56,15 +62,8 @@ func (a *app) addPairModal(t palette) {
 			if connected := a.connectedAccounts(); len(connected) > 1 {
 				labels := make([]string, len(connected))
 				selected := ""
-				seen := make(map[string]int, len(connected))
-				for _, acct := range connected {
-					seen[acct.cfg.label()]++
-				}
 				for i, acct := range connected {
-					label := acct.cfg.label()
-					if seen[label] > 1 {
-						label = label + " (" + acct.cfg.ID + ")"
-					}
+					label := a.accountLabel(acct.cfg.ID)
 					labels[i] = label
 					if acct.cfg.ID == d.accountID {
 						selected = label

@@ -12,11 +12,146 @@ import (
 	ksync "github.com/syahrulbhudif/kasane/internal/sync"
 )
 
+type folderAccountGroup struct {
+	id      string
+	label   string
+	account *driveAccount
+}
+
+func (a *app) folderAccountGroups() []folderAccountGroup {
+	seen := make(map[string]bool)
+	var groups []folderAccountGroup
+	for _, acct := range a.manager.list() {
+		groups = append(groups, folderAccountGroup{id: acct.cfg.ID, label: a.accountLabel(acct.cfg.ID), account: acct})
+		seen[acct.cfg.ID] = true
+	}
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		groups = append(groups, folderAccountGroup{id: id, label: "Disconnected account"})
+	}
+	if a.synced.path != "" {
+		id := a.synced.accountID
+		if id == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				id = primary.cfg.ID
+			}
+		}
+		add(id)
+	}
+	for _, pair := range a.extraPairs {
+		id := pair.root.AccountID
+		if id == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				id = primary.cfg.ID
+			}
+		}
+		add(id)
+	}
+	labelCounts := make(map[string]int, len(groups))
+	for _, g := range groups {
+		labelCounts[g.label]++
+	}
+	labelIndex := make(map[string]int, len(groups))
+	for i := range groups {
+		if labelCounts[groups[i].label] > 1 {
+			labelIndex[groups[i].label]++
+			groups[i].label = fmt.Sprintf("%s (%d)", groups[i].label, labelIndex[groups[i].label])
+		}
+	}
+	return groups
+}
+
+type folderLibraryGroup struct {
+	group   folderAccountGroup
+	entries []folderEntry
+}
+
+// folderLibraryGroups builds the account groups and their folder entries in
+// one pass. Selected accounts' entries reach the virtualized grid/list.
+func (a *app) folderLibraryGroups() []folderLibraryGroup {
+	groups := a.folderAccountGroups()
+	byAccount := make(map[string][]folderEntry, len(groups))
+	if a.synced.path != "" {
+		primaryID := a.synced.accountID
+		if primaryID == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				primaryID = primary.cfg.ID
+			}
+		}
+		name := folderDisplayName(a.synced.path)
+		detail := "On this device"
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			detail = a.folderAccountDetail(acct.cfg.ID, name, acct.cfg.RootName)
+		} else if a.showAccountAttribution() && primaryID != "" {
+			detail = a.accountLabel(primaryID)
+		}
+		byAccount[primaryID] = append(byAccount[primaryID], folderEntry{name: name, path: a.synced.path, detail: detail, dir: true})
+	}
+	for _, pair := range a.extraPairs {
+		pairID := pair.root.AccountID
+		if pairID == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				pairID = primary.cfg.ID
+			}
+		}
+		name := folderDisplayName(pair.root.Path)
+		byAccount[pairID] = append(byAccount[pairID], folderEntry{name: name, path: pair.root.Path, detail: a.folderAccountDetail(pair.root.AccountID, name, pair.root.RemoteName), dir: true})
+	}
+	out := make([]folderLibraryGroup, len(groups))
+	for i, g := range groups {
+		out[i] = folderLibraryGroup{group: g, entries: byAccount[g.id]}
+	}
+	return out
+}
+
+func selectedFolderGroups(groups []folderLibraryGroup, selected []string) []folderLibraryGroup {
+	if len(selected) == 0 {
+		return groups
+	}
+	wanted := make(map[string]bool, len(selected))
+	for _, label := range selected {
+		wanted[label] = true
+	}
+	out := make([]folderLibraryGroup, 0, len(groups))
+	for _, g := range groups {
+		if wanted[g.group.label] {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func (a *app) addFolderAccountFor(groups []folderLibraryGroup) string {
+	for _, g := range groups {
+		if acct := a.accountByID(g.group.id); acct != nil && a.accountStatus(acct) == statusConnected {
+			return acct.cfg.ID
+		}
+	}
+	if len(groups) > 0 {
+		return groups[0].group.id
+	}
+	return a.preferredExtraAccountID()
+}
+
+func (a *app) folderLibraryKey() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%t|%t|%t|", a.addPair.busy, a.addPair.open, a.folder.busy() || a.folder.open)
+	for _, acct := range a.manager.list() {
+		fmt.Fprintf(&b, "a:%s:%s:%d;", acct.cfg.ID, a.accountLabel(acct.cfg.ID), a.accountStatus(acct))
+	}
+	fmt.Fprintf(&b, "s:%s:%s:%s:%s;", a.synced.path, a.synced.pairID, a.synced.accountID, a.synced.remoteID)
+	for _, pair := range a.extraPairs {
+		fmt.Fprintf(&b, "p:%s:%s:%s:%s:%s;", pair.root.Path, pair.root.ID, pair.root.AccountID, pair.root.RemoteID, pair.root.RemoteName)
+	}
+	return b.String()
+}
+
 func (a *app) folderLibrary(t palette) {
 	pageHeader(t, "Folders", "Open a synced folder to see the files on this device.")
-	if a.matchesDriveFolder() || (a.hasConnectedAccount() && len(a.manager.order) > 1) {
-		a.addFolderButton()
-	}
+	groups := a.folderLibraryGroups()
 	if a.synced.path == "" && len(a.extraPairs) == 0 {
 		if a.hasConnectedAccount() {
 			a.folderCard(t)
@@ -25,30 +160,81 @@ func (a *app) folderLibrary(t palette) {
 		}
 		return
 	}
-	var entries []folderEntry
-	if path := a.synced.path; path != "" {
-		detail := "On this device"
-		if acct, ok := a.accountForPrimaryFolder(); ok {
-			detail = a.folderAccountDetail(acct.cfg.ID, folderDisplayName(path), acct.cfg.RootName)
+	if len(groups) > 1 {
+		labels := make([]string, len(groups))
+		for i, g := range groups {
+			labels[i] = g.group.label
 		}
-		entries = append(entries, folderEntry{name: folderDisplayName(path), path: path, detail: detail, dir: true})
+		c := ui.Current()
+		ui.DynamicOn(func() bool { return c.Size().Get().Width >= 940 }, func(sideBySide bool) {
+			field := func(grow bool) {
+				field := ui.TokenField(a.ui.folderAccounts, labels)
+				field.Label("Google Drive accounts")
+				field.Placeholder("Search accounts…")
+				if grow {
+					field.Style(s.Grow(1), s.MinWidth(0))
+				} else {
+					field.Style(s.Width(s.Fill), s.MinWidth(0))
+				}
+			}
+			button := func() {
+				ui.Dynamic(func() {
+					selected := a.ui.folderAccounts.Get()
+					visible := selectedFolderGroups(groups, selected)
+					a.addFolderButtonFor(a.addFolderAccountFor(visible))
+				})
+			}
+			if sideBySide {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
+					field(true)
+					button()
+				})
+			} else {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(t.gapS)).Children(func() {
+					field(false)
+					button()
+				})
+			}
+		})
+	} else if a.matchesDriveFolder() {
+		a.addFolderButtonFor(a.addFolderAccountFor(groups))
 	}
-	for _, pair := range a.extraPairs {
-		name := folderDisplayName(pair.root.Path)
-		entries = append(entries, folderEntry{name: name, path: pair.root.Path, detail: a.folderAccountDetail(pair.root.AccountID, name, pair.root.RemoteName), dir: true})
-	}
-	a.browserToolbar(t, "Synced folders")
-	a.browserVirtualItems(t, entries, true, func(entry folderEntry) {
-		if entry.path == a.synced.path {
-			a.browseFolder(entry.path, nil)
+	ui.Dynamic(func() {
+		selected := a.ui.folderAccounts.Get()
+		visible := selectedFolderGroups(groups, selected)
+		defaultAccount := a.addFolderAccountFor(visible)
+		if acct := a.accountByID(defaultAccount); acct == nil {
+			if len(groups) > 1 || a.matchesDriveFolder() {
+				helperText(t, "Choose a connected account to add a folder.")
+			}
+		} else if a.accountStatus(acct) != statusConnected {
+			helperText(t, "Reconnect "+a.accountLabel(acct.cfg.ID)+" to add a folder.")
+		}
+		var entries []folderEntry
+		for _, g := range visible {
+			entries = append(entries, g.entries...)
+		}
+		toolbar := "Synced folders"
+		if len(selected) > 0 {
+			toolbar = fmt.Sprintf("Synced folders · %d of %d accounts", len(visible), len(groups))
+		}
+		a.browserToolbar(t, toolbar)
+		if len(entries) == 0 {
+			emptyState(t, "No folders to show", "Select another Google Drive account or clear the filter to see synced folders.")
 			return
 		}
-		for _, pair := range a.extraPairs {
-			if entry.path == pair.root.Path {
-				a.browseFolder(entry.path, pair)
+		a.browserVirtualItems(t, entries, true, func(entry folderEntry) {
+			if entry.path == a.synced.path {
+				a.browseFolder(entry.path, nil)
 				return
 			}
-		}
+			for _, pair := range a.extraPairs {
+				if entry.path == pair.root.Path {
+					a.browseFolder(entry.path, pair)
+					return
+				}
+			}
+		})
 	})
 }
 
@@ -451,7 +637,7 @@ func (a *app) browserItem(t palette, entry folderEntry, library bool, onClick fu
 			metaStyle = append(metaStyle, s.Width(s.Fill), s.TextAlign(s.Center))
 		}
 		ui.Text(name).Style(labelStyle...)
-		ui.Text(detail).Style(metaStyle...)
+		ui.Text(detail).Tooltip(detail).Style(metaStyle...)
 	})
 }
 

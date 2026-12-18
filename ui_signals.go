@@ -1,6 +1,10 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // uiSignals is the state the view follows. The engine keeps its own state in
 // the app fields; publish copies the visible parts into these signals, and
@@ -10,34 +14,36 @@ type uiSignals struct {
 	nav          *ui.Signal[appScreen]
 	theme        *ui.Signal[string]
 
-	connectOpen  *ui.Signal[bool]
-	folderOpen   *ui.Signal[bool]
-	addPairOpen  *ui.Signal[bool]
-	settingsOpen *ui.Signal[bool]
-	confirmOpen  *ui.Signal[bool]
-	restoreOpen  *ui.Signal[bool]
-	previewOpen  *ui.Signal[bool]
-	dragOver     *ui.Signal[bool]
-	addPairName  *ui.Signal[string]
-	newFolder    *ui.Signal[string]
+	connectOpen    *ui.Signal[bool]
+	folderOpen     *ui.Signal[bool]
+	addPairOpen    *ui.Signal[bool]
+	settingsOpen   *ui.Signal[bool]
+	confirmOpen    *ui.Signal[bool]
+	restoreOpen    *ui.Signal[bool]
+	previewOpen    *ui.Signal[bool]
+	dragOver       *ui.Signal[bool]
+	addPairName    *ui.Signal[string]
+	newFolder      *ui.Signal[string]
+	folderAccounts *ui.Signal[[]string]
 }
 
 func newUISignals() *uiSignals {
 	return &uiSignals{
-		page:         ui.NewSignal(uint64(0)),
-		footer:       ui.NewSignal(uint64(0)),
-		nav:          ui.NewSignal(screenOverview),
-		theme:        ui.NewSignal("system"),
-		connectOpen:  ui.NewSignal(false),
-		folderOpen:   ui.NewSignal(false),
-		addPairOpen:  ui.NewSignal(false),
-		settingsOpen: ui.NewSignal(false),
-		confirmOpen:  ui.NewSignal(false),
-		restoreOpen:  ui.NewSignal(false),
-		previewOpen:  ui.NewSignal(false),
-		dragOver:     ui.NewSignal(false),
-		addPairName:  ui.NewSignal(""),
-		newFolder:    ui.NewSignal("Kasane"),
+		page:           ui.NewSignal(uint64(0)),
+		footer:         ui.NewSignal(uint64(0)),
+		nav:            ui.NewSignal(screenOverview),
+		theme:          ui.NewSignal("system"),
+		connectOpen:    ui.NewSignal(false),
+		folderOpen:     ui.NewSignal(false),
+		addPairOpen:    ui.NewSignal(false),
+		settingsOpen:   ui.NewSignal(false),
+		confirmOpen:    ui.NewSignal(false),
+		restoreOpen:    ui.NewSignal(false),
+		previewOpen:    ui.NewSignal(false),
+		dragOver:       ui.NewSignal(false),
+		addPairName:    ui.NewSignal(""),
+		newFolder:      ui.NewSignal("Kasane"),
+		folderAccounts: ui.NewSignalFunc([]string(nil), slices.Equal[[]string]),
 	}
 }
 
