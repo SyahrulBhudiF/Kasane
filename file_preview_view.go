@@ -73,6 +73,9 @@ func (a *app) filePreviewModal(t palette) {
 					property(t, "Modified", p.modTime.Local().Format("2 Jan 2006, 15:04"))
 				}
 				property(t, "Folder", folderDisplayName(p.root))
+				if account := a.previewAccountLabel(p.root); account != "" {
+					property(t, "Account", account)
+				}
 				property(t, "Location", fileLocation(p.rel))
 				property(t, "Sync", a.previewSyncLabel(p.root))
 			})
@@ -234,6 +237,9 @@ func (a *app) filePreviewPanel(t palette, wide bool) {
 					}
 					ui.Text(location).Style(s.Width(s.Fill), s.FontSize(t.small), s.TextColor(t.muted), s.SingleLine(true), s.Ellipsis("…")).Tooltip(location)
 					helperText(t, a.previewSyncLabel(p.root))
+					if account := a.previewAccountLabel(p.root); account != "" {
+						helperText(t, account)
+					}
 				})
 			})
 		})
@@ -264,6 +270,26 @@ func fileLocation(rel string) string {
 		return "Root"
 	}
 	return filepath.ToSlash(rel)
+}
+
+func (a *app) previewAccountLabel(root string) string {
+	if !a.showAccountAttribution() {
+		return ""
+	}
+	if a.synced.path == root {
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			return acct.cfg.label()
+		}
+		if a.synced.accountID != "" {
+			return a.accountLabel(a.synced.accountID)
+		}
+	}
+	for _, pair := range a.extraPairs {
+		if pair.root.Path == root && pair.root.AccountID != "" {
+			return a.accountLabel(pair.root.AccountID)
+		}
+	}
+	return ""
 }
 
 func (a *app) previewSyncLabel(root string) string {

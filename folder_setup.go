@@ -23,6 +23,7 @@ type folderSetup struct {
 	pair                   *folderPair
 	open, picking          bool
 	setup                  bool
+	rebind                 bool
 	path, include, exclude string
 	skipSig                *ui.Signal[bool]
 	skipItems              *ui.Signal[[]string]
@@ -241,10 +242,14 @@ func (a *app) chooseLocalFolderAuto() {
 				return
 			}
 			include, exclude := "", ""
-			if a.synced.pairID == syncPairID(a.cfg.Provider, a.cfg.RootID, path) {
+			acctID, remoteID := "", a.cfg.RootID
+			if acct := a.primaryAccount(); acct != nil {
+				acctID, remoteID = acct.cfg.ID, acct.cfg.RootID
+			}
+			if a.synced.pairID == syncPairIDForAccount(a.cfg.Provider, acctID, remoteID, path) {
 				include, exclude = a.synced.include, a.synced.exclude
 			}
-			a.folder = folderSetup{open: true, setup: true, path: path, include: include, exclude: exclude,
+			a.folder = folderSetup{open: true, setup: true, rebind: true, path: path, include: include, exclude: exclude,
 				skipSig: ui.NewSignal(include != "" || exclude != "")}
 			a.openFolderErr = ""
 			a.postSyncUI()
@@ -275,16 +280,29 @@ func (a *app) startFolderSetup() {
 		a.closeFolderSetup()
 		return
 	}
-	pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, s.path)
+	pairID := ""
+	if a.synced.path == s.path && a.synced.pairID != "" && !s.rebind {
+		// Editing rules for the existing primary folder keeps its Google Drive
+		// account and remote folder binding unchanged.
+		pairID = a.synced.pairID
+	} else {
+		acct := a.primaryAccount()
+		acctID, remoteID := "", a.cfg.RootID
+		if acct != nil {
+			acctID, remoteID = acct.cfg.ID, acct.cfg.RootID
+		}
+		pairID = syncPairIDForAccount(a.cfg.Provider, acctID, remoteID, s.path)
+		if a.synced.pairID != pairID || a.synced.accountID != acctID || a.synced.remoteID != remoteID {
+			a.synced = syncedFolder{path: s.path, pairID: pairID, accountID: acctID, remoteID: remoteID}
+		}
+	}
+	a.synced.include, a.synced.exclude = include, exclude
 	if err := a.saveSyncedFolder(s.path, include, exclude, pairID); err != nil {
 		s.err = "Kasane couldn’t save this folder. Try another folder."
 		a.logError("folder setup", err)
 		return
 	}
-	if a.synced.pairID != pairID {
-		a.synced = syncedFolder{path: s.path, pairID: pairID}
-	}
-	a.synced.include, a.synced.exclude = include, exclude
+	a.rebuildMappingsLocked()
 	a.recordActivity("This folder now syncs automatically.")
 	a.closeFolderSetup()
 }
@@ -352,8 +370,33 @@ func (a *app) resolveConflict(id string, choice ksync.Choice) {
 
 func (a *app) runFolder(run folderRun) {
 	s := &a.folder
-	if a.status != statusConnected || a.shuttingDown || s.path == "" || s.busy() {
+	if a.shuttingDown || s.path == "" || s.busy() {
 		return
+	}
+	var acct *driveAccount
+	if s.pair != nil {
+		var ok bool
+		acct, ok = a.accountForPair(s.pair)
+		if !ok {
+			s.err = "Reconnect this Google Drive account to sync this folder."
+			a.postSyncUI()
+			return
+		}
+	} else if a.synced.path == s.path && a.synced.pairID != "" {
+		var ok bool
+		acct, ok = a.accountForPrimaryFolder()
+		if !ok {
+			s.err = "Reconnect this Google Drive account to sync this folder."
+			a.postSyncUI()
+			return
+		}
+	} else {
+		acct = a.primaryAccount()
+		if acct == nil || a.accountStatus(acct) != statusConnected {
+			s.err = "Connect Google Drive to sync this folder."
+			a.postSyncUI()
+			return
+		}
 	}
 	apply, resolve := run.apply, run.conflictID != ""
 	approved := s.plan
@@ -369,17 +412,22 @@ func (a *app) runFolder(run folderRun) {
 			return
 		}
 	}
-	cfg, oauth := a.cfg, a.connectionOAuth()
+	acctID := acct.cfg.ID
+	oauth, store := a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg)
 	profile := filepath.Dir(a.configPath)
 	local := a.primaryRoot()
+	var cfg connectionConfig
 	if s.pair != nil {
 		local = s.pair.root
-		cfg.targetRoot = local.RemoteID
-		if local.ConnectionID != a.connectionID() {
-			return
+		cfg = acct.cfg.asConnectionConfig(local.RemoteID)
+	} else {
+		remoteID := acct.cfg.RootID
+		cfg = acct.cfg.asConnectionConfig(remoteID)
+		expectedID := ksync.RootID(syncPairIDForAccount(acct.cfg.Provider, acct.cfg.ID, remoteID, s.path))
+		if local.ID != expectedID || local.AccountID != acct.cfg.ID || local.RemoteID != remoteID {
+			local = ksync.RootConfig{ID: expectedID, Path: s.path, AccountID: acct.cfg.ID, RemoteID: remoteID,
+				Direction: a.synced.direction, Disabled: a.synced.disabled}
 		}
-	} else if local.ID != ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)) {
-		local = ksync.RootConfig{ID: ksync.RootID(syncPairID(cfg.Provider, cfg.RootID, s.path)), Path: s.path}
 	}
 	include, exclude := s.syncRules()
 	local.Rules = ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}
@@ -394,6 +442,9 @@ func (a *app) runFolder(run folderRun) {
 		config := a.syncConfig(local)
 		if s.pair != nil {
 			config = a.syncConfig(a.primaryRoot())
+			if config.Roots[0].Path == "" {
+				config.Roots = config.Roots[1:]
+			}
 			for i := range config.Roots {
 				if config.Roots[i].ID == local.ID {
 					config.Roots[i] = local
@@ -407,8 +458,10 @@ func (a *app) runFolder(run folderRun) {
 		if s.pair != nil {
 			s.pair.root = local
 		} else {
-			a.synced = syncedFolder{path: s.path, include: include, exclude: exclude, pairID: string(local.ID), direction: local.Direction}
+			a.synced = syncedFolder{path: s.path, include: include, exclude: exclude, pairID: string(local.ID),
+				accountID: local.AccountID, remoteID: local.RemoteID, direction: local.Direction, disabled: local.Disabled}
 		}
+		a.rebuildMappingsLocked()
 	}
 	if !apply {
 		s.plan = nil
@@ -442,7 +495,7 @@ func (a *app) runFolder(run folderRun) {
 		}
 		if err == nil {
 			var provider storage.Provider
-			provider, err = a.connector.OpenProvider(ctx, oauth, a.store, cfg)
+			provider, err = a.connector.OpenProvider(ctx, oauth, store, cfg)
 			if err == nil {
 				progress := func(status ksync.ExecutorStatus) {
 					a.publish(func() {
@@ -489,7 +542,7 @@ func (a *app) runFolder(run folderRun) {
 					s.err = previewError(ksync.ErrPendingTransfers)
 				}
 				if errors.Is(err, storage.ErrAuthRequired) {
-					a.status = statusReconnect
+					a.markAccountReconnect(acctID, "Google Drive needs you to sign in again.")
 				}
 				return
 			}

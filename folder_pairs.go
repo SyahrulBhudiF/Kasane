@@ -20,14 +20,15 @@ type folderPair struct {
 type pairDraft struct {
 	open, busy, uncertain bool
 	path, name, err       string
+	accountID             string
 	folders               []storage.Root
 	direction             ksync.Direction
 }
 
 func (a *app) primaryRoot() ksync.RootConfig {
 	s := a.synced
-	return ksync.RootConfig{ID: ksync.RootID(s.pairID), Path: s.path, Direction: s.direction,
-		Disabled: s.disabled, Rules: ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}}
+	return ksync.RootConfig{ID: ksync.RootID(s.pairID), Path: s.path, AccountID: s.accountID, RemoteID: s.remoteID,
+		Direction: s.direction, Disabled: s.disabled, Rules: ksync.Rules{Include: ruleLines(s.include), Exclude: ruleLines(s.exclude)}}
 }
 
 func (a *app) syncConfig(primary ksync.RootConfig) ksync.Config {
@@ -43,6 +44,9 @@ func (a *app) saveRoots(cfg ksync.Config) error {
 }
 
 func (a *app) connectionID() string {
+	if acct := a.primaryAccount(); acct != nil {
+		return acct.cfg.connectionID()
+	}
 	c := &a.driveConn
 	if c.id != "" && c.provider == a.cfg.Provider && c.rootID == a.cfg.RootID && c.path == a.cfg.ClientID {
 		return c.id
@@ -58,12 +62,12 @@ func (a *app) startAllSyncLocked() {
 	}
 	a.startAutoSyncLocked()
 	for _, p := range a.extraPairs {
-		if !a.pairConnected(p) || a.folder.pair == p && (a.folder.open || a.folder.busy()) {
+		acct, ok := a.accountForPair(p)
+		if !ok || a.folder.pair == p && (a.folder.open || a.folder.busy()) {
 			continue
 		}
-		cfg := a.cfg
-		cfg.targetRoot = p.root.RemoteID
-		a.startPairSync(&p.auto, p.root, cfg)
+		cfg := acct.cfg.asConnectionConfig(p.root.RemoteID)
+		a.startPairSync(&p.auto, p.root, cfg, a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg), acct.cfg.ID)
 	}
 }
 
@@ -107,7 +111,7 @@ func (a *app) syncNow() {
 }
 
 func (a *app) toggleSyncPaused() {
-	if a.shuttingDown || a.folder.busy() || a.status != statusConnected {
+	if a.shuttingDown || a.folder.busy() || !a.hasConnectedAccount() {
 		return
 	}
 	a.paused = !a.paused
@@ -127,11 +131,12 @@ func (a *app) toggleSyncPaused() {
 
 func (a *app) pickExtraFolder() {
 	connector, ok := a.connector.(driveFolderConnector)
-	if !ok || !a.matchesDriveFolder() || a.addPair.busy || a.shuttingDown {
+	connected := a.connectedAccounts()
+	if !ok || len(connected) == 0 || a.addPair.busy || a.shuttingDown {
 		return
 	}
-	a.addPair = pairDraft{busy: true}
-	cfg := a.cfg
+	defaultAcct := connected[0]
+	a.addPair = pairDraft{busy: true, accountID: defaultAcct.cfg.ID}
 	profile := filepath.Dir(a.configPath)
 	go func() {
 		path, err := a.pickFolder(a.win)
@@ -140,7 +145,7 @@ func (a *app) pickExtraFolder() {
 		}
 		a.publish(func() {
 			a.addPair.busy = false
-			if a.shuttingDown || a.status != statusConnected || a.cfg.RootID != cfg.RootID {
+			if a.shuttingDown || !a.hasConnectedAccount() {
 				return
 			}
 			if err != nil {
@@ -151,28 +156,65 @@ func (a *app) pickExtraFolder() {
 				return
 			}
 			check := a.syncConfig(a.primaryRoot())
+			if check.Roots[0].Path == "" {
+				check.Roots = check.Roots[1:]
+			}
 			check.Roots = append(check.Roots, ksync.RootConfig{ID: "candidate", Path: path})
 			if check.Validate() != nil {
 				a.addPair.open, a.addPair.err = true, "Choose a folder that isn’t already synced or inside another synced folder."
 				return
 			}
-			a.addPair = pairDraft{path: path, name: folderDisplayName(path), open: true}
+			acct := a.accountByID(defaultAcct.cfg.ID)
+			if acct == nil || a.accountStatus(acct) != statusConnected {
+				if list := a.connectedAccounts(); len(list) > 0 {
+					acct = list[0]
+				}
+			}
+			if acct == nil {
+				return
+			}
+			a.addPair = pairDraft{path: path, name: folderDisplayName(path), accountID: acct.cfg.ID, open: true}
 			a.ui.addPairName.Set(a.addPair.name)
-			a.listPairFolders(connector)
+			a.listPairFolders(connector, acct)
 		})
 	}()
 }
 
-func (a *app) listPairFolders(connector driveFolderConnector) {
+func (a *app) switchPairAccount(accountID string) {
+	connector, ok := a.connector.(driveFolderConnector)
+	if !ok || a.addPair.busy || a.addPair.accountID == accountID {
+		return
+	}
+	acct := a.accountByID(accountID)
+	if acct == nil || a.accountStatus(acct) != statusConnected {
+		return
+	}
+	a.addPair.accountID = accountID
+	a.addPair.folders = nil
+	a.addPair.err = ""
+	a.addPair.uncertain = false
+	a.listPairFolders(connector, acct)
+	a.postSyncUI()
+}
+
+func (a *app) listPairFolders(connector driveFolderConnector, acct *driveAccount) {
+	if acct == nil {
+		return
+	}
 	a.addPair.busy = true
-	cfg, oauth := a.cfg, a.connectionOAuth()
+	acctID := acct.cfg.ID
+	cfg, oauth, store := acct.cfg.asConnectionConfig(""), a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		folders, err := connector.ListFolders(ctx, oauth, a.store, cfg)
+		folders, err := connector.ListFolders(ctx, oauth, store, cfg)
 		a.publish(func() {
+			if a.addPair.accountID != acctID {
+				return
+			}
 			a.addPair.busy = false
-			if a.shuttingDown || a.status != statusConnected || a.cfg.RootID != cfg.RootID {
+			current := a.accountByID(acctID)
+			if a.shuttingDown || current == nil || a.accountStatus(current) != statusConnected || current.cfg.RootID != cfg.RootID {
 				a.addPair = pairDraft{}
 				return
 			}
@@ -185,33 +227,73 @@ func (a *app) listPairFolders(connector driveFolderConnector) {
 	}()
 }
 
-func (a *app) remoteAlreadyPaired(id storage.ObjectID) bool {
-	if string(id) == a.cfg.RootID {
+func (a *app) remoteAlreadyPairedForAccount(accountID string, id storage.ObjectID) bool {
+	acct := a.accountByID(accountID)
+	if acct == nil {
+		acct = a.primaryAccount()
+	}
+	if acct == nil {
+		return false
+	}
+	if a.synced.path != "" {
+		primaryAcctID := a.synced.accountID
+		primaryRemoteID := a.synced.remoteID
+		if primaryAcctID == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				primaryAcctID = primary.cfg.ID
+				if primaryRemoteID == "" {
+					primaryRemoteID = primary.cfg.RootID
+				}
+			}
+		}
+		if primaryAcctID == acct.cfg.ID && primaryRemoteID == string(id) {
+			return true
+		}
+	} else if acct == a.primaryAccount() && string(id) == acct.cfg.RootID {
 		return true
 	}
-	connectionID := a.connectionID()
+	connectionID := acct.cfg.connectionID()
 	for _, p := range a.extraPairs {
-		if p.root.ConnectionID == connectionID && p.root.RemoteID == string(id) {
+		pairAcctID := p.root.AccountID
+		if pairAcctID == "" {
+			if primary := a.primaryAccount(); primary != nil {
+				pairAcctID = primary.cfg.ID
+			}
+		}
+		if pairAcctID == acct.cfg.ID && p.root.ConnectionID == connectionID && p.root.RemoteID == string(id) {
 			return true
 		}
 	}
 	return false
 }
 
+func (a *app) remoteAlreadyPaired(id storage.ObjectID) bool {
+	return a.remoteAlreadyPairedForAccount(a.addPair.accountID, id)
+}
+
 func (a *app) createPairFolder(name string) {
 	connector, ok := a.connector.(driveFolderConnector)
-	if !ok || a.addPair.busy || a.addPair.uncertain || !storage.ValidName(name) || !a.matchesDriveFolder() {
+	acct := a.accountByID(a.addPair.accountID)
+	if acct == nil {
+		acct = a.primaryAccount()
+	}
+	if !ok || acct == nil || a.accountStatus(acct) != statusConnected || a.addPair.busy || a.addPair.uncertain || !storage.ValidName(name) {
 		return
 	}
 	a.addPair.busy = true
-	cfg, oauth := a.cfg, a.connectionOAuth()
+	acctID := acct.cfg.ID
+	cfg, oauth, store := acct.cfg.asConnectionConfig(""), a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		root, err := connector.CreateFolder(ctx, oauth, a.store, cfg, name)
+		root, err := connector.CreateFolder(ctx, oauth, store, cfg, name)
 		a.publish(func() {
+			if a.addPair.accountID != acctID {
+				return
+			}
 			a.addPair.busy = false
-			if a.shuttingDown || a.status != statusConnected || a.cfg.RootID != cfg.RootID {
+			current := a.accountByID(acctID)
+			if a.shuttingDown || current == nil || a.accountStatus(current) != statusConnected || current.cfg.RootID != cfg.RootID {
 				return
 			}
 			if err != nil {
@@ -229,13 +311,30 @@ func (a *app) createPairFolder(name string) {
 }
 
 func (a *app) savePair(remote storage.Root) {
-	if a.addPair.path == "" || a.addPair.busy || !a.matchesDriveFolder() || remote.ID == "" || a.remoteAlreadyPaired(remote.ID) {
+	acct := a.accountByID(a.addPair.accountID)
+	if acct == nil {
+		acct = a.primaryAccount()
+	}
+	if a.addPair.path == "" || a.addPair.busy || acct == nil || a.accountStatus(acct) != statusConnected || remote.ID == "" || a.remoteAlreadyPairedForAccount(acct.cfg.ID, remote.ID) {
 		return
 	}
 	path := a.addPair.path
-	root := ksync.RootConfig{ID: ksync.RootID(syncPairID(a.cfg.Provider, string(remote.ID), path)), Path: path,
-		RemoteID: string(remote.ID), RemoteName: remote.Name, ConnectionID: a.connectionID(), Direction: a.addPair.direction}
+	pairID := syncPairIDForAccount(acct.cfg.Provider, acct.cfg.ID, string(remote.ID), path)
+	root := ksync.RootConfig{
+		ID:           ksync.RootID(pairID),
+		Path:         path,
+		AccountID:    acct.cfg.ID,
+		RemoteID:     string(remote.ID),
+		RemoteName:   remote.Name,
+		ConnectionID: acct.cfg.connectionID(),
+		Direction:    a.addPair.direction,
+	}
 	cfg := a.syncConfig(a.primaryRoot())
+	if cfg.Roots[0].Path == "" {
+		// No primary folder selected yet: store this as the first extra pair
+		// without an invalid empty primary root.
+		cfg.Roots = cfg.Roots[1:]
+	}
 	cfg.Roots = append(cfg.Roots, root)
 	if err := a.saveRoots(cfg); err != nil {
 		a.addPair.err = "Couldn’t save this folder pair. No files were transferred."
@@ -243,6 +342,7 @@ func (a *app) savePair(remote storage.Root) {
 	}
 	a.extraPairs = append(a.extraPairs, &folderPair{root: root})
 	a.addPair = pairDraft{}
+	a.rebuildMappingsLocked()
 	a.recordActivity("Added folder: " + folderDisplayName(path))
 	a.startAllSyncLocked()
 }
@@ -320,7 +420,8 @@ func (a *app) reviewExtraPair(pair *folderPair) {
 }
 
 func (a *app) pairConnected(pair *folderPair) bool {
-	return a.status == statusConnected && pair.root.RemoteID != a.cfg.RootID && pair.root.ConnectionID == a.connectionID()
+	_, ok := a.accountForPair(pair)
+	return ok
 }
 
 // setPairSync turns the automatic loop of one pair off or on. It persists the
@@ -354,6 +455,9 @@ func (a *app) setPairSync(pair *folderPair, enabled bool) {
 
 func (a *app) savePairRoot(root ksync.RootConfig) error {
 	cfg := a.syncConfig(a.primaryRoot())
+	if cfg.Roots[0].Path == "" {
+		cfg.Roots = cfg.Roots[1:]
+	}
 	for i := range cfg.Roots {
 		if cfg.Roots[i].ID == root.ID {
 			cfg.Roots[i] = root

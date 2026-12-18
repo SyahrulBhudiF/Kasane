@@ -121,3 +121,41 @@ func TestPathsOverlap(t *testing.T) {
 		t.Error("a path overlaps itself")
 	}
 }
+
+func TestConfigMultiAccountIsolation(t *testing.T) {
+	dir := t.TempDir()
+	personal := filepath.Join(dir, "personal")
+	work := filepath.Join(dir, "work")
+	cfg := Config{
+		Version: ConfigVersion,
+		Roots: []RootConfig{
+			{ID: "p1", Path: personal, AccountID: "acct-personal", ConnectionID: "conn-1", RemoteID: "folder-1"},
+			{ID: "p2", Path: work, AccountID: "acct-work", ConnectionID: "conn-2", RemoteID: "folder-1"},
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("distinct accounts with separate local folders should validate: %v", err)
+	}
+	// Duplicate remote folder within the same account must be rejected.
+	dupSameAccount := Config{
+		Version: ConfigVersion,
+		Roots: []RootConfig{
+			{ID: "p1", Path: personal, AccountID: "acct-work", ConnectionID: "conn-2", RemoteID: "folder-1"},
+			{ID: "p2", Path: work, AccountID: "acct-work", ConnectionID: "conn-2", RemoteID: "folder-1"},
+		},
+	}
+	if err := dupSameAccount.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("same-account duplicate remote folder = %v, want ErrInvalidConfig", err)
+	}
+	// Overlapping local paths across different accounts must be rejected.
+	overlapAcrossAccounts := Config{
+		Version: ConfigVersion,
+		Roots: []RootConfig{
+			{ID: "p1", Path: personal, AccountID: "acct-personal", ConnectionID: "conn-1", RemoteID: "folder-1"},
+			{ID: "p2", Path: filepath.Join(personal, "sub"), AccountID: "acct-work", ConnectionID: "conn-2", RemoteID: "folder-2"},
+		},
+	}
+	if err := overlapAcrossAccounts.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("cross-account overlapping local folder = %v, want ErrInvalidConfig", err)
+	}
+}

@@ -28,6 +28,7 @@ type RootConfig struct {
 	Fingerprint  string    `json:"fingerprint,omitempty"`
 	Rules        Rules     `json:"rules"`
 	Direction    Direction `json:"direction,omitempty"`
+	AccountID    string    `json:"accountId,omitempty"`
 	RemoteID     string    `json:"remoteId,omitempty"`
 	RemoteName   string    `json:"remoteName,omitempty"`
 	ConnectionID string    `json:"connectionId,omitempty"`
@@ -115,7 +116,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%w: unsupported version %d", ErrInvalidConfig, c.Version)
 	}
 	seenID := make(map[RootID]struct{}, len(c.Roots))
-	seenRemote := make(map[[2]string]struct{})
+	seenRemote := make(map[[3]string]struct{})
 	for i, root := range c.Roots {
 		if root.ID == "" {
 			return fmt.Errorf("%w: root %d has no ID", ErrInvalidConfig, i)
@@ -125,7 +126,7 @@ func (c Config) Validate() error {
 		}
 		seenID[root.ID] = struct{}{}
 		if root.RemoteID != "" {
-			key := [2]string{root.ConnectionID, root.RemoteID}
+			key := [3]string{root.AccountID, root.ConnectionID, root.RemoteID}
 			if _, ok := seenRemote[key]; ok {
 				return fmt.Errorf("%w: duplicate remote folder for root %d", ErrInvalidConfig, i)
 			}

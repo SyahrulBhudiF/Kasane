@@ -157,7 +157,7 @@ func (a *app) renameFilePreview() {
 		p.err = "A file with this name already exists."
 		return
 	}
-	if _, ok := a.previewPairConfig(p.root); ok {
+	if _, _, _, ok := a.previewPairConfig(p.root); ok {
 		a.renameRemotePreview(p, name, destination)
 		return
 	}

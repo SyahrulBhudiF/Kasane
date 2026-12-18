@@ -26,10 +26,30 @@ func (a *app) loadPending() {
 	if a.synced.path == "" || a.synced.pairID == "" {
 		return
 	}
-	pairID := syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path)
+	acct := a.accountByID(a.synced.accountID)
+	if acct == nil {
+		if a.synced.accountID != "" {
+			// The folder is bound to an account that is no longer configured.
+			return
+		}
+		acct = a.primaryAccount()
+	}
+	provider, acctID, remoteID := a.cfg.Provider, a.synced.accountID, a.synced.remoteID
+	if acct != nil {
+		provider = acct.cfg.Provider
+		if acctID == "" {
+			acctID = acct.cfg.ID
+		}
+		if remoteID == "" {
+			remoteID = acct.cfg.RootID
+		}
+	} else if remoteID == "" {
+		remoteID = a.cfg.RootID
+	}
+	pairID := syncPairIDForAccount(provider, acctID, remoteID, a.synced.path)
 	if pairID != a.synced.pairID {
-		// The saved local folder belongs to another provider root. Do not
-		// resume a queue against a different root.
+		// The saved local folder belongs to another provider root or account.
+		// Do not resume a queue against a different root or account.
 		return
 	}
 	store := ksync.NewFileStore(filepath.Join(filepath.Dir(a.configPath), "sync", pairID+".json"))

@@ -179,6 +179,10 @@ func TestSyncReconcilesLargeBaselinedFileWithMD5(t *testing.T) {
 	remote := state.Baseline["large.bin"].Remote
 	updated := "updated content!"
 	writeLocal(t, local.Path, "large.bin", []byte(updated))
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(filepath.Join(local.Path, "large.bin"), future, future); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.Write(ctx, storage.WriteRequest{
 		UploadRequest: storage.UploadRequest{Parent: "root", ID: remote.ID, Expected: remote.Revision, Size: int64(len(updated)), Precondition: storage.MustMatchRevision},
 		Content:       strings.NewReader(updated),

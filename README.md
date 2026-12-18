@@ -6,7 +6,7 @@ Kasane is a native, local-first desktop app for syncing folders with Google Driv
 
 ## Features
 
-- Sync one or more local folders with Google Drive (`drive.file` scope), creating nested folders automatically without silently overwriting or deleting existing files.
+- Sync one or more local folders with one or more Google Drive accounts (`drive.file` scope), creating nested folders automatically without silently overwriting or deleting existing files.
 - Checkpoint transfers to a local journal that survives restarts and offline drops, reconciles visible copies already on Drive, and pauses with a clear warning when Drive storage is full.
 - Browse synced folders in Grid or List view with search and filters, preview images, PDFs, and text inline, edit text files, rename across local and Drive, or move local copies to Trash.
 - Keep local versioned history with automatic post-sync snapshots, manual named snapshots, inline text diffs, and previewed restores backed by a safety snapshot.

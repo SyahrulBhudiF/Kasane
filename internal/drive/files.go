@@ -17,6 +17,32 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
+// AccountInfo is non-secret display metadata for the signed-in Google Drive
+// account returned by Drive's /about endpoint.
+type AccountInfo struct {
+	Email       string
+	DisplayName string
+}
+
+// AccountInfo reads the signed-in Google user's display metadata.
+func (a *Adapter) AccountInfo(ctx context.Context) (AccountInfo, error) {
+	q := url.Values{}
+	q.Set("fields", "user(emailAddress,displayName)")
+	var resp struct {
+		User struct {
+			EmailAddress string `json:"emailAddress"`
+			DisplayName  string `json:"displayName"`
+		} `json:"user"`
+	}
+	if err := a.getJSON(ctx, a.apiBase+"/about?"+q.Encode(), &resp); err != nil {
+		return AccountInfo{}, err
+	}
+	return AccountInfo{
+		Email:       resp.User.EmailAddress,
+		DisplayName: resp.User.DisplayName,
+	}, nil
+}
+
 // List returns direct children of a folder under the selected root.
 func (a *Adapter) List(ctx context.Context, req storage.ListRequest) (storage.ListPage, error) {
 	if err := req.Validate(); err != nil {

@@ -32,9 +32,10 @@ func (a *app) refreshTrayIfAvailable() {
 func (a *app) refreshTray() {
 	a.mu.Lock()
 	_, label := a.syncStatus()
+	active := a.hasActiveSyncFolder()
 	state := trayStatus{label: label, pause: a.pauseLabel(),
-		canSync:  a.matchesDriveFolder() && !a.paused && !a.shuttingDown,
-		canPause: a.matchesDriveFolder() && !a.folder.busy() && !a.shuttingDown}
+		canSync:  active && !a.paused && !a.shuttingDown,
+		canPause: active && !a.folder.busy() && !a.shuttingDown}
 	changed := a.trayState != state
 	a.trayState = state
 	a.mu.Unlock()

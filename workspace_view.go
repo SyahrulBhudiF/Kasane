@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -99,9 +100,14 @@ func (a *app) workspace() {
 			t := tokens()
 			ui.Row().Style(s.Width(s.Fill), s.Padding(6, 16), s.Gap(t.gapS), s.Align(s.Center)).Children(func() {
 				drawIcon(cloudIcon, t.dark)
-				ui.Text("Google Drive").Style(s.FontSize(t.micro), s.TextColor(t.ink))
-				statusPill(t, a.storageTone(), a.storageStatus())
-				if a.status == statusConnected && a.synced.path != "" {
+				driveLabel := "Google Drive"
+				if len(a.manager.order) > 1 {
+					driveLabel = fmt.Sprintf("Google Drive · %d accounts", len(a.manager.order))
+				}
+				ui.Text(driveLabel).Style(s.FontSize(t.micro), s.TextColor(t.ink))
+				storageTone, storageLabel := a.overallStorageStatus()
+				statusPill(t, storageTone, storageLabel)
+				if a.hasActiveSyncFolder() || (a.status == statusConnected && a.synced.path != "") {
 					ui.Spacer()
 					tone, label := a.syncStatus()
 					statusPill(t, tone, label)
@@ -188,14 +194,14 @@ func (a *app) showDriveQuota() bool {
 
 func (a *app) syncStatus() (statusTone, string) {
 	tone, label := a.folderStatus()
-	if a.status != statusConnected || a.paused {
+	if !a.hasConnectedAccount() || a.paused {
 		return tone, label
 	}
 	priority := func(label string) int {
 		switch label {
 		case driveQuotaTitle:
 			return 6
-		case "Couldn’t finish syncing", "Drive not connected", "Choose folder again":
+		case "Couldn’t finish syncing", "Drive not connected", "Reconnect needed", "Choose folder again":
 			return 5
 		case "Different copies found", "Some files weren’t copied", "Waiting to sync", "Transfers pending", "Paused":
 			return 4
@@ -208,6 +214,9 @@ func (a *app) syncStatus() (statusTone, string) {
 		default:
 			return 0
 		}
+	}
+	if a.synced.path == "" {
+		tone, label = toneNeutral, "Idle"
 	}
 	for _, pair := range a.extraPairs {
 		if pair.root.Disabled {
@@ -267,13 +276,18 @@ func (a *app) drivePairID() string {
 	if c.id != "" && c.provider == a.cfg.Provider && c.rootID == a.cfg.RootID && c.path == a.synced.path {
 		return c.id
 	}
-	id := syncPairID(a.cfg.Provider, a.cfg.RootID, a.synced.path)
+	acctID, remoteID := "", a.cfg.RootID
+	if acct := a.primaryAccount(); acct != nil {
+		acctID, remoteID = acct.cfg.ID, acct.cfg.RootID
+	}
+	id := syncPairIDForAccount(a.cfg.Provider, acctID, remoteID, a.synced.path)
 	*c = pairIDCache{provider: a.cfg.Provider, rootID: a.cfg.RootID, path: a.synced.path, id: id}
 	return id
 }
 
 func (a *app) matchesDriveFolder() bool {
-	return a.status == statusConnected && a.synced.pairID != "" && a.synced.pairID == a.drivePairID()
+	_, ok := a.accountForPrimaryFolder()
+	return ok
 }
 
 func (a *app) openFolderButton() {
@@ -301,9 +315,13 @@ func folderDisplayName(path string) string {
 
 func (a *app) settingsScreen(t palette) {
 	c := ui.Current()
-	pageHeader(t, "Settings", "Manage your Google Drive connection and app information.")
-	sectionTitle(t, "Account")
-	a.storageCard(t)
+	pageHeader(t, "Settings", "Manage your Google Drive accounts and app information.")
+	accountHeading := "Account"
+	if len(a.manager.order) > 1 {
+		accountHeading = "Accounts"
+	}
+	sectionTitle(t, accountHeading)
+	a.accountsSection(t)
 	sectionTitle(t, "Appearance")
 	listCard(t, func() {
 		listRow(t, func() {
@@ -326,11 +344,12 @@ func (a *app) settingsScreen(t palette) {
 			} else {
 				helperText(t, "The tray is unavailable on this desktop. Keep Kasane running to sync files.")
 			}
+			active := a.hasActiveSyncFolder()
 			actionRow(t, func() {
-				ui.Button("Sync now").Disabled(a.paused || !a.matchesDriveFolder()).OnClick(func() {
+				ui.Button("Sync now").Disabled(a.paused || !active).OnClick(func() {
 					a.syncNow()
 				})
-				ui.Button(a.pauseLabel()).Disabled(!a.matchesDriveFolder() || a.folder.busy()).OnClick(func() {
+				ui.Button(a.pauseLabel()).Disabled(!active || a.folder.busy()).OnClick(func() {
 					go a.publish(a.toggleSyncPaused)
 				})
 				if a.tray != nil {

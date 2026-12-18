@@ -99,6 +99,28 @@ func TestDriveResumableCreateValidatesResponse(t *testing.T) {
 	}
 }
 
+func TestDriveAccountInfoReadsUserMetadata(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/about" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"user":{"emailAddress":"work@example.com","displayName":"Work Account"}}`)
+	}))
+	defer server.Close()
+	a, err := New(Options{RootID: "root", HTTPClient: server.Client(), APIBaseURL: server.URL, UploadBaseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := a.AccountInfo(context.Background())
+	if err != nil {
+		t.Fatalf("AccountInfo: %v", err)
+	}
+	if info.Email != "work@example.com" || info.DisplayName != "Work Account" {
+		t.Fatalf("AccountInfo = %+v", info)
+	}
+}
+
 func TestChangeCursorReplayAfterListingRace(t *testing.T) {
 	h := newFakeHarness(t)
 	ctx := context.Background()

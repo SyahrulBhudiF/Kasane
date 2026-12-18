@@ -11,6 +11,8 @@ import (
 )
 
 func (a *app) view() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.uiCtx.Store(ui.Current())
 	a.applyTheme()
 	a.workspace()
@@ -39,11 +41,12 @@ func (a *app) view() {
 			a.folderSettings(tokens())
 		})
 	})
-	ui.AlertDialog(a.ui.confirmOpen, "Disconnect Google Drive?",
-		"Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device.",
-		ui.AlertButton{Label: "Cancel"},
-		ui.AlertButton{Label: "Disconnect", Destructive: true, OnClick: func() { a.beginDisconnect() }},
-	)
+	ui.Dialog(a.ui.confirmOpen, func(panel ui.Element) {
+		ui.Dynamic(func() {
+			a.ui.page.Get()
+			a.disconnectModal(tokens())
+		})
+	})
 	ui.Dialog(a.ui.restoreOpen, func(panel ui.Element) {
 		ui.Dynamic(func() {
 			a.ui.page.Get()
@@ -95,17 +98,19 @@ func (a *app) watchDialogs() {
 }
 
 func (a *app) overview(t palette) {
-	if a.status == statusDisconnected && a.err == "" && a.synced.path == "" {
+	if len(a.manager.order) == 0 && a.status == statusDisconnected && a.err == "" && a.synced.path == "" {
 		a.onboarding(t)
 		return
 	}
 	pageHeader(t, "Overview", "See what’s happening with your files.")
-	if a.status != statusConnected {
+	if !a.hasConnectedAccount() {
 		a.storageCard(t)
 	}
-	if a.status == statusConnected {
-		a.folderCard(t)
-		if a.matchesDriveFolder() {
+	if a.hasConnectedAccount() {
+		if a.status == statusConnected || a.synced.path != "" {
+			a.folderCard(t)
+		}
+		if a.matchesDriveFolder() || len(a.manager.order) > 1 {
 			a.addFolderButton()
 		}
 	}
@@ -113,7 +118,7 @@ func (a *app) overview(t palette) {
 		sectionTitle(t, "More synced folders")
 		var healthy []*folderPair
 		for _, pair := range a.extraPairs {
-			if pair.auto.phase == autoSyncUpToDate {
+			if pair.auto.phase == autoSyncUpToDate && a.pairConnected(pair) {
 				healthy = append(healthy, pair)
 				continue
 			}
@@ -225,15 +230,130 @@ func (a *app) storageStatus() string {
 	}
 }
 
+func (a *app) disconnectModal(t palette) {
+	target := a.accountByID(a.disconnectTargetID)
+	title := "Disconnect Google Drive?"
+	body := "Kasane will revoke its saved token and stop using this folder. Files stay in Google Drive, and local files and history stay on this device."
+	if len(a.manager.order) > 1 && target != nil {
+		title = "Disconnect " + target.cfg.label() + "?"
+		body = "Kasane will revoke this account’s saved token and stop syncing its folders. Other connected accounts, files in Google Drive, and local files and history stay untouched."
+	}
+	ui.Column().Style(s.Width(440), s.Gap(t.gapM)).Children(func() {
+		modalHeader(t, title, body)
+		actionRow(t, func() {
+			ui.Button("Cancel").OnClick(func() {
+				a.confirmDisconnect = false
+				a.disconnectTargetID = ""
+				a.ui.confirmOpen.Set(false)
+			})
+			ui.PrimaryButton("Disconnect").OnClick(func() {
+				a.confirmDisconnect = false
+				a.ui.confirmOpen.Set(false)
+				a.beginDisconnect()
+			})
+		})
+	})
+}
+
+func (a *app) accountsSection(t palette) {
+	accounts := a.manager.list()
+	if len(accounts) <= 1 {
+		a.storageCard(t)
+		if len(accounts) == 1 && a.oauth.ClientID != "" && a.oauth.ClientSecret != "" {
+			ui.Button("Add Google Drive account").Style(s.AlignSelf(s.Start)).
+				Disabled(a.connectBusy || a.disconnectBusy || a.folder.busy()).OnClick(func() {
+				a.openAddAccount()
+			})
+		}
+		return
+	}
+	for _, acct := range accounts {
+		a.accountCard(t, acct)
+	}
+	if a.oauth.ClientID != "" && a.oauth.ClientSecret != "" {
+		ui.Button("Add Google Drive account").Style(s.AlignSelf(s.Start)).
+			Disabled(a.connectBusy || a.disconnectBusy || a.folder.busy()).OnClick(func() {
+			a.openAddAccount()
+		})
+	}
+}
+
+func (a *app) accountCard(t palette, acct *driveAccount) {
+	st := a.accountStatus(acct)
+	label := acct.cfg.label()
+	detail := acct.cfg.RootName
+	if acct.cfg.Email != "" && acct.cfg.RootName != "" && acct.cfg.Email != acct.cfg.RootName {
+		detail = "Default folder: " + acct.cfg.RootName
+	}
+	switch st {
+	case statusConnected:
+		statusCard(t, toneSuccess, "✓", label, detail, func() {
+			ui.Button("Disconnect").Key("disconnect-" + acct.cfg.ID).Disabled(a.folder.busy() || a.disconnectBusy).OnClick(func() {
+				a.requestDisconnectAccount(acct.cfg.ID)
+			})
+		})
+	case statusChecking:
+		statusCard(t, toneWarning, "", label, "Checking your saved connection…", func() {
+			ui.Spinner().Style(s.Width(18), s.Height(18))
+		})
+	case statusConnecting:
+		statusCard(t, toneWarning, "", label, "Connecting Google Drive…", func() {
+			ui.Button("Show progress").Key("progress-" + acct.cfg.ID).OnClick(func() {
+				a.connectOpen = true
+				a.ui.connectOpen.Set(true)
+			})
+		})
+	case statusDisconnecting:
+		statusCard(t, toneWarning, "", label, "Removing the saved token from your OS keyring…", func() {
+			ui.Spinner().Style(s.Width(18), s.Height(18))
+		})
+	case statusReconnect:
+		msg := acct.cfg.RootName + " needs authorization again."
+		if acct.err != "" {
+			msg = acct.err
+		}
+		statusCard(t, toneWarning, "!", label+" · Reconnect needed", msg, func() {
+			ui.PrimaryButton("Reconnect").Key("reconnect-" + acct.cfg.ID).Disabled(a.connectBusy || a.disconnectBusy).OnClick(func() {
+				a.openReconnectAccount(acct.cfg.ID)
+			})
+			ui.Button("Disconnect").Key("disconnect-" + acct.cfg.ID).Disabled(a.folder.busy() || a.disconnectBusy).OnClick(func() {
+				a.requestDisconnectAccount(acct.cfg.ID)
+			})
+		})
+	default:
+		msg := acct.err
+		if msg == "" {
+			msg = "Kasane could not read the saved connection."
+		}
+		statusCard(t, toneDanger, "!", label+" · Connection problem", msg, func() {
+			ui.Button("Reconnect").Key("reconnect-" + acct.cfg.ID).Disabled(a.connectBusy || a.disconnectBusy).OnClick(func() {
+				a.openReconnectAccount(acct.cfg.ID)
+			})
+			ui.Button("Disconnect").Key("disconnect-" + acct.cfg.ID).Disabled(a.folder.busy() || a.disconnectBusy).OnClick(func() {
+				a.requestDisconnectAccount(acct.cfg.ID)
+			})
+		})
+	}
+}
+
 func (a *app) storageCard(t palette) {
 	// TODO(mygo 1.0): this switch runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
+	primary := a.primaryAccount()
+	primaryID := ""
+	detailName := a.cfg.RootName
+	if primary != nil {
+		primaryID = primary.cfg.ID
+		if primary.cfg.Email != "" && primary.cfg.RootName != "" {
+			detailName = primary.cfg.Email + " · " + primary.cfg.RootName
+		} else if primary.cfg.Email != "" {
+			detailName = primary.cfg.Email
+		}
+	}
 	switch a.status {
 	case statusConnected:
-		statusCard(t, toneSuccess, "✓", "Google Drive connected", a.cfg.RootName, func() {
-			// TODO(mygo 1.0): this handler changes a.confirmDisconnect, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
+		statusCard(t, toneSuccess, "✓", "Google Drive connected", detailName, func() {
 			ui.Button("Disconnect Google Drive").Disabled(a.folder.busy()).OnClick(func() {
-				a.confirmDisconnect = true
-				a.ui.confirmOpen.Set(true)
+				a.requestDisconnectAccount(primaryID)
 			})
 		})
 	case statusChecking:
@@ -242,7 +362,6 @@ func (a *app) storageCard(t palette) {
 		})
 	case statusConnecting:
 		statusCard(t, toneWarning, "", "Connecting Google Drive…", "Kasane is setting up your Drive connection.", func() {
-			// TODO(mygo 1.0): this handler changes a.connectOpen, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 			ui.Button("Show progress").OnClick(func() {
 				a.connectOpen = true
 			})
@@ -254,11 +373,10 @@ func (a *app) storageCard(t palette) {
 	case statusReconnect:
 		statusCard(t, toneWarning, "!", "Reconnect Google Drive", a.cfg.RootName+" needs authorization again.", func() {
 			ui.PrimaryButton("Reconnect").OnClick(func() {
-				a.openConnect()
+				a.openReconnectAccount(primaryID)
 			})
 			ui.Button("Disconnect Google Drive").OnClick(func() {
-				a.confirmDisconnect = true
-				a.ui.confirmOpen.Set(true)
+				a.requestDisconnectAccount(primaryID)
 			})
 		})
 	case statusFailed:
@@ -268,13 +386,11 @@ func (a *app) storageCard(t palette) {
 		}
 		statusCard(t, toneDanger, "!", "Couldn’t open your saved connection", detail, func() {
 			ui.Button("Open connection settings").OnClick(func() {
-				a.openConnect()
+				a.openReconnectAccount(primaryID)
 			})
-			// TODO(mygo 1.0): Clicked() is gone: run the code in .OnClick(func() { … })
 			if a.cfg.RootID != "" {
 				ui.Button("Disconnect Google Drive").OnClick(func() {
-					a.confirmDisconnect = true
-					a.ui.confirmOpen.Set(true)
+					a.requestDisconnectAccount(primaryID)
 				})
 			}
 		})
@@ -297,7 +413,18 @@ func (a *app) storageCard(t palette) {
 
 func (a *app) connectModal() {
 	t := tokens()
+	var target *driveAccount
+	if !a.connectAdding {
+		if a.connectTargetID != "" {
+			target = a.accountByID(a.connectTargetID)
+		} else {
+			target = a.primaryAccount()
+		}
+	}
 	oauth := a.connectionOAuth()
+	if target != nil {
+		oauth = a.oauthForAccount(target)
+	}
 	configured := oauth.ClientID != "" && oauth.ClientSecret != ""
 	ui.Column().Style(s.Width(500), s.Gap(12)).Children(func() {
 		title := "Connect Google Drive"
@@ -305,14 +432,32 @@ func (a *app) connectModal() {
 		if a.signIn != nil {
 			title = "Choose a Google Drive folder"
 			detail = "Use a folder created by Kasane, or create a new folder in My Drive."
-		} else if a.cfg.RootID != "" {
+			if a.signIn.account.Email != "" {
+				detail = "Signed in as " + a.signIn.account.Email + ". " + detail
+			}
+		} else if a.connectAdding {
+			title = "Add Google Drive account"
+			detail = "Sign in with another Google account in your browser, then choose a folder for it."
+		} else if target != nil && target.cfg.RootID != "" {
 			title = "Reconnect Google Drive"
-			detail = "Sign in to restore access to your saved folder: " + a.cfg.RootName
+			if target.cfg.Email != "" {
+				detail = "Sign in as " + target.cfg.Email + " to restore access to your saved folder: " + target.cfg.RootName
+			} else {
+				detail = "Sign in to restore access to your saved folder: " + target.cfg.RootName
+			}
 		}
 		modalHeader(t, title, detail)
 
-		if a.err != "" {
-			errorBanner(t, a.err)
+		errText := a.connectErr
+		if errText == "" && !a.connectAdding {
+			if target != nil {
+				errText = target.err
+			} else {
+				errText = a.err
+			}
+		}
+		if errText != "" {
+			errorBanner(t, errText)
 		}
 		if !configured {
 			helperText(t, "Google sign-in isn’t configured in this build.")

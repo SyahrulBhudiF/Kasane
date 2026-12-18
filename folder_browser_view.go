@@ -14,11 +14,11 @@ import (
 
 func (a *app) folderLibrary(t palette) {
 	pageHeader(t, "Folders", "Open a synced folder to see the files on this device.")
-	if a.matchesDriveFolder() {
+	if a.matchesDriveFolder() || (a.hasConnectedAccount() && len(a.manager.order) > 1) {
 		a.addFolderButton()
 	}
 	if a.synced.path == "" && len(a.extraPairs) == 0 {
-		if a.status == statusConnected {
+		if a.hasConnectedAccount() {
 			a.folderCard(t)
 		} else {
 			emptyState(t, "No synced folders yet", "Connect Google Drive on Overview to choose your first folder.")
@@ -28,14 +28,14 @@ func (a *app) folderLibrary(t palette) {
 	var entries []folderEntry
 	if path := a.synced.path; path != "" {
 		detail := "On this device"
-		if a.matchesDriveFolder() {
-			detail = driveFolderLabel(folderDisplayName(path), a.cfg.RootName)
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			detail = a.folderAccountDetail(acct.cfg.ID, folderDisplayName(path), acct.cfg.RootName)
 		}
 		entries = append(entries, folderEntry{name: folderDisplayName(path), path: path, detail: detail, dir: true})
 	}
 	for _, pair := range a.extraPairs {
 		name := folderDisplayName(pair.root.Path)
-		entries = append(entries, folderEntry{name: name, path: pair.root.Path, detail: driveFolderLabel(name, pair.root.RemoteName), dir: true})
+		entries = append(entries, folderEntry{name: name, path: pair.root.Path, detail: a.folderAccountDetail(pair.root.AccountID, name, pair.root.RemoteName), dir: true})
 	}
 	a.browserToolbar(t, "Synced folders")
 	a.browserVirtualItems(t, entries, true, func(entry folderEntry) {
@@ -459,13 +459,22 @@ func (a *app) folderSettings(t palette) {
 	c := ui.Current()
 	b := &a.browser
 	pair, path := b.pair, b.root
-	linked, remoteID, remoteName := a.matchesDriveFolder() && a.synced.path == path, a.cfg.RootID, a.cfg.RootName
+	linked, remoteID, remoteName, accountID := false, "", "", ""
 	direction, tone, status := a.synced.direction, toneNeutral, "On this device"
 	if a.synced.path == path {
+		linked, remoteID, remoteName, accountID = a.matchesDriveFolder(), a.cfg.RootID, a.cfg.RootName, a.synced.accountID
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			accountID, remoteName = acct.cfg.ID, acct.cfg.RootName
+			if a.synced.remoteID != "" {
+				remoteID = a.synced.remoteID
+			} else {
+				remoteID = acct.cfg.RootID
+			}
+		}
 		tone, status = a.folderStatus()
 	}
 	if pair != nil {
-		linked, remoteID, remoteName = a.pairConnected(pair), pair.root.RemoteID, pair.root.RemoteName
+		linked, remoteID, remoteName, accountID = a.pairConnected(pair), pair.root.RemoteID, pair.root.RemoteName, pair.root.AccountID
 		direction = pair.root.Direction
 		tone, status = a.extraPairStatus(pair)
 	}
@@ -478,7 +487,9 @@ func (a *app) folderSettings(t palette) {
 		ui.Row().Style(s.Align(s.Center), s.Gap(t.gapS)).Children(func() {
 			statusPill(t, tone, status)
 			if linked {
-				helperText(t, "Google Drive / "+remoteName)
+				helperText(t, a.folderAccountDetail(accountID, "", remoteName))
+			} else if accountID != "" && a.showAccountAttribution() {
+				helperText(t, a.accountLabel(accountID))
 			}
 		})
 		if linked && !a.manualPreview {

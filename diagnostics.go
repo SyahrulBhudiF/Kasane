@@ -14,6 +14,7 @@ func (a *app) diagnostics() string {
 	var b strings.Builder
 	b.WriteString("Kasane diagnostics\n")
 	fmt.Fprintf(&b, "provider: %s\n", providerName(a.cfg.Provider))
+	fmt.Fprintf(&b, "accounts: %d\n", len(a.manager.order))
 	fmt.Fprintf(&b, "status: %s\n", statusName(a.status))
 	fmt.Fprintf(&b, "root: %s\n", opaqueID(a.cfg.RootID))
 	b.WriteString("credential: os-keyring\n")

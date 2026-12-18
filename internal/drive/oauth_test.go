@@ -382,3 +382,33 @@ func TestExpiredTokenWithoutRefresh(t *testing.T) {
 		t.Fatalf("expired request = %v", err)
 	}
 }
+
+func TestTokenClientRejectsDifferentAccountBinding(t *testing.T) {
+	f := newOAuthFake(t)
+	store := &memoryStore{token: Token{
+		AccessToken: "access-acct-a",
+		Binding: TokenBinding{
+			Provider:  "google-drive",
+			AccountID: "acct-a",
+			ClientID:  "client-id",
+			RootID:    "folder-1",
+		},
+	}}
+	_, err := NewTokenClient(context.Background(), f.config(), store, TokenBinding{
+		Provider:  "google-drive",
+		AccountID: "acct-b",
+		ClientID:  "client-id",
+		RootID:    "folder-1",
+	})
+	if !errors.Is(err, storage.ErrAuthRequired) {
+		t.Fatalf("cross-account token client = %v, want ErrAuthRequired", err)
+	}
+	if _, err := NewTokenClient(context.Background(), f.config(), store, TokenBinding{
+		Provider:  "google-drive",
+		AccountID: "acct-a",
+		ClientID:  "client-id",
+		RootID:    "folder-1",
+	}); err != nil {
+		t.Fatalf("matching account token client = %v", err)
+	}
+}

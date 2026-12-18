@@ -23,6 +23,7 @@ const (
 type driveSignIn struct {
 	token   drive.Token
 	folders []storage.Root
+	account drive.AccountInfo
 }
 
 type connector interface {
@@ -51,11 +52,14 @@ func (c driveConnector) SignIn(ctx context.Context, oauth drive.OAuthConfig, dis
 		return driveSignIn{}, err
 	}
 	session := driveSignIn{token: token}
+	adapter, err := drive.New(drive.Options{RootID: "root", HTTPClient: oauth.ClientForToken(token)})
+	if err != nil {
+		return driveSignIn{}, err
+	}
+	if info, infoErr := adapter.AccountInfo(ctx); infoErr == nil {
+		session.account = info
+	}
 	if discover {
-		adapter, err := drive.New(drive.Options{RootID: "root", HTTPClient: oauth.ClientForToken(token)})
-		if err != nil {
-			return driveSignIn{}, err
-		}
 		session.folders, err = adapter.ManagedFolders(ctx)
 		if err != nil {
 			return driveSignIn{}, fmt.Errorf("list Kasane folders: %w", err)
@@ -95,7 +99,7 @@ func (c driveConnector) openAdapter(ctx context.Context, oauth drive.OAuthConfig
 		id = storage.ObjectID(cfg.targetRoot)
 	}
 	client, err := drive.NewTokenClient(ctx, oauth, store, drive.TokenBinding{
-		Provider: cfg.Provider, ClientID: cfg.ClientID, RootID: cfg.RootID,
+		Provider: cfg.Provider, AccountID: cfg.accountID, ClientID: cfg.ClientID, RootID: cfg.RootID,
 	})
 	if err != nil {
 		return nil, err

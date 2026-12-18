@@ -90,6 +90,16 @@ func (a *app) autoSyncCard(t palette) {
 		icon, title = "–", "Sync "+name
 		detail = "Start syncing to check for new files in this folder."
 	}
+	if a.showAccountAttribution() {
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			acctDetail := a.folderAccountDetail(acct.cfg.ID, name, acct.cfg.RootName)
+			if detail == "" {
+				detail = acctDetail
+			} else {
+				detail = acctDetail + " · " + detail
+			}
+		}
+	}
 	fraction := -1.0
 	if a.auto.phase == autoSyncSyncing && a.auto.progress.Phase == ksync.ProgressTransferring {
 		fraction = syncFraction(a.auto.progress)
@@ -192,12 +202,16 @@ func (a *app) folderSetupModal() {
 		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(280)).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 				remoteName := a.cfg.RootName
+				accountID := a.synced.accountID
 				if s.pair != nil {
 					remoteName = s.pair.root.RemoteName
+					accountID = s.pair.root.AccountID
 				}
-				// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-				ui.Text("Google Drive: "+remoteName).Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
+				driveLine := "Google Drive: " + remoteName
+				if a.showAccountAttribution() {
+					driveLine = "Google Drive (" + a.accountLabel(accountID) + "): " + remoteName
+				}
+				ui.Text(driveLine).Style(style.FontSize(t.body), style.FontWeight(style.Bold), style.TextColor(t.ink))
 				// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 				if s.path != "" {
 					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})

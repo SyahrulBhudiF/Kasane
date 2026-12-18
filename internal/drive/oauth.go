@@ -36,12 +36,13 @@ var ErrNoToken = errors.New("drive: no stored OAuth token")
 var ErrRevoke = errors.New("drive: could not revoke access in Google")
 
 // TokenBinding records which Kasane connection a stored token belongs to.
-// RootID and ClientID prevent a token from being silently reused for another
-// folder or OAuth client after settings change. ClientSecret is stored only in
-// the OS keyring, never in the settings file, so legacy desktop clients can
-// still refresh their grant.
+// AccountID, RootID, and ClientID prevent a token from being silently reused
+// for another account, folder, or OAuth client after settings change.
+// ClientSecret is stored only in the OS keyring, never in the settings file,
+// so legacy desktop clients can still refresh their grant.
 type TokenBinding struct {
 	Provider     string `json:"provider,omitempty"`
+	AccountID    string `json:"accountID,omitempty"`
 	ClientID     string `json:"clientID,omitempty"`
 	ClientSecret string `json:"clientSecret,omitempty"`
 	RootID       string `json:"rootID,omitempty"`
@@ -235,8 +236,9 @@ func NewTokenClient(ctx context.Context, cfg OAuthConfig, store TokenStore, expe
 	if err != nil {
 		return nil, fmt.Errorf("drive: load OAuth token: %w", err)
 	}
-	if tok.Binding.Provider != expected.Provider || tok.Binding.ClientID != expected.ClientID ||
-		tok.Binding.RootID != expected.RootID || (expected.ClientID != "" && cfg.ClientID != expected.ClientID) {
+	if tok.Binding.Provider != expected.Provider || tok.Binding.AccountID != expected.AccountID ||
+		tok.Binding.ClientID != expected.ClientID || tok.Binding.RootID != expected.RootID ||
+		(expected.ClientID != "" && cfg.ClientID != expected.ClientID) {
 		return nil, fmt.Errorf("%w: saved credential is not for this connection", storage.ErrAuthRequired)
 	}
 	baseToken := tokenToOAuth(tok)

@@ -53,12 +53,47 @@ func (a *app) addPairModal(t palette) {
 		}
 		// TODO(mygo 1.0): this if runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		if d.path != "" {
+			if connected := a.connectedAccounts(); len(connected) > 1 {
+				labels := make([]string, len(connected))
+				selected := ""
+				seen := make(map[string]int, len(connected))
+				for _, acct := range connected {
+					seen[acct.cfg.label()]++
+				}
+				for i, acct := range connected {
+					label := acct.cfg.label()
+					if seen[label] > 1 {
+						label = label + " (" + acct.cfg.ID + ")"
+					}
+					labels[i] = label
+					if acct.cfg.ID == d.accountID {
+						selected = label
+					}
+				}
+				if selected == "" {
+					selected = labels[0]
+				}
+				choice := ui.NewSignal(selected)
+				helperText(t, "Google Drive account")
+				ui.Select(choice, labels).Label("Google Drive account").Style(s.Width(s.Fill)).Disabled(d.busy)
+				ui.Watch(choice.Get, func(label, prev string) {
+					if label == prev {
+						return
+					}
+					for i, candidate := range labels {
+						if candidate == label {
+							a.switchPairAccount(connected[i].cfg.ID)
+							return
+						}
+					}
+				})
+			}
 			if d.busy {
 				progressRow(t, "Working with Google Drive…")
 			}
 			var folders []storage.Root
 			for _, folder := range d.folders {
-				if !a.remoteAlreadyPaired(folder.ID) {
+				if !a.remoteAlreadyPairedForAccount(d.accountID, folder.ID) {
 					folders = append(folders, folder)
 				}
 			}
@@ -92,7 +127,11 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 	tone, status := toneNeutral, "Checking files…"
 	switch {
 	case !connected:
-		tone, status = toneWarning, "Drive not connected"
+		if acct := a.accountByID(pair.root.AccountID); acct != nil && a.accountStatus(acct) == statusReconnect {
+			tone, status = toneWarning, "Reconnect needed"
+		} else {
+			tone, status = toneWarning, "Drive not connected"
+		}
 	case a.paused:
 		tone, status = toneWarning, "Paused"
 	case pair.root.Disabled:
@@ -133,7 +172,7 @@ func (a *app) extraPairCard(t palette, pair *folderPair) {
 				ui.Text(folderDisplayName(pair.root.Path)).Style(s.Grow(1), s.FontSize(t.sectionSize), s.FontWeight(s.Bold), s.TextColor(t.ink))
 				statusPill(t, tone, status)
 			})
-			helperText(t, "Google Drive / "+pair.root.RemoteName)
+			helperText(t, a.folderAccountDetail(pair.root.AccountID, "", pair.root.RemoteName))
 			if a.pairConnected(pair) && !a.paused && tone != toneSuccess && pair.auto.detail != "" &&
 				!(pair.auto.phase == autoSyncSyncing && pair.auto.progress.Phase != ksync.ProgressTransferring) {
 				helperText(t, pair.auto.detail)

@@ -59,14 +59,26 @@ var autoSyncInterval = 10 * time.Second
 // a.mu held from the UI and startup paths. The loop owns its provider, watcher,
 // and journal; closing the app cancels it and waits for the current checkpoint.
 func (a *app) startAutoSyncLocked() {
-	if !a.matchesDriveFolder() || a.folder.busy() || a.folder.open {
+	if a.folder.busy() || a.folder.open {
 		return
 	}
-	a.startPairSync(&a.auto, a.primaryRoot(), a.cfg)
+	acct, ok := a.accountForPrimaryFolder()
+	if !ok {
+		return
+	}
+	cfg := acct.cfg.asConnectionConfig(a.synced.remoteID)
+	a.startPairSync(&a.auto, a.primaryRoot(), cfg, a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg), acct.cfg.ID)
 }
 
-func (a *app) startPairSync(state *autoSyncState, local ksync.RootConfig, cfg connectionConfig) {
-	if a.manualPreview || a.paused || local.Disabled || a.shuttingDown || a.status != statusConnected || !syncStopped(state.done) {
+func (a *app) startPairSync(state *autoSyncState, local ksync.RootConfig, cfg connectionConfig, oauth drive.OAuthConfig, store drive.TokenStore, accountID string) {
+	if a.manualPreview || a.paused || local.Disabled || a.shuttingDown || !syncStopped(state.done) {
+		return
+	}
+	acct := a.accountByID(accountID)
+	if acct != nil && a.accountStatus(acct) != statusConnected {
+		return
+	}
+	if acct == nil && a.status != statusConnected {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -75,10 +87,10 @@ func (a *app) startPairSync(state *autoSyncState, local ksync.RootConfig, cfg co
 	*state = autoSyncState{
 		running: true, phase: autoSyncStarting, detail: "Checking your folder…", cancel: cancel, done: done, wake: wake,
 	}
-	go a.runAutoSync(ctx, state, done, wake, local, cfg, a.connectionOAuth(), a.store, filepath.Dir(a.configPath))
+	go a.runAutoSync(ctx, state, done, wake, local, cfg, oauth, store, filepath.Dir(a.configPath), accountID)
 }
 
-func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan struct{}, wake <-chan struct{}, local ksync.RootConfig, cfg connectionConfig, oauth drive.OAuthConfig, store drive.TokenStore, profile string) {
+func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan struct{}, wake <-chan struct{}, local ksync.RootConfig, cfg connectionConfig, oauth drive.OAuthConfig, store drive.TokenStore, profile, accountID string) {
 	defer a.publish(func() {
 		if state.done != done {
 			return
@@ -125,7 +137,7 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 	}
 	provider, err := a.connector.OpenProvider(ctx, oauth, store, cfg)
 	if err != nil {
-		a.autoFailure(ctx, err, set)
+		a.autoFailure(ctx, accountID, err, set)
 		return
 	}
 	watcher, err := ksync.NewWatcher(ksync.Options{
@@ -133,12 +145,12 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 		StateDir: filepath.Join(profile, "sync"),
 	})
 	if err != nil {
-		a.autoFailure(ctx, err, set)
+		a.autoFailure(ctx, accountID, err, set)
 		return
 	}
 	if err := watcher.Start(ctx); err != nil {
 		_ = watcher.Close()
-		a.autoFailure(ctx, err, set)
+		a.autoFailure(ctx, accountID, err, set)
 		return
 	}
 	defer watcher.Close()
@@ -168,7 +180,7 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 		case <-ticker.C:
 		case <-wake:
 		}
-		if a.autoPass(ctx, provider, local, journal, profile, set, progress) {
+		if a.autoPassForAccount(ctx, provider, local, journal, profile, accountID, set, progress) {
 			return
 		}
 	}
@@ -177,6 +189,10 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 // autoPass performs one create-only reconciliation. Pending work from a
 // previous pass is resumed and revalidated; an unknown outcome remains blocked.
 func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile string, set func(autoSyncPhase, string), progress func(ksync.Progress)) bool {
+	return a.autoPassForAccount(ctx, provider, local, journal, profile, local.AccountID, set, progress)
+}
+
+func (a *app) autoPassForAccount(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile, accountID string, set func(autoSyncPhase, string), progress func(ksync.Progress)) bool {
 	progress(ksync.Progress{Phase: ksync.ProgressChecking})
 	set(autoSyncSyncing, "Checking your folder…")
 	result, err := ksync.SyncNewFilesWithProgress(ctx, local, provider, journal, progress)
@@ -213,7 +229,7 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 		if errors.Is(err, ksync.ErrPendingTransfers) {
 			return false
 		}
-		a.autoFailure(ctx, err, set)
+		a.autoFailure(ctx, accountID, err, set)
 		return errors.Is(err, storage.ErrAuthRequired) || errors.Is(err, ksync.ErrRootReplaced) ||
 			errors.Is(err, ksync.ErrRootUnavailable)
 	}
@@ -266,7 +282,7 @@ func (a *app) recordPassOutcome(ctx context.Context, local ksync.RootConfig, pro
 	})
 }
 
-func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase, string)) {
+func (a *app) autoFailure(ctx context.Context, accountID string, err error, set func(autoSyncPhase, string)) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -274,8 +290,7 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 	switch {
 	case errors.Is(err, storage.ErrAuthRequired):
 		a.publish(func() {
-			a.status = statusReconnect
-			a.err = "Google Drive needs you to sign in again."
+			a.markAccountReconnect(accountID, "Google Drive needs you to sign in again.")
 		})
 		set(autoSyncAttention, "Sign in to Google Drive again to keep syncing.")
 	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):

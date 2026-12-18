@@ -54,13 +54,18 @@ func (a *app) localHistoryOptions(path, include, exclude string) (history.Option
 	}
 	pairID := a.synced.pairID
 	if pairID == "" {
-		pairID = syncPairID(a.cfg.Provider, a.cfg.RootID, path)
+		acctID, remoteID := "", a.cfg.RootID
+		if acct := a.primaryAccount(); acct != nil {
+			acctID, remoteID = acct.cfg.ID, acct.cfg.RootID
+		}
+		pairID = syncPairIDForAccount(a.cfg.Provider, acctID, remoteID, path)
 	}
 	return historyOptions(path, include, exclude, filepath.Dir(a.configPath), pairID)
 }
 
 func (a *app) saveSyncedFolder(path, include, exclude, pairID string) error {
 	root := ksync.RootConfig{ID: ksync.RootID(pairID), Path: path,
+		AccountID: a.synced.accountID, RemoteID: a.synced.remoteID,
 		Rules: ksync.Rules{Include: ruleLines(include), Exclude: ruleLines(exclude)}}
 	if a.synced.pairID == pairID {
 		root.Direction = a.synced.direction

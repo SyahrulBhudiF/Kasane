@@ -9,27 +9,30 @@ import (
 	"strings"
 	"time"
 
+	"github.com/syahrulbhudif/kasane/internal/drive"
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
-// previewPairConfig returns the connection to use for a previewed local root,
-// and whether that pair is currently syncing.
-func (a *app) previewPairConfig(root string) (connectionConfig, bool) {
-	if a.synced.path == root && a.matchesDriveFolder() && !a.synced.disabled {
-		return a.cfg, true
-	}
-	for _, pair := range a.extraPairs {
-		if pair.root.Path == root && a.pairConnected(pair) && !pair.root.Disabled {
-			cfg := a.cfg
-			cfg.targetRoot = pair.root.RemoteID
-			return cfg, true
+// previewPairConfig returns the connection, OAuth client, and credential store
+// for a previewed local root, and whether that pair is currently syncing.
+func (a *app) previewPairConfig(root string) (connectionConfig, drive.OAuthConfig, drive.TokenStore, bool) {
+	if a.synced.path == root && !a.synced.disabled {
+		if acct, ok := a.accountForPrimaryFolder(); ok {
+			return acct.cfg.asConnectionConfig(a.synced.remoteID), a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg), true
 		}
 	}
-	return a.cfg, false
+	for _, pair := range a.extraPairs {
+		if pair.root.Path == root && !pair.root.Disabled {
+			if acct, ok := a.accountForPair(pair); ok {
+				return acct.cfg.asConnectionConfig(pair.root.RemoteID), a.oauthForAccount(acct), a.tokenStoreFor(acct.cfg), true
+			}
+		}
+	}
+	return connectionConfig{}, drive.OAuthConfig{}, nil, false
 }
 
 func (a *app) renameRemotePreview(p *filePreview, name, destination string) {
-	cfg, ok := a.previewPairConfig(p.root)
+	cfg, oauth, store, ok := a.previewPairConfig(p.root)
 	if !ok {
 		a.renameLocalPreview(p, name, destination)
 		return
@@ -39,7 +42,7 @@ func (a *app) renameRemotePreview(p *filePreview, name, destination string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		provider, err := a.connector.OpenProvider(ctx, a.connectionOAuth(), a.store, cfg)
+		provider, err := a.connector.OpenProvider(ctx, oauth, store, cfg)
 		if err != nil {
 			a.publish(func() {
 				if p.open && p.path == oldPath {

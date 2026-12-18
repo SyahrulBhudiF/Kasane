@@ -23,12 +23,13 @@ import (
 var googleClientID, googleClientSecret string
 
 type appOptions struct {
-	ConfigPath string
-	Store      drive.TokenStore
-	Connector  connector
-	OAuth      drive.OAuthConfig
-	PickFolder func(*mygo.Window) (string, error)
-	PickSkip   func(*mygo.Window, string, bool) ([]string, error)
+	ConfigPath   string
+	Store        drive.TokenStore
+	AccountStore func(accountID string) drive.TokenStore
+	Connector    connector
+	OAuth        drive.OAuthConfig
+	PickFolder   func(*mygo.Window) (string, error)
+	PickSkip     func(*mygo.Window, string, bool) ([]string, error)
 	// ManualPreview keeps the review/transfer workflow used by tests and the
 	// advanced view. The shipped app starts automatic sync after folder choice.
 	ManualPreview bool
@@ -43,6 +44,7 @@ type activity struct {
 
 type syncedFolder struct {
 	path, include, exclude, pairID string
+	accountID, remoteID            string
 	direction                      ksync.Direction
 	disabled                       bool
 }
@@ -64,6 +66,10 @@ type app struct {
 	ui            *uiSignals
 	uiCtx         atomic.Pointer[ui.Context]
 	store         drive.TokenStore
+	accountStore  func(accountID string) drive.TokenStore
+	storeMu       sync.Mutex
+	extraStores   map[string]drive.TokenStore
+	manager       syncManager
 	connector     connector
 	pickFolder    func(*mygo.Window) (string, error)
 	pickSkip      func(*mygo.Window, string, bool) ([]string, error)
@@ -110,10 +116,14 @@ type app struct {
 	folderName string
 	token      drive.Token
 
-	connectOpen       bool
-	connectBusy       bool
-	disconnectBusy    bool
-	confirmDisconnect bool
+	connectOpen        bool
+	connectBusy        bool
+	connectAdding      bool
+	connectTargetID    string
+	connectErr         string
+	disconnectBusy     bool
+	disconnectTargetID string
+	confirmDisconnect  bool
 
 	connectCancel context.CancelFunc
 
@@ -130,6 +140,8 @@ func newApp(opts appOptions) *app {
 		configPath:    opts.ConfigPath,
 		ui:            newUISignals(),
 		store:         opts.Store,
+		accountStore:  opts.AccountStore,
+		manager:       newSyncManager(),
 		connector:     opts.Connector,
 		pickFolder:    opts.PickFolder,
 		pickSkip:      opts.PickSkip,
@@ -176,12 +188,9 @@ func newApp(opts appOptions) *app {
 			a.err = "Connection settings: " + err.Error()
 		} else {
 			a.cfg = cfg
-			if cfg.Provider == providerGoogleDrive && cfg.RootID != "" {
-				if cfg.ClientID != "" {
-					a.status = statusChecking
-				} else {
-					a.status = statusReconnect
-				}
+			a.initAccounts(cfg)
+			if primary := a.primaryAccount(); primary != nil {
+				a.status = primary.status
 			} else {
 				a.status = statusDisconnected
 			}
@@ -191,6 +200,7 @@ func newApp(opts appOptions) *app {
 	}
 	if a.configPath != "" {
 		a.loadSyncedFolder()
+		a.rebuildMappingsLocked()
 		a.loadPending()
 		a.theme = loadPreferences(preferencesPath(a.configPath)).Theme
 		a.events = newEventLog(filepath.Join(filepath.Dir(a.configPath), "logs", "kasane.log"))
@@ -211,16 +221,32 @@ func (a *app) loadSyncedFolder() {
 		return
 	}
 	root := cfg.Roots[0]
-	a.synced = syncedFolder{
-		path:      root.Path,
-		include:   strings.Join(root.Rules.Include, "\n"),
-		exclude:   strings.Join(root.Rules.Exclude, "\n"),
-		pairID:    string(root.ID),
-		direction: root.Direction,
-		disabled:  root.Disabled,
+	primaryID := ""
+	if primary := a.primaryAccount(); primary != nil {
+		primaryID = primary.cfg.ID
 	}
-	for _, root := range cfg.Roots[1:] {
-		if root.RemoteID == "" || root.ConnectionID == "" || string(root.ID) != syncPairID(providerGoogleDrive, root.RemoteID, root.Path) {
+	// The first root is the primary local folder unless it belongs to a
+	// different, still-configured account (for example a folder added before a
+	// primary folder was chosen). An orphaned root whose account was removed
+	// stays the primary local selection so History remains reachable.
+	start := 0
+	firstIsExtra := root.AccountID != "" && primaryID != "" && root.AccountID != primaryID && a.accountByID(root.AccountID) != nil
+	if !firstIsExtra {
+		a.synced = syncedFolder{
+			path:      root.Path,
+			include:   strings.Join(root.Rules.Include, "\n"),
+			exclude:   strings.Join(root.Rules.Exclude, "\n"),
+			pairID:    string(root.ID),
+			accountID: root.AccountID,
+			remoteID:  root.RemoteID,
+			direction: root.Direction,
+			disabled:  root.Disabled,
+		}
+		start = 1
+	}
+	for _, root := range cfg.Roots[start:] {
+		expectedID := syncPairIDForAccount(providerGoogleDrive, root.AccountID, root.RemoteID, root.Path)
+		if root.RemoteID == "" || root.ConnectionID == "" || string(root.ID) != expectedID {
 			continue
 		}
 		a.extraPairs = append(a.extraPairs, &folderPair{root: root})
@@ -230,72 +256,19 @@ func (a *app) loadSyncedFolder() {
 func (a *app) start() {
 	a.startupOnce.Do(func() {
 		a.mu.Lock()
-		checking := a.status == statusChecking
+		checking := false
+		for _, acct := range a.manager.list() {
+			if acct.status == statusChecking {
+				checking = true
+				break
+			}
+		}
 		a.mu.Unlock()
 		if !checking {
 			close(a.startupDone)
 			return
 		}
-		go a.checkStoredToken()
-	})
-}
-
-func (a *app) checkStoredToken() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	token, err := a.store.Load(ctx)
-	cfg := a.cfg
-	status := statusReconnect
-	message := ""
-	switch {
-	case err != nil && !errors.Is(err, drive.ErrNoToken):
-		a.logError("credential", err)
-		status = statusFailed
-		message = "OS keyring: " + err.Error()
-	case err == nil && token.AccessToken != "":
-		if token.Binding.RootID == "" {
-			// Migrate a token saved before connection binding. The old client
-			// secret moves from settings into the OS keyring.
-			secret := cfg.ClientSecret
-			if secret == "" && cfg.ClientID == a.oauth.ClientID {
-				secret = a.oauth.ClientSecret
-			}
-			token.Binding = drive.TokenBinding{
-				Provider: providerGoogleDrive, ClientID: cfg.ClientID,
-				ClientSecret: secret, RootID: cfg.RootID,
-			}
-			if saveErr := a.store.Save(ctx, token); saveErr != nil {
-				a.logError("credential", saveErr)
-				status = statusFailed
-				message = "OS keyring: " + saveErr.Error()
-				break
-			}
-			cfg.ClientSecret = ""
-			if saveErr := saveConnectionConfig(a.configPath, cfg); saveErr != nil {
-				a.logError("settings", saveErr)
-				status = statusFailed
-				message = "Connection settings: " + saveErr.Error()
-				break
-			}
-		}
-		if token.Binding.Provider != providerGoogleDrive ||
-			token.Binding.ClientID != cfg.ClientID || token.Binding.RootID != cfg.RootID {
-			a.logInfo("stored credential does not match this connection")
-			break
-		}
-		status = statusConnected
-		a.logInfo("credential loaded from OS keyring")
-	}
-	a.publish(func() {
-		a.cfg = cfg
-		if status == statusConnected {
-			a.token = token
-		}
-		a.status, a.err = status, message
-		if status == statusConnected {
-			a.startAllSyncLocked()
-		}
-		close(a.startupDone)
+		go a.checkStoredAccounts()
 	})
 }
 
@@ -344,22 +317,29 @@ func (a *app) saveActivities() {
 }
 
 func (a *app) publish(fn func()) {
-	c := a.uiCtx.Load()
-	if c == nil {
-		// Before the first view, only the app state changes; the view
-		// reads it as it is made and syncs the signals afterwards.
-		a.mu.Lock()
-		fn()
-		a.mu.Unlock()
+	post := func(c *ui.Context) {
+		c.Post(func() {
+			a.mu.Lock()
+			fn()
+			a.mu.Unlock()
+			a.syncUI()
+			a.refreshTrayIfAvailable()
+		})
+	}
+	if c := a.uiCtx.Load(); c != nil {
+		post(c)
 		return
 	}
-	c.Post(func() {
-		a.mu.Lock()
-		fn()
+	a.mu.Lock()
+	if c := a.uiCtx.Load(); c != nil {
 		a.mu.Unlock()
-		a.syncUI()
-		a.refreshTrayIfAvailable()
-	})
+		post(c)
+		return
+	}
+	// Before the first view, only the app state changes; the view reads it
+	// as it is made and syncs the signals afterwards.
+	fn()
+	a.mu.Unlock()
 }
 
 // postSyncUI publishes state after the current handler or frame, so a signal
@@ -383,29 +363,62 @@ func (a *app) connectionOAuth() drive.OAuthConfig {
 }
 
 func (a *app) beginConnect(id storage.ObjectID, name string) {
-	if a.status == statusChecking || a.connectBusy || a.disconnectBusy {
+	if a.anyAccountChecking() || a.connectBusy || a.disconnectBusy {
 		return
 	}
-	oauth := a.connectionOAuth()
+	adding := a.connectAdding
+	var target *driveAccount
+	if !adding {
+		if a.connectTargetID != "" {
+			target = a.accountByID(a.connectTargetID)
+		} else {
+			target = a.primaryAccount()
+		}
+	}
+	oauth := a.oauth
+	if target != nil {
+		oauth = a.oauthForAccount(target)
+	} else {
+		oauth = a.connectionOAuth()
+	}
 	if oauth.ClientID == "" || oauth.ClientSecret == "" {
 		return
 	}
 	a.connectOpen = true
 	a.connectBusy = true
+	a.connectErr = ""
+
 	previousStatus, previousErr := a.status, a.err
-	a.status = statusConnecting
-	a.err = ""
+	var targetPrevStatus connectionStatus
+	var targetPrevErr string
+	if target != nil {
+		targetPrevStatus, targetPrevErr = target.status, target.err
+		target.status, target.err = statusConnecting, ""
+		if target == a.primaryAccount() {
+			a.status, a.err = statusConnecting, ""
+		}
+	} else if !adding {
+		a.status, a.err = statusConnecting, ""
+	}
 	a.postSyncUI()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	a.connectCancel = cancel
 	done := make(chan struct{})
 	a.connectDone = done
-	previous := a.cfg
+
+	previousSnapshot := a.snapshotConnectionConfigLocked()
+	var targetCfg accountConfig
+	if target != nil {
+		targetCfg = target.cfg
+		if targetCfg.RootID != "" {
+			id = storage.ObjectID(targetCfg.RootID)
+		}
+	}
 	session := a.signIn
 	usesBuildClient := oauth.ClientID == a.oauth.ClientID && oauth.ClientSecret == a.oauth.ClientSecret
-	if previous.RootID != "" {
-		id = storage.ObjectID(previous.RootID)
-	}
+	isFirstAccount := len(a.manager.order) == 0 && !adding
+
 	go func() {
 		defer cancel()
 		var root storage.Root
@@ -417,78 +430,190 @@ func (a *app) beginConnect(id storage.ObjectID, name string) {
 				session = &signedIn
 			}
 		}
+		if err == nil && target == nil && session != nil && session.account.Email != "" {
+			a.mu.Lock()
+			for _, acct := range a.manager.list() {
+				if sameAccountEmail(acct.cfg.Email, session.account.Email) {
+					err = fmt.Errorf("%w: %s", errDuplicateAccount, session.account.Email)
+					break
+				}
+			}
+			a.mu.Unlock()
+		}
+		if err == nil && target != nil && targetCfg.Email != "" && session.account.Email != "" &&
+			!sameAccountEmail(targetCfg.Email, session.account.Email) {
+			err = fmt.Errorf("signed in as %s, expected %s; sign in with the right Google account", session.account.Email, targetCfg.Email)
+		}
 		if err == nil && (id != "" || name != "") {
-			root, err = a.connector.OpenFolder(ctx, oauth, session.token, id, name, previous.DriveID)
+			root, err = a.connector.OpenFolder(ctx, oauth, session.token, id, name, targetCfg.DriveID)
 		}
 		if errors.Is(err, storage.ErrUnknownOutcome) && name != "" {
 			err = fmt.Errorf("Drive may have created the folder. Sign in again to check the folder list before retrying: %w", err)
 		} else if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		}
-		cfg := previous
+
+		var savedAcct accountConfig
+		var nextSnapshot connectionConfig
 		if err == nil && root.ID != "" {
-			cfg.Provider, cfg.ClientID = providerGoogleDrive, oauth.ClientID
-			if usesBuildClient {
-				cfg.ClientSecret = ""
+			if target != nil {
+				savedAcct = targetCfg
+			} else if isFirstAccount {
+				savedAcct = accountConfig{ID: defaultAccountID, Provider: providerGoogleDrive}
+			} else {
+				acctID := newAccountID()
+				savedAcct = accountConfig{
+					ID:         acctID,
+					Provider:   providerGoogleDrive,
+					KeyringKey: "oauth-" + acctID,
+				}
 			}
-			cfg.RootID, cfg.RootName = string(root.ID), root.Name
+			savedAcct.Provider = providerGoogleDrive
+			savedAcct.ClientID = oauth.ClientID
+			savedAcct.RootID, savedAcct.RootName = string(root.ID), root.Name
+			if session.account.Email != "" {
+				savedAcct.Email = session.account.Email
+			}
+			if session.account.DisplayName != "" {
+				savedAcct.DisplayName = session.account.DisplayName
+			}
 			session.token.Binding = drive.TokenBinding{
-				Provider: providerGoogleDrive, ClientID: oauth.ClientID,
-				ClientSecret: oauth.ClientSecret, RootID: string(root.ID),
+				Provider:     providerGoogleDrive,
+				AccountID:    savedAcct.tokenBindingAccountID(),
+				ClientID:     oauth.ClientID,
+				ClientSecret: oauth.ClientSecret,
+				RootID:       string(root.ID),
 			}
+
+			a.mu.Lock()
+			existing := a.manager.list()
+			accounts := make([]accountConfig, 0, len(existing)+1)
+			replaced := false
+			for _, acct := range existing {
+				if acct.cfg.ID == savedAcct.ID {
+					accounts = append(accounts, savedAcct)
+					replaced = true
+				} else {
+					accounts = append(accounts, acct.cfg)
+				}
+			}
+			if !replaced {
+				accounts = append(accounts, savedAcct)
+			}
+			a.mu.Unlock()
+
+			nextSnapshot = connectionConfig{
+				Version:  1,
+				Provider: accounts[0].Provider,
+				ClientID: accounts[0].ClientID,
+				RootID:   accounts[0].RootID,
+				RootName: accounts[0].RootName,
+				DriveID:  accounts[0].DriveID,
+			}
+			if len(accounts) > 1 || accounts[0].Email != "" || accounts[0].DisplayName != "" || accounts[0].KeyringKey != "" {
+				nextSnapshot.Accounts = accounts
+			}
+			if usesBuildClient {
+				nextSnapshot.ClientSecret = ""
+			}
+			store := a.tokenStoreFor(savedAcct)
 			// Once persistence begins, finish it even if the user cancels.
 			// Keep the old credentials if saving the settings fails.
-			err = saveConnectionConfig(a.configPath, cfg)
+			err = saveConnectionConfig(a.configPath, nextSnapshot)
 			if err == nil {
-				if saveErr := a.store.Save(context.WithoutCancel(ctx), session.token); saveErr != nil {
+				if saveErr := store.Save(context.WithoutCancel(ctx), session.token); saveErr != nil {
 					err = fmt.Errorf("save connection token: %w", saveErr)
-					if rollbackErr := saveConnectionConfig(a.configPath, previous); rollbackErr != nil {
+					if rollbackErr := saveConnectionConfig(a.configPath, previousSnapshot); rollbackErr != nil {
 						err = errors.Join(err, fmt.Errorf("restore connection settings: %w", rollbackErr))
 					}
 				}
 			}
 		}
+
 		a.publish(func() {
 			defer close(done)
 			a.connectBusy = false
 			a.connectCancel = nil
 			if errors.Is(err, context.Canceled) {
-				a.status, a.err = previousStatus, previousErr
+				if target != nil {
+					target.status, target.err = targetPrevStatus, targetPrevErr
+					if target == a.primaryAccount() {
+						a.status, a.err = previousStatus, previousErr
+					}
+				} else if !adding {
+					a.status, a.err = previousStatus, previousErr
+				}
 				a.closeConnect()
 				return
 			}
 			if err != nil {
 				a.logError("connect", err)
-				if previous.RootID == "" && !errors.Is(err, storage.ErrAuthRequired) && !errors.Is(err, storage.ErrUnknownOutcome) {
+				if !errors.Is(err, errDuplicateAccount) && (isFirstAccount || adding) && !errors.Is(err, storage.ErrAuthRequired) && !errors.Is(err, storage.ErrUnknownOutcome) {
 					a.signIn = session
-					if id == "" && root.ID != "" {
+					if id == "" && root.ID != "" && a.signIn != nil {
 						// Creation succeeded; retry by ID, not by creating another folder.
 						a.signIn.folders = append(a.signIn.folders, root)
 					}
 				} else {
 					a.signIn = nil
 				}
-				a.status = statusFailed
-				a.err = err.Error()
+				a.connectErr = err.Error()
+				if target != nil {
+					target.status, target.err = statusFailed, err.Error()
+					if target == a.primaryAccount() {
+						a.status, a.err = statusFailed, err.Error()
+					}
+				} else if !adding {
+					a.status = statusFailed
+					a.err = err.Error()
+				}
 				return
 			}
 			if root.ID == "" {
 				a.signIn = session
-				a.status = previousStatus
+				if target != nil {
+					target.status = targetPrevStatus
+					if target == a.primaryAccount() {
+						a.status = previousStatus
+					}
+				} else if !adding {
+					a.status = previousStatus
+				}
 				return
 			}
-			a.cfg = cfg
-			a.token = session.token
-			if previous.RootID != "" && previous.RootID != cfg.RootID {
-				a.synced = syncedFolder{}
+
+			if acct := a.accountByID(savedAcct.ID); acct != nil {
+				prevRoot := acct.cfg.RootID
+				acct.cfg = savedAcct
+				acct.token = session.token
+				acct.status = statusConnected
+				acct.err = ""
+				if acct == a.primaryAccount() && prevRoot != "" && prevRoot != savedAcct.RootID {
+					a.synced = syncedFolder{}
+				}
+			} else {
+				a.manager.add(&driveAccount{
+					cfg:    savedAcct,
+					token:  session.token,
+					status: statusConnected,
+				})
 			}
-			a.recordActivity("Connected Google Drive: " + root.Name)
-			a.status = statusConnected
-			a.err = ""
-			if previous.RootID == "" && a.synced.path == "" {
+			a.syncPrimaryFieldsLocked()
+			a.rebuildMappingsLocked()
+			activityLabel := root.Name
+			if savedAcct.Email != "" {
+				activityLabel = savedAcct.Email + " (" + root.Name + ")"
+			}
+			a.recordActivity("Connected Google Drive: " + activityLabel)
+			a.connectErr = ""
+			if isFirstAccount && a.synced.path == "" {
 				a.navigate(screenOverview)
 			}
-			a.startAllSyncLocked()
+			if target != nil {
+				a.startAccountSyncLocked(savedAcct.ID)
+			} else if isFirstAccount {
+				a.startAllSyncLocked()
+			}
 			a.closeConnect()
 		})
 	}()
@@ -501,56 +626,16 @@ func (a *app) cancelConnect() {
 }
 
 func (a *app) beginDisconnect() {
-	if a.connectBusy || a.disconnectBusy || a.folder.busy() || a.addPair.busy {
-		return
-	}
-	a.confirmDisconnect = false
-	a.disconnectBusy = true
-	a.status = statusDisconnecting
-	a.err = ""
-	a.postSyncUI()
-	autoDone := a.cancelAllSyncLocked()
-	done := make(chan struct{})
-	a.disconnectDone = done
-	cfg := connectionConfig{Provider: providerGoogleDrive}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	go func() {
-		defer cancel()
-		waitAllSync(autoDone)
-		cleanupErr := a.connector.Disconnect(ctx, a.store)
-		var saveErr error
-		if cleanupErr == nil || errors.Is(cleanupErr, drive.ErrRevoke) {
-			saveErr = saveConnectionConfig(a.configPath, cfg)
-		}
-		a.publish(func() {
-			a.disconnectBusy = false
-			if cleanupErr != nil && !errors.Is(cleanupErr, drive.ErrRevoke) || saveErr != nil {
-				a.logError("disconnect", errors.Join(cleanupErr, saveErr))
-				a.status = statusFailed
-				a.err = "Could not finish disconnecting: " + errors.Join(cleanupErr, saveErr).Error()
-				return
-			}
-			a.cfg = cfg
-			a.token = drive.Token{}
-			// The selected folder and its local history stay available after
-			// disconnecting. Clear recent activity for the old connection.
-			a.activities = nil
-			a.saveActivities()
-			a.status = statusDisconnected
-			a.connectOpen = false
-			a.err = ""
-			if cleanupErr != nil {
-				a.err = "Disconnected in Kasane. Revoke access in your Google Account to finish."
-			}
-		})
-		close(done)
-	}()
+	a.beginDisconnectAccount(a.disconnectTargetID)
 }
 
 func (a *app) openConnect() {
-	if a.status == statusChecking || a.connectBusy || a.disconnectBusy {
+	if a.anyAccountChecking() || a.connectBusy || a.disconnectBusy {
 		return
 	}
+	a.connectAdding = false
+	a.connectTargetID = ""
+	a.connectErr = ""
 	a.connectOpen = true
 	a.ui.connectOpen.Set(true)
 }
@@ -561,6 +646,9 @@ func (a *app) closeConnect() {
 		return
 	}
 	a.connectOpen = false
+	a.connectAdding = false
+	a.connectTargetID = ""
+	a.connectErr = ""
 	a.signIn = nil
 	a.folderName = "Kasane"
 	a.ui.connectOpen.Set(false)

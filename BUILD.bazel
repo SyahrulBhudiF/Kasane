@@ -7,6 +7,7 @@ gazelle(name = "gazelle")
 go_library(
     name = "kasane_lib",
     srcs = [
+        "accounts.go",
         "app.go",
         "auto_sync.go",
         "brand.go",
@@ -69,6 +70,7 @@ go_binary(
 go_test(
     name = "kasane_test",
     srcs = [
+        "accounts_test.go",
         "app_test.go",
         "auto_sync_offline_test.go",
         "auto_sync_test.go",

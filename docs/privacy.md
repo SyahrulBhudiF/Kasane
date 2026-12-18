@@ -8,9 +8,9 @@ not to read unrelated files or send them anywhere else.
 
 | Data | Location | Permissions | Contents | Removed by |
 | --- | --- | --- | --- | --- |
-| Connection settings | `os.UserConfigDir()/kasane/connection.json` | file `0600`, parent `0700` | provider, OAuth client ID, Drive root ID/name, optional Drive ID | Disconnect rewrites an empty connection record; deleting the file also works |
-| OAuth credential | OS keyring: service `dev.kasane.drive`, account `oauth` | OS keyring policy | access/refresh token, expiry, scope, and the connection binding (client ID, legacy client secret, root ID) | Disconnect revokes and deletes the entry |
-| Sync configuration | `os.UserConfigDir()/kasane/sync/config.json`, outside the selected root | file `0600`, parent `0700` | selected root path, pair ID, include/exclude rules | Replacing the folder; deleting the state directory. Disconnect does not remove it. |
+| Connection settings | `os.UserConfigDir()/kasane/connection.json` | file `0600`, parent `0700` | provider, account IDs, display email/name, OAuth client ID, Drive root ID/name, optional Drive ID | Disconnect removes that account from settings; deleting the file removes all accounts |
+| OAuth credential | OS keyring: service `dev.kasane.drive`, accounts `oauth` and `oauth-<account-id>` | OS keyring policy | per-account access/refresh token, expiry, scope, and connection binding (account ID, client ID, legacy client secret, root ID) | Disconnect revokes and deletes only that account's entry |
+| Sync configuration | `os.UserConfigDir()/kasane/sync/config.json`, outside the selected root | file `0600`, parent `0700` | selected root path, account ID, pair ID, remote folder ID/name, include/exclude rules | Replacing the folder; deleting the state directory. Disconnect does not remove it. |
 | Executor journal | `os.UserConfigDir()/kasane/sync/`, outside the selected root | file `0600`, parent `0700` | queued actions, relative paths, baseline, retry state, completed dependency IDs, opaque resumable-upload token | Completed entries leave the queue; the baseline and any unfinished work remain after disconnect |
 | Staged downloads | beside the destination, inside the selected root | file `0600` | temporary bytes for one download | Renamed into place or removed on failure/restart recovery |
 | Conflict copies | beside the original, inside the selected root | file `0600` | the preserved local or remote bytes from a conflict resolution | The user deletes the conflict copy; Kasane never removes it automatically |
