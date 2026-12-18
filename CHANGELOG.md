@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.12
+
+- Support multiple Google Drive accounts simultaneously. Connect, reauthenticate,
+  and disconnect accounts independently; each local folder is bound to one
+  account and destination folder with separate credentials, sync state, and
+  conflict handling.
+- Show the associated Google Drive account on folder cards, folder settings,
+  the folder library, and file previews, and isolate sync workers per account.
+- Prevent cross-account transfers: reject duplicate account connections and
+  wrong-email reauthentication, keep folder mappings account-scoped, and detach
+  a removed account's folder mappings without affecting other accounts, local
+  files, or history.
+- Fix a startup state/view race when background sync publishes during initial
+  window rendering.
+
 ## 0.2.11
 
 - Remove the 1,000-file default sync queue limit and append incremental journal
