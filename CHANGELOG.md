@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.13
+
+- Replace folder account tabs with a searchable multi-select account filter
+  that stays responsive and virtualized with ten or more Google Drive accounts.
+- Keep the folder filter input mounted across background updates, scope Add
+  another folder to the visible account selection, and disambiguate duplicate
+  account labels.
+- Keep the account filter wide with a fit-content Add another folder button,
+  stacking cleanly on narrow windows.
+- Exclude unused bundled image resources from packaged builds.
+
 ## 0.2.12
 
 - Support multiple Google Drive accounts simultaneously. Connect, reauthenticate,
