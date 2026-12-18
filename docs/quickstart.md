@@ -30,7 +30,7 @@ Open **Folders** and select a folder to browse its local files and subfolders in
 
 Drop files onto the folder browser or choose **Add file here**. Click a file to open the side preview: text files can be edited and saved, images and the first page of PDFs render inline, **Edit name** renames the local file and its Drive copy, and **Move to Trash** removes only the local copy. **Folder settings → Turn off sync** stops automatic sync for that pair while keeping local files and history. **Settings → Appearance** switches between System, Light, and Dark.
 
-![Automatic sync status](assets/kasane-auto-sync.png)
+![Overview with automatic sync](assets/overview.png)
 
 ## 4. If something needs attention
 
