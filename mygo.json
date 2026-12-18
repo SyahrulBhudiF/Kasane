@@ -3,6 +3,11 @@
   "identifier": "com.syahrulbhudif.kasane",
   "version": "0.2.12",
   "out": "build",
+  "resourcesExclude": [
+    "folder.svg",
+    "icon-256.png",
+    "tray.png"
+  ],
   "updates": {
     "publicKey": "iW4ZkcXqrZjITxRHh7zYuTDeOu4IjALyUKQrG6J9EHA=",
     "github": "SyahrulBhudiF/Kasane",
