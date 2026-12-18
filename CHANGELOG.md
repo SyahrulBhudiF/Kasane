@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.11
+
+- Remove the 1,000-file default sync queue limit and append incremental journal
+  updates so large folder syncs finish reliably with far fewer disk writes.
+- Detect Google Drive storage quota exhaustion separately from rate limits,
+  save unfinished transfers for automatic retry, and show a storage-full warning
+  with Open folder and Manage Drive storage actions.
+- Reconcile visible files already uploaded to Google Drive by content, re-check
+  destinations on create retries, and verify file bytes before accepting
+  recovered downloads.
+- Rank sync status across every enabled folder in the footer and tray so a
+  healthy primary folder does not hide warnings on another folder.
+- Keep the latest 20 activity entries across restarts and updates (cleared on
+  disconnect).
+
 ## 0.2.10
 
 - Make the folder preview responsive: keep the side panel on wide windows,
