@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.14
+
+- Keep folder settings, add folder, folder setup, restore, and file preview
+  menus open when background sync updates the page, so dropdown options and
+  preview actions remain clickable.
+
 ## 0.2.13
 
 - Replace folder account tabs with a searchable multi-select account filter
