@@ -500,6 +500,53 @@ func TestExecutorRecoversStagedDownload(t *testing.T) {
 	}
 }
 
+func TestRecoveredDownloadMustMatchContent(t *testing.T) {
+	for _, localBytes := range []string{"drive", "local"} {
+		t.Run(localBytes, func(t *testing.T) {
+			ctx := context.Background()
+			local := RootConfig{ID: "pair", Path: t.TempDir()}
+			p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+			obj, err := p.Create(ctx, "root", "a.txt", storage.KindFile, []byte("drive"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeLocal(t, local.Path, "a.txt", []byte(localBytes))
+			remote := RemoteEntry{ID: obj.ID, Name: "a.txt", Path: "a.txt", Kind: EntryFile, Revision: obj.Revision, Size: 5}
+			action := Action{Kind: ActionDownload, Path: "a.txt", Remote: &remote, ExpectedRemote: obj.Revision, Create: true}
+			store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+			if err := store.Save(ExecutorState{RootID: local.ID, Items: []Item{{ID: itemID(action), Action: action, State: ItemRunning}}}); err != nil {
+				t.Fatal(err)
+			}
+			result, err := ResumeTransfers(ctx, local, p, store, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if localBytes == "drive" {
+				if len(result.Transfers.Items) != 0 {
+					t.Fatalf("matching copy should be accepted: %+v", result.Transfers)
+				}
+				return
+			}
+			if result.Transfers.Blocked != 1 {
+				t.Errorf("same size does not prove completion: %+v", result.Transfers)
+			}
+			if _, err := p.Write(ctx, storage.WriteRequest{
+				UploadRequest: storage.UploadRequest{Parent: "root", ID: obj.ID, Expected: obj.Revision, Size: 7, Precondition: storage.MustMatchRevision},
+				Content:       strings.NewReader("revised"),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := SyncNewFiles(ctx, local, p, store); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(local.Path, "a.txt"))
+			if err != nil || string(data) != localBytes {
+				t.Fatalf("remote edit replaced a different local file: %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestExecutorProgressAndCheckpoint(t *testing.T) {
 	localRoot := t.TempDir()
 	writeLocal(t, localRoot, "a.txt", []byte("hello"))

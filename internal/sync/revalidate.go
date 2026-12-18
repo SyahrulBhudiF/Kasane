@@ -7,10 +7,68 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	stdsync "sync"
 	"time"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
+
+// savedDestination checks the visible siblings of a create from an earlier
+// observation. A failed listing is never cached as an empty folder.
+func (e *Executor) savedDestination(ctx context.Context, item Item) (storage.Object, error) {
+	action := item.Action
+	if !action.Create || e.savedCreates == nil && item.Attempts <= 1 {
+		return storage.Object{}, nil
+	}
+	list := func() (map[string][]storage.Object, error) {
+		objects, err := e.listChildren(ctx, action.Parent)
+		if err != nil {
+			return nil, err
+		}
+		byName := make(map[string][]storage.Object, len(objects))
+		for _, obj := range objects {
+			key := portablePathKey(obj.Name)
+			byName[key] = append(byName[key], obj)
+		}
+		return byName, nil
+	}
+	var byName map[string][]storage.Object
+	var err error
+	if item.Attempts > 1 {
+		// The destination can change during backoff. Never reuse the earlier
+		// evidence of absence when retrying a create.
+		byName, err = list()
+	} else {
+		e.mu.Lock()
+		lookup := e.savedCreates[action.Parent]
+		if lookup == nil {
+			shared := stdsync.OnceValues(list)
+			lookup = &shared
+			e.savedCreates[action.Parent] = lookup
+		}
+		e.mu.Unlock()
+		byName, err = (*lookup)()
+		if err != nil {
+			e.mu.Lock()
+			if e.savedCreates[action.Parent] == lookup {
+				delete(e.savedCreates, action.Parent)
+			}
+			e.mu.Unlock()
+		}
+	}
+	if err != nil {
+		return storage.Object{}, err
+	}
+	matches := byName[portablePathKey(action.Name)]
+	if len(matches) == 0 {
+		return storage.Object{}, nil
+	}
+	if len(matches) != 1 || matches[0].Name != action.Name {
+		return storage.Object{}, ErrAmbiguousRemote
+	}
+	return matches[0], nil
+}
 
 // revalidateBackoff limits repeated destination reads for an item that cannot
 // be resolved yet. The item stays visible as blocked.
@@ -129,21 +187,21 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, item Item, now t
 	if !matchesLocal(action.ExpectedLocal, info, hash) {
 		return revalidateOutcome{reason: "the local file changed while the transfer was uncertain"}, nil
 	}
-	if size > revalidateMaxBytes {
-		return revalidateOutcome{reason: "the saved transfer is too large to verify automatically"}, nil
-	}
 	objects, err := e.listChildren(ctx, action.Parent)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
 	var matches []storage.Object
 	for _, obj := range objects {
-		if obj.Kind == storage.KindFile && obj.Name == action.Name {
+		if portablePathKey(obj.Name) == portablePathKey(action.Name) {
 			matches = append(matches, obj)
 		}
 	}
 	switch len(matches) {
 	case 0:
+		if size > revalidateMaxBytes {
+			return revalidateOutcome{reason: "Drive has no confirmed copy of this large file yet"}, nil
+		}
 		// A missing object is not proof that the write failed: Drive listings
 		// can lag a completed write. After a grace period, a fresh complete
 		// listing is strong enough evidence to try the create again.
@@ -156,14 +214,17 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, item Item, now t
 		return revalidateOutcome{reason: "Drive has more than one file with this name"}, nil
 	}
 	obj := matches[0]
-	if obj.Size != size {
+	if obj.Name != action.Name {
 		return revalidateOutcome{reason: "Drive already has a different file with this name"}, nil
 	}
-	remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, obj.ID)
+	if obj.MD5 == "" && size > revalidateMaxBytes {
+		return revalidateOutcome{reason: "the saved transfer is too large to verify automatically"}, nil
+	}
+	match, err := matchesRemoteFile(ctx, e.root, e.opts.Provider, action.Path, hash, size, obj)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
-	if remoteSize != size || remoteHash != hash {
+	if !match {
 		return revalidateOutcome{reason: "Drive already has a different file with this name"}, nil
 	}
 	return revalidateOutcome{
@@ -172,7 +233,7 @@ func (e *Executor) revalidateBlockedUpload(ctx context.Context, item Item, now t
 			Path:  action.Path,
 			Local: LocalVersion{Kind: EntryFile, Size: size, ModTime: info.ModTime(), FileID: fileIdentity(info), Hash: hash},
 			Remote: RemoteVersion{ID: obj.ID, Kind: EntryFile, Revision: obj.Revision,
-				Size: remoteSize, ModTime: obj.ModTime, Hash: remoteHash},
+				Size: size, ModTime: obj.ModTime, Hash: hash},
 		},
 	}, nil
 }
@@ -199,7 +260,7 @@ func (e *Executor) revalidateBlockedDownload(ctx context.Context, item Item, now
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
-	remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, action.Remote.ID)
+	remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, action.Remote.ID, action.ExpectedRemote)
 	if err != nil {
 		return revalidateOutcome{}, err
 	}
@@ -242,16 +303,41 @@ func (e *Executor) listChildren(ctx context.Context, parent storage.ObjectID) ([
 	}
 }
 
-func hashRemoteObject(ctx context.Context, provider storage.Provider, id storage.ObjectID) (string, int64, error) {
+func matchesRemoteFile(ctx context.Context, root *os.Root, provider storage.Provider, rel, hash string, size int64, obj storage.Object) (bool, error) {
+	if obj.Kind != storage.KindFile || obj.Size != size {
+		return false, nil
+	}
+	if obj.MD5 != "" {
+		checksum, n, err := md5File(root, rel)
+		return n == size && checksum == obj.MD5, err
+	}
+	if size > revalidateMaxBytes {
+		return false, nil
+	}
+	remoteHash, n, err := hashRemoteObject(ctx, provider, obj.ID, obj.Revision)
+	return n == size && remoteHash == hash, err
+}
+
+func hashRemoteObject(ctx context.Context, provider storage.Provider, id storage.ObjectID, revision storage.Revision) (string, int64, error) {
 	result, err := provider.Open(ctx, storage.ReadRequest{ID: id})
 	if err != nil {
 		return "", 0, err
 	}
 	defer result.Body.Close()
+	if result.Object.Revision != revision {
+		return "", 0, storage.ErrStaleRevision
+	}
 	h := sha256.New()
-	n, err := io.Copy(h, result.Body)
+	n, err := io.Copy(h, io.LimitReader(result.Body, revalidateMaxBytes+1))
 	if err != nil {
 		return "", 0, err
+	}
+	current, err := provider.Stat(ctx, id)
+	if err != nil {
+		return "", 0, err
+	}
+	if current.Revision != revision {
+		return "", 0, storage.ErrStaleRevision
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }

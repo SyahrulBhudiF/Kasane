@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,186 @@ import (
 	"github.com/syahrulbhudif/kasane/internal/storage"
 	"github.com/syahrulbhudif/kasane/internal/storage/fixture"
 )
+
+// The bulk test exercises admission and scheduling. The restart test below
+// uses FileStore to verify durability independently of filesystem speed.
+type bulkStore struct{ state ExecutorState }
+
+func (s *bulkStore) Load() (ExecutorState, error) { return s.state, nil }
+func (s *bulkStore) Save(state ExecutorState) error {
+	s.state = state
+	return nil
+}
+
+func TestSyncNewFilesBeyondFormerQueueLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	const files = 1003
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	store := &bulkStore{}
+	for i := range files {
+		writeLocal(t, local.Path, fmt.Sprintf("nested/%04d.txt", i), []byte(fmt.Sprint(i)))
+	}
+	var progress Progress
+	result, err := SyncNewFilesWithProgress(ctx, local, p, store, func(p Progress) { progress = p })
+	if err != nil || len(result.Transfers.Items) != 0 || progress.Done != files+1 || progress.Total != files+1 {
+		t.Fatalf("bulk sync: %v, %d pending, progress %+v", err, len(result.Transfers.Items), progress)
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items) != 0 || len(state.Baseline) != files {
+		t.Fatalf("journal: %v, %d pending, %d baselines", err, len(state.Items), len(state.Baseline))
+	}
+	for _, i := range []int{0, 999, 1002} {
+		requireRemoteContent(t, p, state.Baseline[fmt.Sprintf("nested/%04d.txt", i)].Remote.ID, fmt.Sprint(i))
+	}
+}
+
+func TestSyncQuotaAndNetworkRecoveryRechecksSavedCreates(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities(), PageSize: 1})
+	journal := filepath.Join(t.TempDir(), "sync.json")
+	store := NewFileStore(journal)
+	for _, name := range []string{"same.txt", "different.txt", "outstanding.txt"} {
+		writeLocal(t, local.Path, name, []byte("local"))
+	}
+	p.FailNext(storage.OpWrite, storage.ErrInsufficientStorage)
+	result, err := applyPass(ctx, local, p, store, applyOptions{workers: 1, decide: func(input Input, pending []Item) (Plan, error) {
+		return newFilePlan(input, local.Direction, pending), nil
+	}})
+	if !errors.Is(err, storage.ErrInsufficientStorage) || len(result.Transfers.Items) != 3 || result.Transfers.Retryable != 1 || !result.Transfers.StorageFull {
+		t.Fatalf("quota rejection lost work or progress: %v, %+v", err, result.Transfers)
+	}
+	store = NewFileStore(journal)
+	if _, err := ResumeTransfers(ctx, local, p, store, nil, nil); !errors.Is(err, storage.ErrInsufficientStorage) {
+		t.Fatalf("restart during cooldown: %v", err)
+	}
+	same, err := p.Create(ctx, "root", "same.txt", storage.KindFile, []byte("local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	different, err := p.Create(ctx, "root", "different.txt", storage.KindFile, []byte("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.QuotaRetryAt = time.Now().Add(-time.Second)
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	p.FailNext(storage.OpList, storage.ErrRetryable)
+	p.FailNext(storage.OpWrite, storage.ErrRetryable)
+	result, err = ResumeTransfers(ctx, local, p, store, nil, nil)
+	if err != nil || len(result.Transfers.Items) != 1 || result.Transfers.Blocked != 1 || result.Transfers.Items[0].Path != "different.txt" {
+		t.Fatalf("resume: %v, %+v", err, result.Transfers)
+	}
+	state, err = store.Load()
+	if err != nil || len(state.Baseline) != 2 || state.Baseline["same.txt"].Remote.ID != same.ID {
+		t.Fatalf("existing copy not reused: %v, %+v", err, state.Baseline)
+	}
+	requireRemoteContent(t, p, state.Baseline["outstanding.txt"].Remote.ID, "local")
+	requireRemoteContent(t, p, different.ID, "other")
+	if got, err := os.ReadFile(filepath.Join(local.Path, "different.txt")); err != nil || string(got) != "local" {
+		t.Fatalf("different local copy = %q, %v", got, err)
+	}
+	page, err := p.List(ctx, storage.ListRequest{Parent: "root", PageSize: 10})
+	if err != nil || len(page.Objects) != 3 || page.Next != "" {
+		t.Fatalf("unexpected remote copies: %+v, %v", page, err)
+	}
+}
+
+type uploadBetweenAttempts struct {
+	*fixture.Adapter
+	existing storage.Object
+}
+
+func (p *uploadBetweenAttempts) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
+	if p.existing.ID != "" {
+		return p.Adapter.Write(ctx, req)
+	}
+	var err error
+	p.existing, err = p.Create(ctx, req.Parent, req.Name, storage.KindFile, []byte("same"))
+	if err != nil {
+		return storage.Object{}, err
+	}
+	return storage.Object{}, storage.ErrRetryable
+}
+
+func TestSyncRetryRechecksForAManualUpload(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saved=%t", saved), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			local := RootConfig{ID: "pair", Path: t.TempDir()}
+			writeLocal(t, local.Path, "a.txt", []byte("same"))
+			p := &uploadBetweenAttempts{Adapter: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})}
+			store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+			if saved {
+				_, plan := planForLocal(t, local.Path, "a.txt", fixtureRemoteState(t, p.Adapter))
+				action := plan.Actions[0]
+				if err := store.Save(ExecutorState{RootID: local.ID, Items: []Item{{ID: itemID(action), Action: action, State: ItemQueued}}}); err != nil {
+					t.Fatal(err)
+				}
+				result, err := ResumeTransfers(ctx, local, p, store, nil, nil)
+				if err != nil || len(result.Transfers.Items) != 0 {
+					t.Fatalf("resume: %+v, %v", result.Transfers, err)
+				}
+			} else {
+				result, err := SyncNewFiles(ctx, local, p, store)
+				if err != nil || len(result.Transfers.Items) != 0 {
+					t.Fatalf("first pass: %+v, %v", result.Transfers, err)
+				}
+			}
+			page, err := p.List(ctx, storage.ListRequest{Parent: "root"})
+			if err != nil || len(page.Objects) != 1 || page.Objects[0].ID != p.existing.ID {
+				t.Fatalf("retry should reuse the manual upload: %+v, %v", page.Objects, err)
+			}
+		})
+	}
+}
+
+func TestSyncReconcilesLargeBaselinedFileWithMD5(t *testing.T) {
+	prev := metadataHashMaxBytes
+	metadataHashMaxBytes = 4
+	t.Cleanup(func() { metadataHashMaxBytes = prev })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	local := RootConfig{ID: "pair", Path: t.TempDir()}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	store := NewFileStore(filepath.Join(t.TempDir(), "sync.json"))
+
+	writeLocal(t, local.Path, "large.bin", []byte("initial content!"))
+	if _, err := SyncNewFiles(ctx, local, p, store); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := state.Baseline["large.bin"].Remote
+	updated := "updated content!"
+	writeLocal(t, local.Path, "large.bin", []byte(updated))
+	if _, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: "root", ID: remote.ID, Expected: remote.Revision, Size: int64(len(updated)), Precondition: storage.MustMatchRevision},
+		Content:       strings.NewReader(updated),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := SyncNewFiles(ctx, local, p, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Plan.Conflicts) != 0 || len(result.Plan.Actions) != 0 {
+		t.Fatalf("expected MD5 reconciliation without conflict or upload: %+v", result.Plan)
+	}
+	requireSkip(t, result.Plan, SkipEqualContent, "large.bin")
+}
 
 func TestSyncNewFilesRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -34,7 +215,15 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 	writeLocal(t, local.Path, upload, wantUp)
 	writeLocal(t, local.Path, dirName+"/private/local.txt", []byte("local only"))
 	writeLocal(t, local.Path, dirName+"/conflict.txt", []byte("local edit"))
+	writeLocal(t, local.Path, dirName+"/same.txt", []byte("matching upload"))
 	dir := create("root", dirName, storage.KindFolder, nil)
+	same, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: dir.ID, Name: "same.txt", Size: 15, Precondition: storage.MustNotExist},
+		Content:       strings.NewReader("matching upload"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	remote := create(dir.ID, "down.bin", storage.KindFile, wantDown)
 	private := create(dir.ID, "private", storage.KindFolder, nil)
 	create(private.ID, "remote.txt", storage.KindFile, []byte("remote only"))
@@ -47,6 +236,7 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 		t.Fatalf("initial sync = %+v, %v; want two successful transfers", result, err)
 	}
 	requireConflict(t, result.Plan, ConflictBothCreated, dirName+"/conflict.txt")
+	requireSkip(t, result.Plan, SkipEqualContent, dirName+"/same.txt")
 	localBytes := func(rel string, want []byte) {
 		t.Helper()
 		got, err := os.ReadFile(filepath.Join(local.Path, filepath.FromSlash(rel)))
@@ -66,8 +256,8 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 		t.Fatalf("excluded remote folder changed: %+v, %v", page, err)
 	}
 	state, err := store.Load()
-	if err != nil || len(state.Items) != 0 || len(state.Baseline) != 2 || state.Baseline[download].Remote.ID != remote.ID {
-		t.Fatalf("journal = %+v, %v; want two checkpoints and no queued work", state, err)
+	if err != nil || len(state.Items) != 0 || len(state.Baseline) != 3 || state.Baseline[download].Remote.ID != remote.ID || state.Baseline[dirName+"/same.txt"].Remote.ID != same.ID {
+		t.Fatalf("journal = %+v, %v; want three checkpoints and no queued work", state, err)
 	}
 	upID := state.Baseline[upload].Remote.ID
 	requireRemoteContent(t, p, upID, string(wantUp))
@@ -81,13 +271,20 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 	requireSkip(t, result.Plan, SkipUnchanged, upload)
 	requireSkip(t, result.Plan, SkipUnchanged, download)
 	page, err = p.List(ctx, storage.ListRequest{Parent: dir.ID, PageSize: 10})
-	if err != nil || len(page.Objects) != 4 {
-		t.Fatalf("remote folder = %+v, %v; expected four objects without duplicates", page, err)
+	if err != nil || len(page.Objects) != 5 {
+		t.Fatalf("remote folder = %+v, %v; expected five objects without duplicates", page, err)
 	}
 
 	// A remote-only edit is safe to download because the local copy still
 	// matches the baseline. A local-only edit needs an explicit replace.
 	writeLocal(t, local.Path, upload, []byte("longer local edit"))
+	writeLocal(t, local.Path, dirName+"/same.txt", []byte("same new version"))
+	if _, err := p.Write(ctx, storage.WriteRequest{
+		UploadRequest: storage.UploadRequest{Parent: dir.ID, ID: same.ID, Expected: same.Revision, Precondition: storage.MustMatchRevision, Size: 16},
+		Content:       strings.NewReader("same new version"),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := p.Write(ctx, storage.WriteRequest{
 		UploadRequest: storage.UploadRequest{Parent: dir.ID, ID: remote.ID, Expected: remote.Revision, Precondition: storage.MustMatchRevision, Size: 4},
 		Content:       strings.NewReader("edit"),
@@ -100,6 +297,7 @@ func TestSyncNewFilesRoundTrip(t *testing.T) {
 	}
 	requireAction(t, result.Plan, ActionDownload, download)
 	requireSkip(t, result.Plan, SkipUnsupported, upload)
+	requireSkip(t, result.Plan, SkipEqualContent, dirName+"/same.txt")
 	localBytes(download, []byte("edit"))
 	requireRemoteContent(t, p, upID, string(wantUp))
 }

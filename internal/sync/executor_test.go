@@ -638,11 +638,20 @@ func TestExecutorHashMismatchBlocks(t *testing.T) {
 	}
 }
 
+type partialChunkProvider struct{ *fixture.Adapter }
+
+func (p partialChunkProvider) UploadChunk(ctx context.Context, session storage.UploadSession, data []byte) (storage.UploadSession, error) {
+	if session.Offset == 0 && len(data) > 1 {
+		data = data[:1]
+	}
+	return p.Adapter.UploadChunk(ctx, session, data)
+}
+
 func TestExecutorResumableUpload(t *testing.T) {
 	localRoot := t.TempDir()
 	writeLocal(t, localRoot, "a.txt", []byte("abcdef"))
 	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
-	e := newTestExecutor(t, localRoot, p, NewFileStore(filepath.Join(t.TempDir(), "state.json")), func(o *ExecutorOptions) {
+	e := newTestExecutor(t, localRoot, partialChunkProvider{p}, NewFileStore(filepath.Join(t.TempDir(), "state.json")), func(o *ExecutorOptions) {
 		o.ResumableThreshold = 1
 		o.ChunkSize = 3
 	})

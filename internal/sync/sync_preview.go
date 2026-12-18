@@ -8,13 +8,14 @@ import (
 	"os"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/syahrulbhudif/kasane/internal/storage"
 )
 
 // metadataHashMaxBytes bounds the read used to confirm that a file whose stat
 // metadata changed still has the baseline bytes.
-const metadataHashMaxBytes = 64 << 20
+var metadataHashMaxBytes int64 = 64 << 20
 
 // NewFilePreview holds the displayed plan and the root identities it was
 // observed against. ApplyNewFilePreview rechecks both roots and the plan.
@@ -122,12 +123,20 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 	}
 	totalChecks := len(input.Local.Entries) + len(input.Remote.Entries)
 	doneChecks := 0
-	for i := range input.Local.Entries {
+	var nextReport time.Time
+	reportCheck := func(rel string) {
 		doneChecks++
-		if report != nil {
-			report(Progress{Phase: ProgressComparing, Done: doneChecks, Total: totalChecks, Current: input.Local.Entries[i].Path})
+		if report == nil {
+			return
 		}
+		if now := time.Now(); doneChecks == totalChecks || !now.Before(nextReport) {
+			report(Progress{Phase: ProgressComparing, Done: doneChecks, Total: totalChecks, Current: rel})
+			nextReport = now.Add(250 * time.Millisecond)
+		}
+	}
+	for i := range input.Local.Entries {
 		entry := &input.Local.Entries[i]
+		reportCheck(entry.Path)
 		base, ok := baseline[entry.Path]
 		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {
 			continue
@@ -158,7 +167,7 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 			if err != nil || localSize != entry.Size {
 				continue
 			}
-			remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, remoteEntry.ID)
+			remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, remoteEntry.ID, remoteEntry.Revision)
 			if err != nil || remoteSize != localSize || remoteHash != localHash {
 				continue
 			}
@@ -178,31 +187,57 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 		localIndex[input.Local.Entries[i].Path] = i
 	}
 	for i := range input.Remote.Entries {
-		doneChecks++
-		if report != nil {
-			report(Progress{Phase: ProgressComparing, Done: doneChecks, Total: totalChecks, Current: input.Remote.Entries[i].Path})
-		}
 		entry := &input.Remote.Entries[i]
+		reportCheck(entry.Path)
 		base, ok := baseline[entry.Path]
-		if !ok || entry.Kind != EntryFile || entry.Size > metadataHashMaxBytes {
+		if entry.Kind != EntryFile || remoteDuplicates[entry.Path] {
 			continue
 		}
-		if sameRemote(remoteVersion(*entry), base.Remote) {
-			continue
-		}
-		index, ok := localIndex[entry.Path]
-		if !ok {
+		index, found := localIndex[entry.Path]
+		if !found {
 			continue
 		}
 		local := &input.Local.Entries[index]
 		if local.Kind != EntryFile || local.Size != entry.Size {
 			continue
 		}
+		if !ok {
+			if entry.MD5 == "" && entry.Size > metadataHashMaxBytes {
+				continue
+			}
+			hash, size, err := hashFile(root, local.Path)
+			if err != nil || size != local.Size {
+				continue
+			}
+			match, err := matchesRemoteFile(ctx, root, provider, local.Path, hash, size, storage.Object{
+				ID: entry.ID, Kind: storage.KindFile, Size: entry.Size, MD5: entry.MD5, Revision: entry.Revision,
+			})
+			if err != nil {
+				return Input{}, err
+			}
+			if match {
+				local.Hash, entry.Hash = hash, hash
+			}
+			continue
+		}
+		if sameRemote(remoteVersion(*entry), base.Remote) {
+			continue
+		}
 		if entry.MD5 != "" {
-			hash, size, err := md5File(root, local.Path)
-			if err == nil && size == entry.Size && hash == entry.MD5 {
+			checksum, size, err := md5File(root, local.Path)
+			if err == nil && size == entry.Size && checksum == entry.MD5 {
+				if !local.MetadataOnly && !sameLocal(localVersion(*local), base.Local) {
+					hash, size, err := hashFile(root, local.Path)
+					if err != nil || size != entry.Size {
+						continue
+					}
+					local.Hash, entry.Hash = hash, hash
+				}
 				entry.MetadataOnly = true
 			}
+			continue
+		}
+		if entry.Size > metadataHashMaxBytes {
 			continue
 		}
 		localHash := local.Hash
@@ -214,7 +249,7 @@ func observeNewFiles(ctx context.Context, root *os.Root, local RootConfig, provi
 			localHash = hash
 			local.Hash = hash
 		}
-		remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, entry.ID)
+		remoteHash, remoteSize, err := hashRemoteObject(ctx, provider, entry.ID, entry.Revision)
 		if err != nil || remoteSize != entry.Size || remoteHash != localHash {
 			continue
 		}

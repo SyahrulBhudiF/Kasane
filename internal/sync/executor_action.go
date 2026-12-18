@@ -106,6 +106,16 @@ func (e *Executor) executeCreateRemoteFolder(ctx context.Context, item Item) exe
 	if err := check(); err != nil {
 		return failure(err)
 	}
+	existing, err := e.savedDestination(ctx, item)
+	if err != nil {
+		return failure(err)
+	}
+	if existing.ID != "" {
+		if existing.Kind != storage.KindFolder {
+			return failure(storage.ErrStaleRevision)
+		}
+		return executionResult{createdFolder: existing.ID}
+	}
 	id := item.FolderID
 	if id == "" {
 		var err error
@@ -151,15 +161,6 @@ func (e *Executor) executeUpload(ctx context.Context, item Item) executionResult
 	if action.Local == nil {
 		return failure(fmt.Errorf("%w: upload has no local entry", ErrUnsupportedConflict))
 	}
-	if item.Recovered {
-		handled, result := e.recoverUpload(ctx, item)
-		if handled {
-			return result
-		}
-		if err := e.clearRecovered(item.ID); err != nil {
-			return failure(err)
-		}
-	}
 
 	info, err := e.root.Lstat(action.Path)
 	if err != nil {
@@ -171,6 +172,30 @@ func (e *Executor) executeUpload(ctx context.Context, item Item) executionResult
 	}
 	if !matchesLocal(action.ExpectedLocal, info, hash) {
 		return failure(ErrLocalChanged)
+	}
+	existing, err := e.savedDestination(ctx, item)
+	if err != nil {
+		return failure(err)
+	}
+	if existing.ID != "" {
+		match, err := matchesRemoteFile(ctx, e.root, e.opts.Provider, action.Path, hash, size, existing)
+		if err != nil {
+			return failure(err)
+		}
+		if !match {
+			return failure(storage.ErrStaleRevision)
+		}
+		baseline := baselineForUpload(action, hash, existing)
+		return executionResult{baseline: &baseline}
+	}
+	if item.Recovered {
+		handled, result := e.recoverUpload(ctx, item)
+		if handled {
+			return result
+		}
+		if err := e.clearRecovered(item.ID); err != nil {
+			return failure(err)
+		}
 	}
 
 	var (
@@ -271,14 +296,9 @@ func (e *Executor) uploadResumable(ctx context.Context, item Item) (storage.Obje
 		return storage.Object{}, err
 	}
 	defer f.Close()
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return storage.Object{}, err
-		}
-	}
 	buf := make([]byte, e.opts.ChunkSize)
 	for {
-		n, readErr := f.Read(buf)
+		n, readErr := f.ReadAt(buf, offset)
 		if n > 0 {
 			session, err := uploader.UploadChunk(ctx, storage.UploadSession{Token: token, Offset: offset}, buf[:n])
 			if err != nil {
@@ -290,15 +310,18 @@ func (e *Executor) uploadResumable(ctx context.Context, item Item) (storage.Obje
 				}
 				return storage.Object{}, err
 			}
+			if session.Offset <= offset {
+				return storage.Object{}, storage.ErrRetryable
+			}
 			offset = session.Offset
 			if err := e.updateUploadSession(item.ID, token, offset); err != nil {
 				return storage.Object{}, err
 			}
 		}
-		if readErr == io.EOF {
+		if readErr == io.EOF && n == 0 {
 			break
 		}
-		if readErr != nil {
+		if readErr != nil && readErr != io.EOF {
 			return storage.Object{}, readErr
 		}
 	}
@@ -348,7 +371,7 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 		_ = tmp.Close()
 		_ = e.root.Remove(tempRel)
 	}
-	if err := e.setStage(item.ID, ItemRunning, tempRel); err != nil {
+	if err := e.setStage(item.ID, ItemRunning, tempRel, ""); err != nil {
 		cleanup()
 		return failure(err)
 	}
@@ -396,7 +419,7 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 		_ = e.root.Remove(tempRel)
 		return failure(ErrIntegrity)
 	}
-	if err := e.setStage(item.ID, ItemStaged, tempRel); err != nil {
+	if err := e.setStage(item.ID, ItemStaged, tempRel, hash); err != nil {
 		_ = e.root.Remove(tempRel)
 		return failure(err)
 	}
@@ -404,7 +427,7 @@ func (e *Executor) executeDownload(ctx context.Context, item Item) executionResu
 		_ = e.root.Remove(tempRel)
 		return failure(err)
 	}
-	if err := e.setStage(item.ID, ItemVerifying, tempRel); err != nil {
+	if err := e.setStage(item.ID, ItemVerifying, tempRel, hash); err != nil {
 		_ = e.root.Remove(tempRel)
 		return failure(err)
 	}
@@ -660,20 +683,29 @@ func (e *Executor) recoverDownload(ctx context.Context, item Item) (bool, execut
 	if err != nil {
 		return true, failure(err)
 	}
-	if action.Remote.Size >= 0 && size != action.Remote.Size {
-		if action.ExpectedLocal != nil && matchesLocal(action.ExpectedLocal, info, hash) {
-			return false, executionResult{}
-		}
-		return true, failure(ErrLocalChanged)
-	}
-	if action.Remote.Hash != "" && action.Remote.Hash != hash {
-		if action.ExpectedLocal != nil && matchesLocal(action.ExpectedLocal, info, hash) {
-			return false, executionResult{}
-		}
-		return true, failure(ErrLocalChanged)
-	}
 	if action.ExpectedLocal != nil && matchesLocal(action.ExpectedLocal, info, hash) {
 		return false, executionResult{}
+	}
+	if action.Remote.Size >= 0 && size != action.Remote.Size {
+		return true, failure(ErrLocalChanged)
+	}
+	want := item.DownloadHash
+	if want == "" {
+		want = action.Remote.Hash
+	}
+	if want == "" && size <= revalidateMaxBytes {
+		// Older journals may not have a staged hash. Check the exact remote
+		// revision instead of accepting an unrelated file of the same size.
+		remoteHash, remoteSize, err := hashRemoteObject(ctx, e.opts.Provider, action.Remote.ID, action.Remote.Revision)
+		if err != nil {
+			return true, failure(err)
+		}
+		if remoteSize == size {
+			want = remoteHash
+		}
+	}
+	if want == "" || want != hash {
+		return true, failure(ErrLocalChanged)
 	}
 	baseline := baselineForDownload(action, hash, size, info, action.Remote.Revision)
 	return true, executionResult{baseline: &baseline, effectApplied: true}
@@ -722,9 +754,7 @@ func (e *Executor) updateUploadSession(id, token string, offset int64) error {
 	}
 	item.UploadToken = token
 	item.UploadOffset = offset
-	if offset > item.BytesDone {
-		item.BytesDone = offset
-	}
+	item.BytesDone = offset
 	if err := e.saveLocked(); err != nil {
 		return err
 	}
@@ -748,7 +778,7 @@ func (e *Executor) progress(id string, done, total int64, persist bool) error {
 	return nil
 }
 
-func (e *Executor) setStage(id string, state ItemState, temp string) error {
+func (e *Executor) setStage(id string, state ItemState, temp, hash string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	item, ok := e.itemLocked(id)
@@ -756,9 +786,7 @@ func (e *Executor) setStage(id string, state ItemState, temp string) error {
 		return ErrClosed
 	}
 	item.State = state
-	if temp != "" {
-		item.TempPath = temp
-	}
+	item.TempPath, item.DownloadHash = temp, hash
 	e.emitLocked(itemUpdate(*item))
 	return e.saveLocked()
 }

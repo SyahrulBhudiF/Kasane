@@ -22,7 +22,7 @@ type ExecutorOptions struct {
 	Provider           storage.Provider
 	Store              Store
 	Workers            int
-	MaxQueue           int
+	MaxQueue           int // Optional admission limit for callers that submit their own batches.
 	MaxAttempts        int // Limits integrity retries. Explicitly retryable provider errors keep backing off.
 	RetryBase          time.Duration
 	RetryMax           time.Duration
@@ -34,12 +34,13 @@ type ExecutorOptions struct {
 
 // ExecutorState is the durable queue and last-common state.
 type ExecutorState struct {
-	Version  int            `json:"version"`
-	RootID   RootID         `json:"rootID"`
-	Paused   bool           `json:"paused,omitempty"`
-	Cursor   storage.Cursor `json:"cursor,omitempty"`
-	Items    []Item         `json:"items,omitempty"`
-	Baseline Baseline       `json:"baseline,omitempty"`
+	Version      int            `json:"version"`
+	RootID       RootID         `json:"rootID"`
+	Paused       bool           `json:"paused,omitempty"`
+	QuotaRetryAt time.Time      `json:"quotaRetryAt,omitempty"`
+	Cursor       storage.Cursor `json:"cursor,omitempty"`
+	Items        []Item         `json:"items,omitempty"`
+	Baseline     Baseline       `json:"baseline,omitempty"`
 	// Completed records dependencies that committed. A queued item with a
 	// DependsOn waits for its entry; the map is pruned when nothing needs it.
 	Completed map[string]bool `json:"completed,omitempty"`
@@ -93,6 +94,7 @@ type Item struct {
 	UploadOffset int64            `json:"uploadOffset,omitempty"`
 	FolderID     storage.ObjectID `json:"folderID,omitempty"`
 	TempPath     string           `json:"tempPath,omitempty"`
+	DownloadHash string           `json:"downloadHash,omitempty"`
 	LastError    string           `json:"lastError,omitempty"`
 	Recovered    bool             `json:"recovered,omitempty"`
 	BlockedAt    time.Time        `json:"blockedAt,omitempty"`
@@ -125,13 +127,14 @@ type ItemStatus struct {
 
 // ExecutorStatus is an immutable executor snapshot.
 type ExecutorStatus struct {
-	RootID    RootID
-	Paused    bool
-	Fatal     string
-	Total     int
-	Running   int
-	Queued    int
-	Retryable int
-	Blocked   int
-	Items     []ItemStatus
+	RootID      RootID
+	Paused      bool
+	StorageFull bool
+	Fatal       string
+	Total       int
+	Running     int
+	Queued      int
+	Retryable   int
+	Blocked     int
+	Items       []ItemStatus
 }

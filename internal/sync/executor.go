@@ -41,6 +41,9 @@ type Executor struct {
 	total        int
 	cancel       context.CancelFunc
 	clock        func() time.Time
+	// Saved creates use a fresh listing once per parent, shared by concurrent
+	// workers. New plans already have a fresh observation.
+	savedCreates map[storage.ObjectID]*func() (map[string][]storage.Object, error)
 }
 
 // NewExecutor loads durable state and opens the local root. Start performs the
@@ -60,9 +63,6 @@ func NewExecutor(opts ExecutorOptions) (*Executor, error) {
 	}
 	if opts.Workers <= 0 {
 		opts.Workers = 2
-	}
-	if opts.MaxQueue <= 0 {
-		opts.MaxQueue = 1000
 	}
 	if opts.MaxAttempts <= 0 {
 		opts.MaxAttempts = 5
@@ -163,6 +163,7 @@ func (e *Executor) Start(ctx context.Context) error {
 		}
 	}
 	e.state.Items = items
+	e.total = len(items)
 	if err := e.saveLocked(); err != nil {
 		e.mu.Unlock()
 		return err
@@ -244,7 +245,7 @@ func (e *Executor) Submit(plan Plan, input Input) error {
 		next = append(next, item)
 		added = append(added, item)
 	}
-	if len(next) > e.opts.MaxQueue {
+	if e.opts.MaxQueue > 0 && len(next) > e.opts.MaxQueue {
 		return ErrQueueFull
 	}
 
@@ -391,7 +392,8 @@ func (e *Executor) Status() ExecutorStatus {
 	if total < len(e.state.Items) {
 		total = len(e.state.Items)
 	}
-	status := ExecutorStatus{RootID: e.state.RootID, Paused: e.state.Paused, Total: total}
+	status := ExecutorStatus{RootID: e.state.RootID, Paused: e.state.Paused, Total: total,
+		StorageFull: e.state.QuotaRetryAt.After(e.clock())}
 	if e.fatal != nil {
 		status.Fatal = e.fatal.Error()
 	}
@@ -490,12 +492,16 @@ func (e *Executor) run(ctx context.Context) {
 func (e *Executor) schedule(ctx context.Context) time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed || e.fatal != nil || e.state.Paused {
+	if ctx.Err() != nil || e.closed || e.fatal != nil || e.state.Paused {
 		return 0
 	}
 	now := e.clock()
+	if e.state.QuotaRetryAt.After(now) {
+		return e.state.QuotaRetryAt.Sub(now)
+	}
 	slots := e.opts.Workers - len(e.running)
-	for i := 0; i < len(e.state.Items) && slots > 0; i++ {
+	var batch []*Item
+	for i := 0; i < len(e.state.Items) && len(batch) < slots; i++ {
 		item := &e.state.Items[i]
 		if item.State != ItemQueued && item.State != ItemRetryable {
 			continue
@@ -513,18 +519,26 @@ func (e *Executor) schedule(ctx context.Context) time.Duration {
 		item.Attempts++
 		item.NextAttempt = time.Time{}
 		item.LastError = ""
+		item.BytesDone = item.UploadOffset
+		batch = append(batch, item)
+	}
+	if len(batch) > 0 {
+		e.state.QuotaRetryAt = time.Time{}
 		if err := e.saveLocked(); err != nil {
-			item.State, item.LastError = ItemBlocked, err.Error()
-			e.emitLocked(itemUpdate(*item))
+			for _, item := range batch {
+				item.State, item.LastError = ItemQueued, err.Error()
+			}
+			e.emitLocked(Update{Err: err.Error()})
 			return 0
 		}
+	}
+	for _, item := range batch {
 		wctx, cancel := context.WithCancel(ctx)
 		e.running[item.ID] = cancel
 		e.runningPaths[item.Action.Path] = struct{}{}
 		e.emitLocked(itemUpdate(*item))
 		e.wg.Add(1)
 		go e.worker(wctx, item.ID)
-		slots--
 	}
 	return e.nextWaitLocked(now)
 }
@@ -545,6 +559,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 	result := e.execute(ctx, queued)
 
 	e.mu.Lock()
+	e.running[id]()
 	delete(e.running, id)
 	delete(e.runningPaths, action.Path)
 	current, ok := e.itemLocked(id)
@@ -587,6 +602,13 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		current.BlockedAt = e.clock()
 		e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
+	case errors.Is(result.err, storage.ErrInsufficientStorage):
+		// A definitive rejection is safe to retry. Stop dispatching new
+		// effects while the account is full, including across a restart.
+		e.state.QuotaRetryAt = e.clock().Add(time.Minute)
+		current.State = ItemRetryable
+		current.LastError = storage.ErrInsufficientStorage.Error()
+		e.emitLocked(itemUpdate(*current))
 	case errors.Is(result.err, context.Canceled) || errors.Is(result.err, context.DeadlineExceeded):
 		current.State = ItemQueued
 		current.NextAttempt = e.clock()
@@ -604,9 +626,7 @@ func (e *Executor) worker(ctx context.Context, id string) {
 		e.blockDependentsLocked(id, dependencyFailure)
 		e.emitLocked(itemUpdate(*current))
 	}
-	if err := e.saveLocked(); err != nil {
-		e.fatal = err
-	}
+	_ = e.saveLocked()
 	e.mu.Unlock()
 	e.signal()
 }
@@ -691,6 +711,9 @@ func (e *Executor) nextWaitLocked(now time.Time) time.Duration {
 }
 
 func (e *Executor) saveLocked() error {
+	if e.fatal != nil {
+		return e.fatal
+	}
 	if err := e.store.Save(e.state); err != nil {
 		e.fatal = err
 		return err

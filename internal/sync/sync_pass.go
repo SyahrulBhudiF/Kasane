@@ -139,6 +139,9 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
+	if e.state.QuotaRetryAt.After(e.clock()) {
+		return result, storage.ErrInsufficientStorage
+	}
 	revalidated, err := e.RevalidateBlocked(ctx)
 	if err != nil {
 		return result, err
@@ -157,6 +160,7 @@ func ResumeTransfers(ctx context.Context, local RootConfig, provider storage.Pro
 			return result, err
 		}
 	}
+	e.savedCreates = make(map[storage.ObjectID]*func() (map[string][]storage.Object, error))
 	if err := e.Start(ctx); err != nil {
 		return result, err
 	}
@@ -195,6 +199,9 @@ func applyPass(ctx context.Context, local RootConfig, provider storage.Provider,
 		_ = e.Close(context.Background())
 		result.Transfers = e.Status()
 	}()
+	if e.state.QuotaRetryAt.After(e.clock()) {
+		return result, storage.ErrInsufficientStorage
+	}
 	if opts.revalidate {
 		revalidated, err := e.RevalidateBlocked(ctx)
 		if err != nil {
@@ -254,6 +261,7 @@ func waitQueue(ctx context.Context, e *Executor, progress func(ExecutorStatus), 
 		defer ticker.Stop()
 		tick = ticker.C
 		progress(e.Status())
+		defer func() { progress(e.Status()) }()
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -263,6 +271,7 @@ func waitQueue(ctx context.Context, e *Executor, progress func(ExecutorStatus), 
 		// status for every event.
 		e.mu.Lock()
 		fatal, active := e.fatal, false
+		quotaStopped := e.state.QuotaRetryAt.After(e.clock()) && len(e.running) == 0
 		for _, item := range e.state.Items {
 			if item.State != ItemBlocked {
 				active = true
@@ -270,6 +279,9 @@ func waitQueue(ctx context.Context, e *Executor, progress func(ExecutorStatus), 
 			}
 		}
 		e.mu.Unlock()
+		if fatal == nil && quotaStopped {
+			return storage.ErrInsufficientStorage
+		}
 		if fatal != nil || !active {
 			return fatal
 		}
