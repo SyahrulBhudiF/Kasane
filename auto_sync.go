@@ -25,7 +25,21 @@ const (
 	autoSyncUnchangedFiles
 	autoSyncDifferentCopies
 	autoSyncAttention
+	autoSyncStorageFull
 )
+
+const driveQuotaTitle = "Google Drive storage is full"
+
+func driveQuotaDetail(waiting int) string {
+	detail := "Free up space in Drive. Kasane will retry automatically while sync is on."
+	if waiting == 1 {
+		return "1 transfer is saved. " + detail
+	}
+	if waiting > 1 {
+		return fmt.Sprintf("%d transfers are saved. %s", waiting, detail)
+	}
+	return detail
+}
 
 type autoSyncState struct {
 	running     bool
@@ -82,6 +96,9 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 			if state.done != done || ctx.Err() != nil {
 				return
 			}
+			if state.phase == autoSyncStorageFull && phase == autoSyncSyncing {
+				return // Keep the warning visible until a retry makes progress.
+			}
 			state.phase, state.detail = phase, detail
 			if phase != autoSyncSyncing {
 				state.progress = ksync.Progress{}
@@ -95,6 +112,12 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 		a.publish(func() {
 			if state.done != done || ctx.Err() != nil {
 				return
+			}
+			if state.phase == autoSyncStorageFull {
+				if p.Phase != ksync.ProgressTransferring || (p.Done == 0 && p.BytesDone == 0) {
+					return
+				}
+				state.phase = autoSyncSyncing
 			}
 			state.progress = p
 			state.detail = progressDetail(p)
@@ -156,42 +179,57 @@ func (a *app) runAutoSync(ctx context.Context, state *autoSyncState, done chan s
 func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksync.RootConfig, journal ksync.Store, profile string, set func(autoSyncPhase, string), progress func(ksync.Progress)) bool {
 	progress(ksync.Progress{Phase: ksync.ProgressChecking})
 	set(autoSyncSyncing, "Checking your folder…")
-	var before int
 	result, err := ksync.SyncNewFilesWithProgress(ctx, local, provider, journal, progress)
+	resumed := result.Revalidated
 	if errors.Is(err, ksync.ErrPendingTransfers) {
-		before = len(result.Transfers.Items)
+		before := len(result.Transfers.Items)
 		result, err = ksync.ResumeTransfers(ctx, local, provider, journal, func(status ksync.ExecutorStatus) {
 			progress(ksync.ProgressFromStatus(status))
 		}, nil)
+		if ctx.Err() != nil {
+			return true
+		}
+		// Confirmations made during ResumeTransfers are already in before-left.
+		resumed += max(0, before-len(result.Transfers.Items))
+		if err == nil && len(result.Transfers.Items) == result.Transfers.Blocked {
+			// Saved work drained. Observe both sides in the same pass so new
+			// files or conflicts are not masked as "Up to date" until the next poll.
+			if resumed > 0 {
+				a.recordPassOutcome(ctx, local, profile, 0, resumed, false)
+				resumed = 0
+			}
+			result, err = ksync.SyncNewFilesWithProgress(ctx, local, provider, journal, progress)
+			resumed = result.Revalidated
+		}
 	}
 	if ctx.Err() != nil {
 		return true
 	}
-	if err != nil {
+	quota := errors.Is(err, storage.ErrInsufficientStorage)
+	if err != nil && !quota {
+		if resumed > 0 {
+			a.recordPassOutcome(ctx, local, profile, 0, resumed, false)
+		}
+		if errors.Is(err, ksync.ErrPendingTransfers) {
+			return false
+		}
 		a.autoFailure(ctx, err, set)
 		return errors.Is(err, storage.ErrAuthRequired) || errors.Is(err, ksync.ErrRootReplaced) ||
 			errors.Is(err, ksync.ErrRootUnavailable)
 	}
 	left := len(result.Transfers.Items)
 	transferred := max(0, len(result.Plan.Actions)-(left-result.PreviouslyBlocked))
-	resumed := max(0, before-left) + result.Revalidated
-	a.publish(func() {
-		if ctx.Err() != nil {
-			return
+	newFilesOnly := true
+	for _, action := range result.Plan.Actions {
+		if !action.Create || action.Kind == ksync.ActionCreateRemoteFolder {
+			newFilesOnly = false
+			break
 		}
-		if a.synced.pairID == string(local.ID) {
-			a.loadPending()
-		}
-		if transferred > 0 {
-			a.recordActivity(fmt.Sprintf("Synced %d new %s.", transferred, plural(transferred, "file", "files")))
-		} else if resumed > 0 {
-			a.recordActivity(fmt.Sprintf("Finished %d saved %s.", resumed, plural(resumed, "transfer", "transfers")))
-		}
-		if transferred > 0 || resumed > 0 {
-			a.snapshotRoot(local, profile)
-		}
-	})
+	}
+	a.recordPassOutcome(ctx, local, profile, transferred, resumed, newFilesOnly)
 	switch {
+	case quota:
+		set(autoSyncStorageFull, driveQuotaDetail(left-result.Transfers.Blocked))
 	case result.Plan.Blocked:
 		set(autoSyncAttention, "Make sure you can open the folder on this computer and in Google Drive, then try again.")
 	case len(result.Plan.Conflicts) > 0:
@@ -201,9 +239,31 @@ func (a *app) autoPass(ctx context.Context, provider storage.Provider, local ksy
 	case hasUnsupportedSkip(result.Plan):
 		set(autoSyncUnchangedFiles, "Kasane couldn’t copy every file. Your other files can still sync.")
 	default:
-		set(autoSyncUpToDate, "Everything in this folder is up to date.")
+		set(autoSyncUpToDate, "All files Kasane can access are up to date.")
 	}
 	return false
+}
+
+func (a *app) recordPassOutcome(ctx context.Context, local ksync.RootConfig, profile string, transferred, resumed int, newFilesOnly bool) {
+	a.publish(func() {
+		if ctx.Err() != nil {
+			return
+		}
+		if a.synced.pairID == string(local.ID) {
+			a.loadPending()
+		}
+		switch {
+		case transferred > 0 && newFilesOnly:
+			a.recordActivity(fmt.Sprintf("Synced %d new %s.", transferred, plural(transferred, "file", "files")))
+		case transferred > 0:
+			a.recordActivity(fmt.Sprintf("Finished %d %s.", transferred, plural(transferred, "transfer", "transfers")))
+		case resumed > 0:
+			a.recordActivity(fmt.Sprintf("Finished %d saved %s.", resumed, plural(resumed, "transfer", "transfers")))
+		}
+		if transferred > 0 || resumed > 0 {
+			a.snapshotRoot(local, profile)
+		}
+	})
 }
 
 func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase, string)) {
@@ -219,7 +279,7 @@ func (a *app) autoFailure(ctx context.Context, err error, set func(autoSyncPhase
 		})
 		set(autoSyncAttention, "Sign in to Google Drive again to keep syncing.")
 	case errors.Is(err, storage.ErrRetryable), errors.Is(err, context.DeadlineExceeded):
-		set(autoSyncOffline, "No internet right now. Your changes are saved and Kasane will retry automatically.")
+		set(autoSyncOffline, "Storage is temporarily unavailable. Your files are safe and Kasane will retry automatically.")
 	case errors.Is(err, ksync.ErrRootReplaced), errors.Is(err, ksync.ErrRootUnavailable):
 		set(autoSyncAttention, "The folder moved or is unavailable. Choose the folder again.")
 	default:
@@ -236,7 +296,7 @@ func progressDetail(p ksync.Progress) string {
 		if total == 0 {
 			total = p.Done
 		}
-		detail := fmt.Sprintf("%d of %d files", p.Done, total)
+		detail := fmt.Sprintf("%d of %d transfers", p.Done, total)
 		if p.Current != "" {
 			detail = "Copying " + path.Base(p.Current) + " · " + detail
 			if p.BytesTotal > 0 {

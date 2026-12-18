@@ -485,7 +485,7 @@ func (a *app) runFolder(run folderRun) {
 				if apply && (errors.Is(err, ksync.ErrStalePreview) || errors.Is(err, ksync.ErrStaleConflict)) {
 					s.plan = nil
 				}
-				if apply && (result.Transfers.Queued > 0 || result.Transfers.Running > 0 || result.Transfers.Retryable > 0) {
+				if apply && !errors.Is(err, storage.ErrInsufficientStorage) && (result.Transfers.Queued > 0 || result.Transfers.Running > 0 || result.Transfers.Retryable > 0) {
 					s.err = previewError(ksync.ErrPendingTransfers)
 				}
 				if errors.Is(err, storage.ErrAuthRequired) {
@@ -586,8 +586,12 @@ func ruleLines(value string) []string {
 	return rules
 }
 
+const driveStorageFull = "Google Drive storage is full. Free up space in Drive; Kasane will retry your saved transfers automatically while sync is on."
+
 func previewError(err error) string {
 	switch {
+	case errors.Is(err, storage.ErrInsufficientStorage):
+		return driveStorageFull
 	case errors.Is(err, ksync.ErrStalePreview):
 		return "The folders changed after preview. Nothing was transferred. Preview again to review the new changes."
 	case errors.Is(err, ksync.ErrStaleConflict):

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/syahrulbhudif/kasane/internal/drive"
@@ -30,7 +31,7 @@ func TestOverviewShowsTransferProgress(t *testing.T) {
 	}
 	a.auto.detail = progressDetail(a.auto.progress)
 	view := newTestView(a.view, 1000, 650)
-	for _, text := range []string{"Transferring", "Copying a.jpg", "1 of 3 files"} {
+	for _, text := range []string{"Transferring", "Copying a.jpg", "1 of 3 transfers"} {
 		if !view.HasText(text) {
 			t.Fatalf("missing %q in %q", text, view.Texts())
 		}
@@ -102,6 +103,205 @@ func TestAutoSyncUploadsAndDownloadsWithoutPreview(t *testing.T) {
 		return ok
 	})
 	requireRemoteFile(t, p, "new-photo.jpg", "new local photo")
+}
+
+func TestOverviewReportsStorageQuotaWithSavedTransfer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "draft.txt"), []byte("draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	p.FailNext(storage.OpWrite, storage.ErrInsufficientStorage)
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{provider: p}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	a.manualPreview = false
+	a.status = statusConnected
+	a.synced = syncedFolder{path: local, pairID: syncPairID(providerGoogleDrive, "root", local)}
+	profile := filepath.Dir(a.configPath)
+	root := ksync.RootConfig{ID: ksync.RootID(a.synced.pairID), Path: local}
+	store := ksync.NewFileStore(filepath.Join(profile, "sync", a.synced.pairID+".json"))
+	a.autoPass(ctx, p, root, store, profile, func(phase autoSyncPhase, detail string) {
+		a.auto.phase, a.auto.detail = phase, detail
+	}, func(ksync.Progress) {})
+	view := newTestView(a.view, 1000, 650)
+	defer view.Close()
+	for i, state := range []string{"after rejection", "after restart"} {
+		if !view.HasText("Google Drive storage is full") || !view.HasText("1 transfer is saved") ||
+			!view.HasText("Open folder") || !view.HasText("Manage Drive storage") || !view.HasText("retry automatically") ||
+			view.HasText("Pending transfers") || view.HasText("Resume transfers") || view.HasText("is up to date") {
+			t.Fatalf("%s: expected one quota warning with Open folder and Manage Drive storage: %q", state, view.Texts())
+		}
+		if err := view.Click("Manage Drive storage"); err != nil {
+			t.Fatal(err)
+		}
+		if urls := view.OpenedURLs(); len(urls) != i+1 || urls[i] != "https://drive.google.com/drive/quota" {
+			t.Fatalf("%s: opened %v, want the Drive storage page", state, urls)
+		}
+		a.auto = autoSyncState{}
+		a.loadPending()
+		a.postSyncUI()
+		view.Frame()
+	}
+	state, err := store.Load()
+	if err != nil || len(state.Items) != 1 || state.Items[0].State != ksync.ItemRetryable {
+		t.Fatalf("quota did not save the upload: %+v, %v", state, err)
+	}
+}
+
+func TestAutoPassObservesNewFilesAndConflictsAfterResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "saved.txt"), []byte("saved"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()})
+	p.FailNext(storage.OpWrite, storage.ErrInsufficientStorage)
+
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{provider: p}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	t.Cleanup(a.stopAutoSync)
+	a.manualPreview = false
+	a.status = statusConnected
+	a.synced = syncedFolder{path: local, pairID: syncPairID(providerGoogleDrive, "root", local)}
+	profile := filepath.Dir(a.configPath)
+	root := ksync.RootConfig{ID: ksync.RootID(a.synced.pairID), Path: local}
+	store := ksync.NewFileStore(filepath.Join(profile, "sync", a.synced.pairID+".json"))
+
+	// Pass 1 saves saved.txt under quota cooldown.
+	a.autoPass(ctx, p, root, store, profile, func(phase autoSyncPhase, detail string) {
+		a.auto.phase, a.auto.detail = phase, detail
+	}, func(ksync.Progress) {})
+
+	// Expire cooldown, add a new file and a conflict before Pass 2.
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.QuotaRetryAt = time.Now().Add(-time.Second)
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "extra.txt"), []byte("extra"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "conflict.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Create(ctx, "root", "conflict.txt", storage.KindFile, []byte("remote")); err != nil {
+		t.Fatal(err)
+	}
+
+	var phases []autoSyncPhase
+	a.autoPass(ctx, p, root, store, profile, func(phase autoSyncPhase, detail string) {
+		phases = append(phases, phase)
+		a.auto.phase, a.auto.detail = phase, detail
+	}, func(ksync.Progress) {})
+
+	if a.auto.phase != autoSyncDifferentCopies {
+		t.Fatalf("phase after resume with conflict = %v (all phases %v), want autoSyncDifferentCopies", a.auto.phase, phases)
+	}
+	requireRemoteFile(t, p, "saved.txt", "saved")
+	requireRemoteFile(t, p, "extra.txt", "extra")
+}
+
+type blockingQuotaProvider struct {
+	*fixture.Adapter
+	inWrite chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingQuotaProvider) Write(ctx context.Context, req storage.WriteRequest) (storage.Object, error) {
+	select {
+	case p.inWrite <- struct{}{}:
+	default:
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return storage.Object{}, ctx.Err()
+	}
+	return storage.Object{}, storage.ErrInsufficientStorage
+}
+
+func TestQuotaWarningStaysVisibleDuringZeroProgressRetry(t *testing.T) {
+	prev := autoSyncInterval
+	autoSyncInterval = time.Hour
+	t.Cleanup(func() { autoSyncInterval = prev })
+
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "draft.txt"), []byte("draft"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &blockingQuotaProvider{
+		Adapter: fixture.New(fixture.Options{Capabilities: fixture.FullCapabilities()}),
+		inWrite: make(chan struct{}, 4),
+		release: make(chan struct{}, 4),
+	}
+	a := testApp(t, &fakeTokenStore{token: drive.Token{AccessToken: "fixture"}}, &fakeConnector{provider: p}, &connectionConfig{
+		Provider: providerGoogleDrive, ClientID: "client", RootID: "root", RootName: "Example Drive",
+	})
+	a.manualPreview = false
+	a.status = statusConnected
+	a.synced = syncedFolder{path: local, pairID: syncPairID(providerGoogleDrive, "root", local)}
+	profile := filepath.Dir(a.configPath)
+	store := ksync.NewFileStore(filepath.Join(profile, "sync", a.synced.pairID+".json"))
+	view := newTestView(a.view, 1000, 650)
+	defer view.Close()
+
+	// Allow the initial write to fail with quota exceeded.
+	p.release <- struct{}{}
+	a.mu.Lock()
+	a.startAutoSyncLocked()
+	a.mu.Unlock()
+	t.Cleanup(a.stopAutoSync)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a.mu.Lock()
+		phase := a.auto.phase
+		a.mu.Unlock()
+		if phase == autoSyncStorageFull {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("did not enter autoSyncStorageFull, got %v", phase)
+		}
+		view.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Drain initial inWrite signal and expire cooldown so the next pass retries Write.
+	select {
+	case <-p.inWrite:
+	default:
+	}
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.QuotaRetryAt = time.Now().Add(-time.Second)
+	if err := store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	a.auto.wake <- struct{}{}
+	select {
+	case <-p.inWrite:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry did not reach Write")
+	}
+	// While retry is in flight at Done=0/BytesDone=0, the quota warning must not flicker.
+	view.Frame()
+	a.mu.Lock()
+	phase := a.auto.phase
+	a.mu.Unlock()
+	if phase != autoSyncStorageFull {
+		t.Fatalf("phase flickered to %v during zero-progress retry", phase)
+	}
+	p.release <- struct{}{}
 }
 
 func TestAutoSyncRestartsFromSavedFolder(t *testing.T) {

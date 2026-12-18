@@ -52,6 +52,20 @@ func (a *app) folderCard(t palette) {
 func (a *app) autoSyncCard(t palette) {
 	name := folderDisplayName(a.synced.path)
 	tone, label := a.folderStatus()
+	if label == driveQuotaTitle {
+		detail := driveQuotaDetail(a.pending.Count - a.pending.Blocked)
+		if a.auto.phase == autoSyncStorageFull {
+			detail = a.auto.detail
+		}
+		statusCard(t, tone, "!", label, detail, func() {
+			a.openFolderButton()
+			manageDriveStorageButton()
+		})
+		if a.openFolderErr != "" {
+			errorBanner(t, a.openFolderErr)
+		}
+		return
+	}
 	icon, title := "↻", label
 	detail := a.auto.detail
 	if a.auto.phase == autoSyncSyncing && a.auto.progress.Phase != ksync.ProgressTransferring {
@@ -87,6 +101,13 @@ func (a *app) autoSyncCard(t palette) {
 	if a.openFolderErr != "" {
 		errorBanner(t, a.openFolderErr)
 	}
+}
+
+func manageDriveStorageButton() {
+	c := ui.Current()
+	ui.Button("Manage Drive storage").Style(style.AlignSelf(style.Start)).OnClick(func() {
+		c.OpenURL("https://drive.google.com/drive/quota")
+	})
 }
 
 func (a *app) autoReviewActions(status string) {

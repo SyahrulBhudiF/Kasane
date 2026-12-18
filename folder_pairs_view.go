@@ -103,6 +103,8 @@ func (a *app) extraPairStatus(pair *folderPair) (statusTone, string) {
 		tone, status = toneWarning, "Different copies found"
 	case pair.auto.phase == autoSyncUnchangedFiles:
 		status = "Some files weren’t copied"
+	case pair.auto.phase == autoSyncStorageFull:
+		tone, status = toneWarning, driveQuotaTitle
 	case pair.auto.phase == autoSyncAttention:
 		tone, status = toneWarning, "Couldn’t finish syncing"
 	case pair.auto.phase == autoSyncOffline:
@@ -139,14 +141,19 @@ func (a *app) extraPairCard(t palette, pair *folderPair) {
 			if pair.auto.phase == autoSyncSyncing && pair.auto.progress.Phase == ksync.ProgressTransferring {
 				ui.ProgressBar(syncFraction(pair.auto.progress)).Style(s.Width(s.Fill)).Label("Sync progress")
 			}
-			ui.Button("Open folder").Style(s.AlignSelf(s.Start)).OnClick(func() {
-				a.browseFolder(pair.root.Path, pair)
-			})
-			if status == "Some files weren’t copied" || status == "Different copies found" {
-				ui.Button(reviewFilesLabel(status)).Style(s.AlignSelf(s.Start)).Disabled(!a.canReviewChanges(pair)).OnClick(func() {
-					a.reviewExtraPair(pair)
+			actionRow(t, func() {
+				ui.Button("Open folder").OnClick(func() {
+					a.browseFolder(pair.root.Path, pair)
 				})
-			}
+				if status == driveQuotaTitle {
+					manageDriveStorageButton()
+				}
+				if status == "Some files weren’t copied" || status == "Different copies found" {
+					ui.Button(reviewFilesLabel(status)).Disabled(!a.canReviewChanges(pair)).OnClick(func() {
+						a.reviewExtraPair(pair)
+					})
+				}
+			})
 		})
 	})
 }

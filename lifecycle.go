@@ -13,11 +13,12 @@ import (
 // pendingInfo is the durable queue summary shown on Overview and after a
 // restart. It is read from the same journal the executor owns.
 type pendingInfo struct {
-	Count     int
-	Blocked   int
-	Retryable int
-	Paused    bool
-	Err       string
+	Count        int
+	Blocked      int
+	Retryable    int
+	Paused       bool
+	Err          string
+	QuotaRetryAt time.Time
 }
 
 func (a *app) loadPending() {
@@ -47,6 +48,7 @@ func (a *app) loadPending() {
 		}
 	}
 	a.pending.Paused = state.Paused
+	a.pending.QuotaRetryAt = state.QuotaRetryAt
 	if a.pending.Count == 0 {
 		a.pending = pendingInfo{}
 	}
@@ -57,7 +59,7 @@ func (a *app) pendingCard(t palette) {
 		statusCard(t, toneDanger, "!", "Couldn’t read pending transfers", a.pending.Err, nil)
 		return
 	}
-	if a.pending.Count == a.pending.Blocked || a.auto.phase == autoSyncSyncing {
+	if a.pending.Count == a.pending.Blocked || a.auto.phase == autoSyncSyncing || a.showDriveQuota() {
 		return
 	}
 	ready := a.pending.Count - a.pending.Blocked

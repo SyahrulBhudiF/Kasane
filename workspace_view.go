@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -176,6 +177,12 @@ func (a *app) onboarding(t palette) {
 	})
 }
 
+func (a *app) showDriveQuota() bool {
+	return !a.manualPreview && a.status == statusConnected && !a.paused && !a.synced.disabled &&
+		!a.pending.Paused && !a.folder.applying && (a.auto.phase == autoSyncStorageFull ||
+		a.auto.progress.Phase != ksync.ProgressTransferring && a.pending.QuotaRetryAt.After(time.Now()))
+}
+
 func (a *app) folderStatus() (statusTone, string) {
 	if a.status != statusConnected {
 		return a.storageTone(), a.storageStatus()
@@ -189,6 +196,8 @@ func (a *app) folderStatus() (statusTone, string) {
 		return toneNeutral, "Sync off"
 	case a.folder.applying:
 		return toneNeutral, "Transferring"
+	case a.showDriveQuota():
+		return toneWarning, driveQuotaTitle
 	case a.auto.phase == autoSyncSyncing:
 		if a.auto.progress.Phase == ksync.ProgressTransferring {
 			return toneNeutral, "Transferring"

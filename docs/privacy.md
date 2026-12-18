@@ -93,6 +93,7 @@ blocks the download instead of being removed.
 | `accounts.google.com` | Google authorization page | User starts sign-in |
 | `oauth2.googleapis.com` | Code exchange, token refresh, revocation | Connect, refresh, disconnect |
 | `www.googleapis.com` | Drive metadata, listing, downloads, uploads | While Kasane is open and connected (foreground watcher and 10-second poll) and during transfers |
+| `drive.google.com` | Drive storage page in your browser | You select **Manage Drive storage** |
 | `github.com` | Signed release metadata and update downloads | At launch, when Settings → Updates is opened, and while installing an update |
 | `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | Signed update archives and deltas | While installing an update |
 
