@@ -69,7 +69,10 @@ func (a *app) workspace() {
 							ui.Column().Style(contentStyle...).Children(func() {
 								switch screen {
 								case screenActivity:
-									pageHeader(t, "Activity", "Transfers and changes in this Kasane session.")
+									pageHeader(t, "Activity", "Recent transfers and changes on this device.")
+									if a.activityErr != "" {
+										errorBanner(t, a.activityErr)
+									}
 									a.pendingCard(t)
 									a.activityList(t, len(a.activities))
 								case screenHistory:

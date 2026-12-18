@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -33,10 +34,11 @@ type appOptions struct {
 	ManualPreview bool
 }
 
+const activityLimit = 20
+
 type activity struct {
-	at   time.Time
-	when string
-	text string
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
 }
 
 type syncedFolder struct {
@@ -70,6 +72,7 @@ type app struct {
 	synced        syncedFolder
 	auto          autoSyncState
 	activities    []activity
+	activityErr   string
 	screen        appScreen
 	browser       folderBrowser
 	openFolderErr string
@@ -191,6 +194,7 @@ func newApp(opts appOptions) *app {
 		a.loadPending()
 		a.theme = loadPreferences(preferencesPath(a.configPath)).Theme
 		a.events = newEventLog(filepath.Join(filepath.Dir(a.configPath), "logs", "kasane.log"))
+		a.loadActivities()
 	}
 	a.theme = normalizeTheme(a.theme)
 	a.update.enabled = mygo.Updater.Enabled()
@@ -296,12 +300,47 @@ func (a *app) checkStoredToken() {
 }
 
 func (a *app) recordActivity(text string) {
-	now := time.Now()
-	a.activities = append(a.activities, activity{at: now, when: now.Format("15:04"), text: text})
-	if len(a.activities) > 20 {
-		a.activities = a.activities[len(a.activities)-20:]
-	}
+	a.activities = append(a.activities, activity{At: time.Now(), Text: safeLogText(text)})
+	a.activities = a.activities[max(0, len(a.activities)-activityLimit):]
+	a.saveActivities()
 	a.logInfo(text)
+}
+
+func (a *app) activityPath() string {
+	return filepath.Join(filepath.Dir(a.configPath), "activity.json")
+}
+
+func (a *app) loadActivities() {
+	data, err := os.ReadFile(a.activityPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var entries []activity
+	if err == nil {
+		err = json.Unmarshal(data, &entries)
+	}
+	if err != nil {
+		a.activityErr = "Couldn’t load saved activity."
+		a.logError("load activity", err)
+		return
+	}
+	a.activities = entries[max(0, len(entries)-activityLimit):]
+}
+
+func (a *app) saveActivities() {
+	if a.configPath == "" {
+		return
+	}
+	data, err := json.Marshal(a.activities)
+	if err == nil {
+		err = writeFileAtomic(a.activityPath(), append(data, '\n'), 0o600)
+	}
+	if err != nil {
+		a.activityErr = "Couldn’t save recent activity on this device."
+		a.logError("save activity", err)
+		return
+	}
+	a.activityErr = ""
 }
 
 func (a *app) publish(fn func()) {
@@ -494,8 +533,9 @@ func (a *app) beginDisconnect() {
 			a.cfg = cfg
 			a.token = drive.Token{}
 			// The selected folder and its local history stay available after
-			// disconnecting; only the provider credential is removed.
+			// disconnecting. Clear recent activity for the old connection.
 			a.activities = nil
+			a.saveActivities()
 			a.status = statusDisconnected
 			a.connectOpen = false
 			a.err = ""

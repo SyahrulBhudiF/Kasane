@@ -12,7 +12,7 @@ This guide covers what Kasane stores, where it sends data, how to read an error,
 | Pending queue | `os.UserConfigDir()/kasane/sync/<pair-id>.json` | JSON checkpoint plus transfer updates while sync runs; contains pending actions, last synced versions, retry state, and opaque upload-session tokens |
 | History | `os.UserConfigDir()/kasane/history/<pair-id>/` | Immutable manifests, index, content-addressed blobs |
 | Conflict copies | Beside the original inside the selected folder | Preserved local or remote bytes; never deleted automatically |
-| Activity list | Process memory only | Last five result lines; cleared on quit/disconnect |
+| Activity list | `os.UserConfigDir()/kasane/activity.json` | Last 20 activity entries; survives quit and updates; cleared on disconnect |
 | Crash log | `os.UserCacheDir()/kasane/crash.log` | Panic and goroutine stacks; never uploaded |
 | Diagnostics | Clipboard only when you select **Copy diagnostics** | Sanitized report; not persisted |
 

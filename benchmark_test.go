@@ -52,7 +52,7 @@ func BenchmarkOverviewFrame(b *testing.B) {
 	a.synced = syncedFolder{path: root, pairID: syncPairID(providerGoogleDrive, "root", root)}
 	a.screen = screenOverview
 	for i := 0; i < 5; i++ {
-		a.activities = append(a.activities, activity{text: fmt.Sprintf("Uploaded photo-%02d.jpg", i)})
+		a.activities = append(a.activities, activity{Text: fmt.Sprintf("Uploaded photo-%02d.jpg", i)})
 	}
 	view := newTestView(a.view, 1000, 650)
 	b.ReportAllocs()

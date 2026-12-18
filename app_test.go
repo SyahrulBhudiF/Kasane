@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -187,6 +188,21 @@ func TestOverviewWithoutStorage(t *testing.T) {
 		if !view.HasText(label) {
 			t.Errorf("empty overview is missing %q; shows %q", label, view.Texts())
 		}
+	}
+}
+
+func TestActivitySurvivesRelaunch(t *testing.T) {
+	a := testApp(t, &fakeTokenStore{}, &fakeConnector{}, nil)
+	for i := 1; i <= 21; i++ {
+		a.recordActivity("Finished batch " + strconv.Itoa(i) + ".")
+	}
+	reopened := newApp(appOptions{ConfigPath: a.configPath, Store: &fakeTokenStore{}, Connector: &fakeConnector{}})
+	view := newTestView(reopened.view, 1000, 650)
+	if err := view.Click("Activity"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText("Finished batch 21.") || view.HasText("Finished batch 1.") || len(reopened.activities) != 20 {
+		t.Fatalf("expected the latest 20 entries after relaunch, got %d; visible: %q", len(reopened.activities), view.Texts())
 	}
 }
 
@@ -525,6 +541,7 @@ func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
 	})
 	a.start()
 	waitDone(t, a.startupDone, "startup")
+	a.recordActivity("Finished 3 transfers.")
 	view := newTestView(a.view, 1000, 650)
 	if err := view.Click("Settings"); err != nil {
 		t.Fatal(err)
@@ -536,6 +553,14 @@ func TestDisconnectPreservesLocalDataAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, a.disconnectDone, "disconnect")
+	view.Frame()
+	if !view.HasText("Not connected") {
+		t.Fatalf("disconnect did not finish: %q", view.Texts())
+	}
+	reopened := newApp(appOptions{ConfigPath: configPath, Store: store, Connector: &fakeConnector{}})
+	if len(reopened.activities) != 0 {
+		t.Fatal("relaunch restored activity from a disconnected account")
+	}
 	for _, path := range []string{local, historyFile} {
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != "keep" {

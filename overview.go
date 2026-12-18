@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -163,18 +164,26 @@ func (a *app) activityList(t palette, limit int) {
 	}
 	listCard(t, func() {
 		start := max(len(a.activities)-limit, 0)
+		now := time.Now()
 		// TODO(mygo 1.0): this loop runs once, as the view is made: if it depends on state, use ui.Show, ui.For or ui.Dynamic
 		for i := len(a.activities) - 1; i >= start; i-- {
 			act := a.activities[i]
+			at := act.At.Local()
+			layout := "15:04"
+			if at.Year() != now.Year() {
+				layout = "2 Jan 2006, 15:04"
+			} else if at.YearDay() != now.YearDay() {
+				layout = "2 Jan, 15:04"
+			}
 			listRow(t, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 					drawIcon(activityIcon, t.dark)
 					// TODO(mygo 1.0): .FontSize(t.body) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(t.ink) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(act.text).Style(s.Grow(1), s.FontSize(t.body), s.TextColor(t.ink))
+					ui.Text(act.Text).Style(s.Grow(1), s.FontSize(t.body), s.TextColor(t.ink))
 					// TODO(mygo 1.0): .FontSize(t.small) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.FontSize(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
 					// TODO(mygo 1.0): .TextColor(t.muted) became an attribute of a style made once, as the view runs once: if it changes, give the attribute a signal or a function reading signals, s.TextColor(func() … {…}), or the style s.Dynamic(func() s.Attr {…})
-					ui.Text(act.when).Style(s.NoShrink(true), s.FontSize(t.small), s.TextColor(t.muted))
+					ui.Text(at.Format(layout)).Style(s.NoShrink(true), s.FontSize(t.small), s.TextColor(t.muted))
 				})
 			})
 			if i > start {

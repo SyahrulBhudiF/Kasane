@@ -131,7 +131,7 @@ func TestHistoryCompareAndDeletedFileRestore(t *testing.T) {
 	a.mu.Lock()
 	last := ""
 	if len(a.activities) != 0 {
-		last = a.activities[len(a.activities)-1].text
+		last = a.activities[len(a.activities)-1].Text
 	}
 	a.mu.Unlock()
 	if !strings.Contains(last, "Restored 1 paths from docs/readme.md.") {
